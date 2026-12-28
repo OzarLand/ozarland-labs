@@ -4,6 +4,7 @@ import type { Cloud } from '../engine/cloud.ts';
 import { refuse, runModule } from '../engine/kolla.ts';
 import { CLOUD_URL } from '../engine/http.ts';
 import { LAB_PASSWORD } from '../engine/build.ts';
+import { isDeployed } from '../engine/deployed.ts';
 import type { User } from '../engine/types.ts';
 
 export interface RunRequest {
@@ -57,8 +58,8 @@ function variables(cloud: Cloud, user: User): Record<string, string> {
   };
 }
 
-/** The servers are new: there is no cloud yet, so no account. */
-const isEmpty = ({ state }: Cloud) => Object.values(state.deployment?.hosts ?? {}).some((h) => h.bare);
+/** The learner deploys the cloud: `post-deploy` writes the file of the account. */
+const isEmpty = ({ state }: Cloud) => isDeployed(state);
 
 /** What a new terminal knows: it is signed in as the learner. */
 export const openrc = (cloud: Cloud): Record<string, string> => (isEmpty(cloud) ? {} : variables(cloud, cloud.state.users[0]!));

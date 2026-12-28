@@ -1,0 +1,81 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 27
+title: Deploy the cloud
+summary: Two commands, fifty containers, and an order that explains how OpenStack holds together.
+level: beginner
+minutes: 20
+releases: ["2026.1"]
+cloud: three-servers
+changes:
+  deploy_host: { inventory: ready, configuration: ready, prepared: true, commands: [prechecks, pull, deploy] }
+
+objectives:
+  - id: runs
+    text: "Every service runs: 32 containers on `control-1`, and 9 on each compute host."
+    check:
+      - { resource: host, name: control-1, where: { complete: true } }
+      - { resource: host, name: compute-1, where: { complete: true } }
+      - { resource: host, name: compute-2, where: { complete: true } }
+    hints:
+      - "`pull` only brings the images. The command that starts the containers is `kolla-ansible deploy -i multinode`."
+      - "Did you use `-t`? On empty servers, one service alone cannot start: it needs those that come before it. Give the command without `-t`."
+      - "If the run failed, `grep -A12 ERROR deploy.txt` says where. Repair, then give the same command again."
+
+  - id: order
+    text: "In the list of the roles, Keystone comes after MariaDB and before Glance. Why?"
+    question:
+      choices:
+        - text: "Keystone keeps its accounts in MariaDB, and Glance needs an account from Keystone"
+          correct: true
+          why: "Each service leans on those before it. In the run, you can see the task `Creating/deleting users for glance`: without Keystone, nobody could make this user."
+        - text: The roles come in alphabetical order
+          why: "Glance would be first. Look at the list again: `mariadb`, `rabbitmq`, `keystone`, `glance`."
+        - text: "The biggest images come first, to save time"
+          why: "Ansible does not look at their size. The images were already there after `pull`, and the order is the same without it."
+      shown_by: kolla-ansible deploy -i multinode > deploy.txt 2>/dev/null; grep -e 'Apply role mariadb' -e 'Apply role keystone' -e 'users for glance' deploy.txt
+      shows: "Creating/deleting users for glance"
+    hints:
+      - "`grep 'Apply role' deploy.txt` gives the order. For each service, ask: where does it keep its data, and who says that a user is allowed?"
+
+  - id: ignored
+    text: "`grep -A9 ERROR deploy.txt` finds one error, about MariaDB, and the run went on. What does it mean?"
+    question:
+      choices:
+        - text: "Nothing is wrong: Ansible asked if a database was already there"
+          correct: true
+          why: "On empty servers nobody answers, and Ansible expects it: the line below says `...ignoring`. It then knows that it must make a new database. The recap counts it in `ignored=1`, not in `failed`."
+        - text: The database is broken and must be deployed again
+          why: "`ssh control-1 docker ps` shows `mariadb`, and the services after it could make their tables in it."
+        - text: The password of the database is wrong
+          why: "The message speaks of a wait that was too long. Nobody listened on the port yet, so nobody asked for a password."
+      shown_by: kolla-ansible deploy -i multinode > deploy.txt 2>/dev/null; grep -A9 ERROR deploy.txt
+      shows: "...ignoring"
+    hints:
+      - "Read the name of the task: `Check MariaDB service port liveness`. What was on the server at this moment?"
+      - "Look at the word just after the line `fatal`, then at the end of the recap."
+
+solution:
+  - kolla-ansible pull -i multinode
+  - ssh control-1 docker images
+  - kolla-ansible deploy -i multinode > deploy.txt
+  - tail -7 deploy.txt
+  - grep 'Apply role' deploy.txt
+  - grep -A9 ERROR deploy.txt
+  - ssh control-1 docker ps
+  - ssh compute-1 docker ps
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: the images are there, and nothing runs
+    commands:
+      - kolla-ansible pull -i multinode
+    open: [runs, order, ignored]
+  - name: Nova comes alone on empty servers
+    commands:
+      - kolla-ansible deploy -i multinode -t nova
+    open: [runs, order, ignored]
+
+learn_more:
+  - { title: "The commands of the quick start", url: "https://docs.openstack.org/kolla-ansible/2026.1/user/quickstart.html" }

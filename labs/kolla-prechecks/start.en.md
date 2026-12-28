@@ -23,6 +23,7 @@ grep -A12 ERROR checks.txt
 
 - The name of the `TASK` says what was checked. The line `fatal` or `failed` says on which server.
 - `Could not match supplied host pattern` is normal: it only names services that you did not choose.
+- If the answer fills the screen, scroll up to the name of the `TASK`.
 - The recap at the end tells which server stopped early.
 
 The checks take about half a minute here. **This lab has several possible causes, and the page picks one.**

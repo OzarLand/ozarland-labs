@@ -147,7 +147,7 @@ for (const lab of labs) {
     program,
     commands: {
       openstack: commands,
-      ...(tools === 'none' ? {} : { 'kolla-ansible': empty ? ['install-deps'] : ['deploy', 'genconfig', 'reconfigure'], ansible: [], 'ansible-inventory': [], 'kolla-genpwd': [] }),
+      ...(tools === 'none' ? {} : { 'kolla-ansible': empty ? ['install-deps', ...(lab.cloud.deploy_host?.commands ?? [])] : ['deploy', 'genconfig', 'reconfigure'], ansible: [], 'ansible-inventory': [], 'kolla-genpwd': [] }),
       ...(tools === 'venv' ? { pip: ['install'], python3: ['-m venv'], deactivate: [] } : {}),
     },
     kolla,
@@ -164,7 +164,7 @@ for (const lab of labs) {
       root: '../../',
       title: `${lab.title} · OzarLand labs`,
       description: lab.summary,
-      body: labBody({ ...lab, ...placeOf(lab), program, drawing: empty ? 'Your servers' : 'Your cloud', megabytes: megabytes(files), data }),
+      body: labBody({ ...lab, ...placeOf(lab), program, drawing: empty && !lab.cloud.deploy_host?.deployed ? 'Your servers' : 'Your cloud', megabytes: megabytes(files), data }),
       bodyClass: 'page-lab',
       styles: [built(styles.metafile, 'xterm'), style],
       scripts: [built(app.metafile, 'lab')],

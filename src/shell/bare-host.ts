@@ -4,6 +4,7 @@ import { TIME_SERVICE, cardsOf } from '../engine/deployed.ts';
 import { hostAddress } from '../engine/hosts.ts';
 import { stableHex } from '../engine/ids.ts';
 import { DOCKER_VERSION, clockStatus } from '../engine/system.ts';
+import { docker as containers } from './host-tools.ts';
 import { fail, out } from './network-tools.ts';
 import type { ToolResult } from './network-tools.ts';
 import type { Machine } from './host-tools.ts';
@@ -89,12 +90,17 @@ sda      8:0    0 ${`${host.disk}G`.padStart(5)}  0 disk
 
 const placeOf = ({ host, state }: Machine) => state.deployment!.hosts[host.name]!;
 
-/** Docker, once `bootstrap-servers` has installed it: nothing runs in it yet. */
-function docker(args: string[]): ToolResult {
+/** Docker, once `bootstrap-servers` has installed it: its images, and the containers of a deployment. */
+async function docker(args: string[], m: Machine): Promise<ToolResult> {
   const line = args.join(' ');
   if (line === '--version' || line === '-v') return out(`${DOCKER_VERSION}\n`);
-  if (/^(container )?(ps|ls)( (-a|--all))?$/.test(line)) return out('CONTAINER ID   IMAGE     COMMAND   CREATED   STATUS    PORTS     NAMES\n');
-  if (/^(images|image ls)$/.test(line)) return out('REPOSITORY   TAG       IMAGE ID   CREATED   SIZE\n');
+  if (/^(images|image ls)$/.test(line)) {
+    const rows = placeOf(m).images.map((image) => /^(.*):([^:]+)$/.exec(image)!.slice(1));
+    const width = Math.max(13, ...rows.map(([name]) => name!.length + 3));
+    const text = ([name, tag]: string[], id: string) => `${name!.padEnd(width)}${tag!.padEnd(25)}${id}\n`;
+    return out(text(['REPOSITORY', 'TAG'], 'IMAGE ID') + rows.map((r) => text(r, stableHex(r.join(':')).slice(0, 12))).join(''));
+  }
+  if (/^(container )?(ps|ls|inspect)\b/.test(line)) return containers(args, m);
   return absent(`docker ${line}`);
 }
 
@@ -137,7 +143,7 @@ async function timedatectl(args: string[], m: Machine): Promise<ToolResult> {
 
 /** Before it is installed, `docker` is not among them: the shell itself says that it does not know it. */
 export const bareCommands = (machine: () => Machine) => [
-  ...(placeOf(machine()).docker ? [defineCommand('docker', async (args) => docker(args))] : []),
+  ...(placeOf(machine()).docker ? [defineCommand('docker', (args) => docker(args, machine()))] : []),
   defineCommand('systemctl', (args) => systemctl(args, machine())),
   defineCommand('timedatectl', (args) => timedatectl(args, machine())),
   defineCommand('ip', async (args) => ip(args, machine())),

@@ -98,8 +98,6 @@ export const SYSTEM: Record<string, (call: Call) => Answer> = {
   // Ubuntu has a firewall, which is stopped. The run also changes its default answer.
   ufw: (call) => once(call, ['ufw', call.host.name]),
   service: unit,
-  /** Is a port free? Nothing listens on a server without services. */
-  wait_for: (call) => (call.args.state === 'stopped' && hostOf(call).bare ? { changed: false, state: 'stopped', port: call.args.port } : absent('The module "wait_for"')),
 };
 
 /** `timedatectl status`, on a server whose clock is in UTC. */
@@ -168,7 +166,7 @@ function lookAt(call: Call, text: string): Answer | undefined {
     if (!found.length) return ended(2);
     return said(found.map((ip) => `${ip.padEnd(15)} STREAM ${name}\n${ip.padEnd(15)} DGRAM  \n${ip.padEnd(15)} RAW    `).join('\n'));
   }
-  const device = /^ip -o addr show dev (\S+)$/.exec(text)?.[1];
+  const device = /^ip (?:-4 )?-o addr show dev (\S+)$/.exec(text)?.[1];
   if (device) return addresses(call, device);
   return undefined;
 }

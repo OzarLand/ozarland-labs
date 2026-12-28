@@ -10,11 +10,12 @@ import type { Cloud } from './cloud.ts';
 import { cardsOf, filesToLoad, folderOf, loadFiles, setting, textOf, tidy, writeFile } from './deployed.ts';
 import { agentOf, agentRuns, helperRuns, hostAddress, isUp, operate, stopTime } from './hosts.ts';
 import { stableId } from './ids.ts';
+import { askContainers, askServices, firstSteps, keepImage, portAnswers, prepare } from './services.ts';
 import { SYSTEM, askSystem, getent, unit } from './system.ts';
 import { computes } from './placement.ts';
 import type { DeployedContainer, Deployment, Host } from './types.ts';
 
-type Args = Record<string, any>;
+export type Args = Record<string, any>;
 export type Answer = Record<string, unknown>;
 
 export interface Call {
@@ -171,7 +172,9 @@ const paramsOf = ({ common_options: common = {}, ...a }: Args) =>
     ]),
   );
 
-const isRunning = ({ cloud, host }: Call, name: string) => {
+const isRunning = ({ cloud, deployment, host }: Call, name: string) => {
+  // On a new server, a container is there or not: nobody stops one.
+  if (deployment.hosts[host.name]!.bare) return name in deployment.hosts[host.name]!.containers;
   if (name === agentOf(host).container) return agentRuns(host, cloud.now());
   const helper = host.helpers[name];
   return !helper || helperRuns(helper, cloud.now());
@@ -199,14 +202,20 @@ function compare(call: Call): Answer {
 function startAgain(call: Call): Answer {
   const { cloud, deployment, host, args, dry } = call;
   if (dry) return { changed: true };
-  const { containers } = deployment.hosts[host.name]!;
+  const { containers, bare } = deployment.hosts[host.name]!;
   const kept = (containers[args.name] ??= { params: '', loaded: {}, started_at: null });
   kept.params = paramsOf(args);
+  if (bare) {
+    keepImage(call);
+    Object.assign(kept, { image: /([^/:]+):[^/:]+$/.exec(args.image)?.[1], checked: Boolean(args.healthcheck?.test) });
+  }
+  const folder = (args.volumes ?? []).map((v: string) => /^(\/etc\/kolla\/[^:]+?)\/?:\/var\/lib\/kolla\/config_files/.exec(v)?.[1]).find(Boolean);
+  if (folder && folder !== folderOf(args.name)) kept.folder = folder;
   if (!loadFiles(cloud.state, host, args.name)) {
     return failed(`Not simulated: a file that ${args.name} needs is missing in ${folderOf(args.name)}.`);
   }
   kept.started_at = cloud.now();
-  if (args.name === agentOf(host).container || host.helpers[args.name]) {
+  if (!bare && (args.name === agentOf(host).container || host.helpers[args.name])) {
     operate(cloud, host.name, 'unit-restart', args.name);
     // The unit gives the hand back when the new container runs.
     cloud.advance(stopTime(args.name) / 1000);
@@ -231,7 +240,8 @@ function cellTable({ cells }: Deployment): string {
 const NO_CELL = '00000000-0000-0000-0000-000000000000';
 
 /** The containers that run one command and stop: the database, the cells, a look inside an image. */
-function runOnce({ deployment, host, args, dry }: Call): Answer {
+function runOnce(call: Call): Answer {
+  const { deployment, host, args, dry } = call;
   const command: string = args.command ?? '';
   // Never shown: it only has to be the same as the one that runs.
   if (command === 'libvirtd --version') return printed('libvirtd (libvirt) 10.0.0\n');
@@ -263,17 +273,22 @@ function runOnce({ deployment, host, args, dry }: Call): Answer {
   }
   // `nova-manage db sync`, which writes in its log.
   if (!command && /^nova_(api|cell)_bootstrap$/.test(args.name)) return printed('');
+  if (deployment.hosts[host.name]!.bare) return prepare(call);
   return absent(`The container ${args.name}`);
 }
 
 function container(call: Call): Answer {
+  if (call.deployment.hosts[call.host.name]!.bare) {
+    const answer = firstSteps(call);
+    if (answer) return answer;
+  }
   switch (call.args.action) {
     case 'compare_container':
       return compare(call);
     case 'recreate_or_restart_container':
       return startAgain(call);
     case 'start_container':
-      return call.args.restart_policy === 'oneshot' ? runOnce(call) : startAgain(call);
+      return call.args.detach === false ? runOnce(call) : startAgain(call);
   }
   return absent(`The action ${call.args.action} of "kolla_container"`);
 }
@@ -281,11 +296,14 @@ function container(call: Call): Answer {
 const imageId = (image: string) => `sha256:${md5(image)}${md5(`${image} `)}`;
 
 function containerFacts(call: Call): Answer {
-  // Those of OVN, which no lab uses.
-  if (call.args.action === 'get_volumes' && call.args.name.every((n: string) => n.startsWith('ovn_'))) return { changed: false, volumes: {} };
+  if (call.args.action === 'get_volumes') {
+    const { volumes } = call.deployment.hosts[call.host.name]!;
+    return { changed: false, volumes: Object.fromEntries(call.args.name.filter((n: string) => volumes.includes(n)).map((n: string) => [n, { Name: n }])) };
+  }
   if (call.args.action !== 'get_containers') return absent(`The action ${call.args.action} of "kolla_container_facts"`);
   const { containers } = call.deployment.hosts[call.host.name]!;
-  const found = (call.args.name as string[]).filter((n) => containers[n] && isRunning(call, n));
+  // Without names, all of them.
+  const found = (call.args.name?.length ? ([call.args.name].flat() as string[]) : Object.keys(containers)).filter((n) => containers[n] && isRunning(call, n));
   // Only `nova_libvirt` is asked for.
   const image = 'quay.io/openstack.kolla/nova-libvirt:2026.1-ubuntu-noble';
   return { changed: false, containers: Object.fromEntries(found.map((n) => [n, { Name: `/${n}`, Image: imageId(image), State: { Status: 'running', Running: true } }])) };
@@ -304,6 +322,10 @@ export function once({ deployment, dry }: Call, what: unknown): Answer {
 /** A module that runs in the container `kolla_toolbox`, against the databases and the APIs. */
 function toolbox(call: Call): Answer {
   const { module_name, module_args: a } = call.args;
+  if (call.deployment.hosts[call.host.name]!.bare) {
+    const answer = askServices(call, module_name, a);
+    if (answer) return answer;
+  }
   switch (module_name) {
     case 'openstack.cloud.resources': {
       if (a.type !== 'hypervisor') break;
@@ -329,7 +351,7 @@ function toolbox(call: Call): Answer {
 
 function command(call: Call): Answer {
   const text: string = (call.args._raw_params ?? call.args.cmd ?? '').trim();
-  const asked = askSystem(call, text);
+  const asked = askSystem(call, text) ?? (call.deployment.hosts[call.host.name]!.bare ? askContainers(call, text) : undefined);
   if (asked) return asked;
   if (/ compute service list .*--service nova-compute$/.test(text)) {
     return printed(JSON.stringify(computes(call.cloud.state).map((h) => ({ Host: h.name }))));
@@ -345,6 +367,7 @@ function command(call: Call): Answer {
 const MODULES: Record<string, (call: Call) => Answer> = {
   ...SYSTEM,
   setup: facts,
+  wait_for: portAnswers,
   ping: ({ args }) => ({ changed: false, ping: args.data ?? 'pong' }),
   stat,
   file,
@@ -364,7 +387,7 @@ export function runModule(cloud: Cloud, name: string, module: string, args: Args
   cloud.settle();
   const { deployment, hosts } = cloud.state;
   // The first play also asks the deploy host who it is.
-  if (name === 'localhost' && module === 'setup') return factsOf({ ...SYSTEM_FACTS, hostname: 'deploy', nodename: 'deploy', fqdn: 'deploy' });
+  if (name === 'localhost' && module === 'setup') return factsOf({ ...SYSTEM_FACTS, hostname: 'deploy', nodename: 'deploy', fqdn: 'deploy', user_uid: 1000, user_gid: 1000 });
   const host = hosts.find((h) => h.name === name);
   if (name === 'localhost' && module === 'getent') return getent({ args });
   if (name === 'localhost' && module === 'ping') return { changed: false, ping: 'pong' };

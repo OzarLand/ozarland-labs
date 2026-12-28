@@ -119,6 +119,7 @@ pre { margin: 0.8em 0; }
 .choice:hover:enabled { background: var(--raised); }
 .choice:disabled { cursor: default; opacity: 0.65; }
 .choice.right { opacity: 1; background: var(--good); border-color: var(--good); color: var(--good-text); }
+.choice.right code { background: none; border-color: currentColor; color: inherit; }
 .choice.wrong { border-color: var(--bad); text-decoration: line-through; }
 .choices .why { flex-basis: 100%; font-size: 0.92rem; }
 .done { color: var(--good); }

@@ -6,6 +6,8 @@ import type { CloudDescription } from '../../src/engine/build.ts';
 import { Cloud } from '../../src/engine/cloud.ts';
 import { TIME_SERVICE, editFiles, emptyHost, loadFiles, newDeployment, runningNova, setting, textOf, wantedForCompute, writeFile } from '../../src/engine/deployed.ts';
 import { operate } from '../../src/engine/hosts.ts';
+import { CIRROS } from '../../src/engine/image.ts';
+import { reach } from '../../src/engine/path.ts';
 import { refuse as refuseOf, runModule } from '../../src/engine/kolla.ts';
 
 const NOW = Date.now();
@@ -119,5 +121,76 @@ describe('an empty server', () => {
     deployment().commands = ['bootstrap-servers'];
     expect(refuse(['bootstrap-servers', '-i', 'multinode'])).toBeUndefined();
     expect(refuse(['deploy', '-i', 'multinode'])).toContain('comes later');
+  });
+});
+
+describe('a cloud that the learner deployed', () => {
+  const VIP = '192.0.2.5';
+  const three = parse(readFileSync(new URL('../../clouds/three-servers.yaml', import.meta.url), 'utf8')) as CloudDescription;
+  let token = '';
+  const ask = (method: string, url: string, body?: unknown, type = 'application/json') => {
+    const text = typeof body === 'string' ? body : body ? JSON.stringify(body) : null;
+    const { status, headers, body: answer } = cloud.handle(method, `http://${VIP}:${url}`, { 'X-Auth-Token': token, 'Content-Type': type }, text);
+    return { status, headers, body: answer && status !== 0 ? JSON.parse(answer) : answer };
+  };
+  const signIn = (password: string) => ask('POST', '5000/v3/auth/tokens', { auth: { identity: { methods: ['password'], password: { user: { name: 'admin', password } } } } });
+  const run = (...names: string[]) => {
+    for (const name of names) deployment().hosts['control-1']!.containers[name] = { loaded: {}, started_at: null } as never;
+  };
+
+  beforeEach(() => {
+    const start = { deployment: newDeployment(['control-1', 'compute-1', 'compute-2']), files: {} };
+    for (const name of Object.keys(start.deployment.hosts)) emptyHost(start.deployment, name);
+    cloud = new Cloud(buildCloud(changeCloud(three, { outside: { cidr: '203.0.113.0/24', gateway: '203.0.113.1' } }), NOW, start), () => NOW);
+    writeFile(deployment(), 'control-1', '/etc/kolla/keepalived/keepalived.conf', `virtual_ipaddress {\n    ${VIP} dev ens3\n}`);
+    run('haproxy', 'keepalived', 'keystone', 'glance_api', 'nova_api', 'neutron_server');
+    const answer = signIn('lab');
+    token = answer.headers['X-Subject-Token'] ?? '';
+  });
+
+  it('answers on the ports of the services that run, and nowhere else', () => {
+    expect(signIn('other').status).toBe(401);
+    expect(ask('GET', '5000/v3/projects').body.projects.map((p: { name: string }) => p.name)).toEqual(['admin', 'service']);
+    expect(ask('GET', '8780/')).toMatchObject({ status: 0, body: expect.stringContaining('Connection refused') });
+    const { catalog } = ask('GET', '5000/v3/auth/catalog').body;
+    expect(catalog.map((s: { name: string }) => s.name)).toEqual(['keystone', 'glance', 'nova', 'neutron', 'heat', 'heat-cfn']);
+    expect(JSON.stringify(catalog)).not.toContain('cloud.lab');
+    delete deployment().hosts['control-1']!.containers.keystone;
+    expect(signIn('lab').status).toBe(0);
+  });
+
+  it('takes the only image that it knows, and refuses another file', () => {
+    const { id, status } = ask('POST', '9292/v2/images', { name: 'cirros', disk_format: 'qcow2', container_format: 'bare', visibility: 'public', os_type: 'linux' }).body;
+    expect(status).toBe('queued');
+    const upload = (text: string) => cloud.handle('PUT', `http://${VIP}:9292/v2/images/${id}/file`, { 'X-Auth-Token': token, 'Content-Type': 'application/octet-stream' }, text).status;
+    expect(upload('something else')).toBe(501);
+    expect(upload(CIRROS.text)).toBe(204);
+    expect(ask('GET', `9292/v2/images/${id}`).body).toMatchObject({ status: 'active', size: CIRROS.size, os_type: 'linux' });
+  });
+
+  it('adds a flavor once', () => {
+    const flavor = { name: 'm1.tiny', id: '1', ram: 512, vcpus: 1, disk: 1 };
+    expect(ask('POST', '8774/v2.1/flavors', { flavor }).status).toBe(200);
+    expect(ask('POST', '8774/v2.1/flavors', { flavor }).body.conflictingRequest.message).toBe('Flavor with ID 1 already exists.');
+    expect(ask('POST', '8774/v2.1/flavors', { flavor: { ...flavor, id: '2' } }).body.conflictingRequest.message).toBe('Flavor with name m1.tiny already exists.');
+  });
+
+  it('plugs one flat network into the outside, and leads nowhere when its addresses are wrong', () => {
+    const flat = { name: 'public1', 'router:external': true, 'provider:network_type': 'flat', 'provider:physical_network': 'physnet1' };
+    expect(ask('POST', '9696/v2.0/networks', { network: { ...flat, 'provider:physical_network': 'physnet2' } }).status).toBe(400);
+    const { id } = ask('POST', '9696/v2.0/networks', { network: flat }).body.network;
+    expect(ask('POST', '9696/v2.0/networks', { network: flat }).body.NeutronError.type).toBe('FlatNetworkInUse');
+    const subnet = (cidr: string, gateway_ip: string, start: string, end: string) =>
+      ask('POST', '9696/v2.0/subnets', { subnet: { network_id: id, ip_version: 4, cidr, gateway_ip, enable_dhcp: false, allocation_pools: [{ start, end }] } });
+    expect(subnet('203.0.113.0/24', '203.0.113.1', '203.0.114.1', '203.0.114.9').body.NeutronError.type).toBe('OutOfBoundsAllocationPool');
+    expect(subnet('203.0.113.0/24', '203.0.113.1', '203.0.113.1', '203.0.113.9').body.NeutronError.type).toBe('GatewayConflictWithAllocationPools');
+    expect(subnet('203.0.113.0/24', '203.0.113.1', '203.0.113.100', '203.0.113.100').status).toBe(201);
+    const router = ask('POST', '9696/v2.0/routers', { router: { name: 'r', external_gateway_info: { network_id: id } } }).body.router;
+    expect(router.external_gateway_info.external_fixed_ips[0].ip_address).toBe('203.0.113.100');
+    expect(reach(cloud.state, '203.0.113.100', 'icmp', undefined, NOW)).toBe('answer');
+    cloud.state.outside = { cidr: '198.51.100.0/24', gateway: '198.51.100.1' };
+    expect(reach(cloud.state, '203.0.113.100', 'icmp', undefined, NOW)).toBe('lost');
+    // The only address of the range is taken.
+    expect(ask('POST', '9696/v2.0/floatingips', { floatingip: { floating_network_id: id } }).status).toBe(409);
   });
 });

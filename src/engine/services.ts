@@ -1,0 +1,161 @@
+/**
+ * A first deployment: the containers of all the services of OpenStack, on servers that had none.
+ * Each service is there or not, and what needs another one fails without it. None of them does its real work: what
+ * answers to `openstack` is in the other files, and a service answers once its container is there (`endpoints`).
+ */
+import { isDeployed, textOf } from './deployed.ts';
+import { hostAddress } from './hosts.ts';
+import type { Service } from './http.ts';
+import type { Answer, Args, Call } from './kolla.ts';
+import type { CloudState } from './types.ts';
+import { absent, failed, once, printed } from './kolla.ts';
+
+const place = ({ deployment, host }: Call) => deployment.hosts[host.name]!;
+const has = (call: Call, container: string) => container in place(call).containers;
+
+/** Does the cloud itself hold this address, since `keepalived` runs? */
+export function cloudHolds(state: CloudState, address: string): boolean {
+  if (!state.deployment) return false;
+  const call = { deployment: state.deployment };
+  return behindAll(call).includes('keepalived') && internalAddress(call) === address;
+}
+
+/** The services of OpenStack that Kolla-Ansible deploys here: the container that answers, and its port. */
+const ENDPOINTS: [Service, container: string, port: number][] = [
+  ['identity', 'keystone', 5000],
+  ['image', 'glance_api', 9292],
+  ['compute', 'nova_api', 8774],
+  ['network', 'neutron_server', 9696],
+  ['placement', 'placement_api', 8780],
+];
+
+/** The addresses of the services, when the learner deploys the cloud. Only those that run. */
+export function endpoints(state: CloudState): Partial<Record<Service, string>> | undefined {
+  if (!isDeployed(state)) return undefined;
+  const call = { deployment: state.deployment! };
+  const there = behindAll(call);
+  if (!there.includes('haproxy') || !there.includes('keepalived')) return {};
+  const found = ENDPOINTS.filter(([, container]) => there.includes(container));
+  return Object.fromEntries(found.map(([service, , port]) => [service, `http://${internalAddress(call)}:${port}`]));
+}
+
+const behindAll = ({ deployment }: Pick<Call, 'deployment'>) => Object.values(deployment.hosts).flatMap((h) => Object.keys(h.containers));
+
+/** The containers behind an address: those of its host, or those of all when it is the internal address of the cloud. */
+function behind({ cloud, deployment }: Call, address: string): string[] {
+  const owner = cloud.state.hosts.find((h) => hostAddress(cloud.state, h) === address);
+  if (owner) return Object.keys(deployment.hosts[owner.name]!.containers);
+  const all = behindAll({ deployment });
+  return all.includes('keepalived') ? all : [];
+}
+
+const isOf = ({ cloud }: Call, address: string) => cloud.state.hosts.some((h) => hostAddress(cloud.state, h) === address);
+
+function databaseAnswers(call: Call, address: string): boolean {
+  const there = behind(call, address);
+  return there.includes('mariadb') && (isOf(call, address) || there.includes('proxysql'));
+}
+
+const internalAddress = ({ deployment }: Pick<Call, 'deployment'>) => {
+  for (const { files } of Object.values(deployment.hosts)) {
+    const found = /virtual_ipaddress \{\s+([\d.]+)/.exec(textOf(deployment, files['/etc/kolla/keepalived/keepalived.conf']) ?? '')?.[1];
+    if (found) return found;
+  }
+  return '';
+};
+
+/** Which container listens on a port (`ansible/group_vars/all` of Kolla-Ansible 22.2.0). */
+const PORTS: Record<string, string> = { 3306: 'mariadb', 6032: 'proxysql', 8023: 'keystone_ssh', 61313: 'haproxy' };
+
+/** `wait_for`: a port that must be free, or one that must answer. */
+export function portAnswers(call: Call): Answer {
+  const { port, host = '127.0.0.1', state = 'started' } = call.args;
+  const listens = PORTS[port];
+  if (state === 'stopped') return { changed: false, port, state };
+  if (!listens || !place(call).bare) return absent('The module "wait_for"');
+  if (behind(call, host).includes(listens)) return { changed: false, port, state };
+  return failed(`Timeout when waiting for ${call.args.search_regex ? 'search string MariaDB in ' : ''}${host}:${port}`);
+}
+
+const RABBITMQ = '4.2.0';
+
+export function keepImage(call: Call): boolean {
+  const { images } = place(call);
+  const known = images.includes(call.args.image);
+  if (!known && !call.dry) images.push(call.args.image);
+  return !known;
+}
+
+/** What Docker does before a container runs. */
+export function firstSteps(call: Call): Answer | undefined {
+  const { action, name } = call.args;
+  switch (action) {
+    case 'pull_image':
+      return { changed: keepImage(call), result: true };
+    case 'create_volume': {
+      const { volumes } = place(call);
+      const known = volumes.includes(name);
+      if (!known && !call.dry) volumes.push(name);
+      return { changed: !known };
+    }
+    case 'stop_container': {
+      if (!has(call, name)) return call.args.ignore_missing ? { changed: false } : failed(`No such container: ${name} to stop.`);
+      if (!call.dry) delete place(call).containers[name];
+      return { changed: true };
+    }
+  }
+  return undefined;
+}
+
+/** The containers that prepare a service and stop: its tables in the database, its keys, the first files of MariaDB. */
+export function prepare(call: Call): Answer {
+  const { name } = call.args;
+  keepImage(call);
+  // Never shown: it only has to be the version that runs.
+  if (name === 'rabbitmq_version_check') return printed(RABBITMQ);
+  if (name === 'bootstrap_mariadb' || /fernet_setup/.test(call.args.command ?? '')) return printed('');
+  if (!/bootstrap/.test(name)) return absent(`The container ${name}`);
+  if (databaseAnswers(call, internalAddress(call))) return printed('');
+  return { ...failed('Container exited with non-zero return code 1'), rc: 1, stderr: "Can't connect to MySQL server\n", stdout: '' };
+}
+
+/** The modules that go through the container `kolla_toolbox`. Nothing when the service answers. */
+export function askServices(call: Call, module: string, a: Args): Answer | undefined {
+  if (!has(call, 'kolla_toolbox')) return failed('kolla_toolbox container is missing or not running!');
+  if (module.startsWith('mysql_')) {
+    if (!databaseAnswers(call, a.login_host)) {
+      return failed(`unable to connect to database, check login_user and login_password are correct. Exception message: (2003, "Can't connect to MySQL server on '${a.login_host}'")`);
+    }
+    if (module === 'mysql_variables') return once(call, [module, a]);
+    if (module !== 'mysql_query') return undefined;
+    if (/wsrep_local_state_comment/.test(a.query)) return { changed: false, query_result: [[{ Variable_name: 'wsrep_local_state_comment', Value: 'Synced' }]] };
+    if (a.query === 'SHOW DATABASES;') return { changed: false, query_result: [[]] };
+    return absent(`The query "${a.query}"`);
+  }
+  if (module.startsWith('rabbitmq_') && !has(call, 'rabbitmq')) return failed('Error: unable to perform an operation on node. The container rabbitmq is not running.');
+  if (module.startsWith('openstack.')) {
+    const there = behind(call, internalAddress(call));
+    if (!there.includes('keystone') || !there.includes('haproxy')) return failed('Failed to discover available identity versions: unable to establish a connection to Keystone.');
+  }
+  if (/^openvswitch_(db|bridge|port)$/.test(module)) {
+    if (!has(call, 'openvswitch_db')) return failed('ovs-vsctl: unix:/var/run/openvswitch/db.sock: database connection failed (No such file or directory)');
+    // What must go away was never there.
+    return a.state === 'absent' ? { changed: false } : once(call, [module, call.host.name, a]);
+  }
+  return undefined;
+}
+
+/** Commands inside a container that has just started. */
+export function askContainers(call: Call, text: string): Answer | undefined {
+  const inside = /^docker exec (?:-\S+ )*(\S+) (.*)$/.exec(text);
+  if (!inside) return /sysctl -n net\.ipv6\.conf\.all\.disable_ipv6$/.test(text) ? printed('0') : undefined;
+  const [, name = '', line = ''] = inside;
+  if (!has(call, name)) return { ...failed('non-zero return code'), rc: 1, stdout: '', stderr: `Error response from daemon: No such container: ${name}` };
+  if (name === 'kolla_toolbox' && line === 'ansible --version') return printed('ansible [core 2.20.12]');
+  if (name === 'rabbitmq' && line === 'rabbitmqctl --version') return printed(RABBITMQ);
+  if (name === 'rabbitmq' && /^rabbitmqctl (wait|enable_feature_flag|list_policies) /.test(line)) return printed('');
+  if (name === 'keystone_fernet' && line.endsWith('fernet-push.sh')) return printed('');
+  if (name === 'keystone' && line.startsWith('kolla_keystone_bootstrap ')) return printed(JSON.stringify({ failed: false, ...once(call, 'the first account of Keystone') }));
+  if (name === 'openvswitch_db' && line === 'ovs-vsctl --no-wait show') return printed('');
+  return undefined;
+}

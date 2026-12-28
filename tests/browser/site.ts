@@ -202,7 +202,7 @@ try {
   const kolla = 'paths/kolla-ansible/';
   await page.goto(url);
   await page.click('a[href="paths/kolla-ansible/"]');
-  await page.waitForSelector('.soon');
+  await page.waitForSelector('[data-lab="kolla-open"]');
   await shot('8-path');
   assert.equal(await overflow(), 0);
   await openLab('kolla-servers', kolla);
@@ -253,6 +253,16 @@ try {
   await type('ssh compute-1 docker ps');
   await page.waitForTimeout(1500);
   await shot('8-bootstrap');
+  assert.equal(await overflow(), 0);
+
+  // A new cloud: the account, the script of Kolla-Ansible, and a first VM.
+  await openLab('kolla-open', kolla);
+  await shot('8-open-text');
+  for (const command of await page.locator('#solution .command code').allTextContents()) await type(command);
+  await page.waitForFunction(() => document.querySelectorAll('#objectives li.met').length === 2, null, { timeout: 60_000 });
+  await type('ping -c 2 $(openstack floating ip list -f value -c "Floating IP Address")');
+  await page.waitForTimeout(1500);
+  await shot('8-open');
   assert.equal(await overflow(), 0);
 
   // The deploy host: the real kolla-ansible brings a setting to the hosts.

@@ -16,10 +16,13 @@ export const newDeployment = (hosts: string[], over: Partial<Pick<Deployment, 't
   interfaces: ['eth0', 'eth1'],
   ...over,
   texts: {},
-  hosts: Object.fromEntries(hosts.map((name) => [name, { bare: false, reached: false, docker: true, packages: [], clock: 'running', files: {}, folders: [], containers: {} }])),
+  hosts: Object.fromEntries(hosts.map((name) => [name, { bare: false, reached: false, docker: true, packages: [], clock: 'running', images: [], volumes: [], files: {}, folders: [], containers: {} }])),
   created: [],
   cells: [],
 });
+
+/** The learner deploys this cloud with Kolla-Ansible, from empty servers. Everything in it is then to make. */
+export const isDeployed = (state: CloudState) => Object.values(state.deployment?.hosts ?? {}).some((h) => h.bare);
 
 /** A server where nothing was done yet: an Ubuntu 24.04. */
 export function emptyHost(d: Deployment, name: string): void {
@@ -64,8 +67,8 @@ export function tidy(d: Deployment): void {
  * Nothing when a file is missing: the container then stops at once.
  */
 export function filesToLoad(d: Deployment, host: string, container: string): Record<string, string> | undefined {
-  const folder = folderOf(container);
-  const { files } = d.hosts[host]!;
+  const { files, folders, containers } = d.hosts[host]!;
+  const folder = containers[container]?.folder ?? folderOf(container);
   const config = textOf(d, files[`${folder}/config.json`]);
   if (config === undefined) return undefined;
   const loaded: Record<string, string> = {};
@@ -76,9 +79,17 @@ export function filesToLoad(d: Deployment, host: string, container: string): Rec
     return undefined;
   }
   for (const { source, dest, optional } of list) {
-    const sum = files[source.replace('/var/lib/kolla/config_files', folder)];
-    if (sum !== undefined) loaded[dest.endsWith('/') ? dest + source.split('/').at(-1) : dest] = sum;
-    else if (!optional) return undefined;
+    const path = source.replace('/var/lib/kolla/config_files', folder).replace(/\/$/, '');
+    const sum = files[path];
+    if (sum !== undefined) {
+      loaded[dest.endsWith('/') ? dest + source.split('/').at(-1) : dest] = sum;
+      continue;
+    }
+    // A folder, or a name with stars: all that is there.
+    const [before, after = ''] = path.includes('*') ? path.split('*') : [`${path}/`];
+    const found = Object.keys(files).filter((f) => f.startsWith(before!) && f.endsWith(after));
+    for (const file of found) loaded[`${dest.replace(/\/$/, '')}/${file.slice(before!.lastIndexOf('/') + 1)}`] = files[file]!;
+    if (!found.length && !folders.includes(path) && !optional) return undefined;
   }
   return loaded;
 }

@@ -37,6 +37,7 @@ export function reach(
 ): Outcome {
   // The routers live on the network host.
   if (!routersWork(state, now)) return 'lost';
+  if (!leadsOutside(state, address)) return 'lost';
   const isGateway = state.ports.some((p) => p.device_owner === ROUTER_GATEWAY && hasAddress(p, address));
   if (isGateway) return protocol === 'icmp' ? 'answer' : 'lost';
   // Private addresses exist only inside the cloud: from outside, the floating IP is the only door.
@@ -46,6 +47,19 @@ export function reach(
   const router = state.routers.find((r) => r.id === floating.router_id);
   if (!router?.admin_state_up) return 'lost';
   return arrive(state, target, protocol, port, { address: from }, now);
+}
+
+/** The external network of OpenStack must describe the real one: the same addresses, and the same way out. */
+function leadsOutside({ outside, subnets, networks }: CloudState, address: string): boolean {
+  if (!outside) return true;
+  const real = parseCidr(outside.cidr)!;
+  const at = toNumber(address);
+  if (at < real.first || at > real.last) return false;
+  return subnets.some((s) => {
+    const range = parseCidr(s.cidr)!;
+    const flat = networks.find((n) => n.id === s.network_id)?.physical_network !== undefined;
+    return flat && s.gateway_ip === outside.gateway && at >= range.first && at <= range.last;
+  });
 }
 
 /** From a VM. `unknown`: nobody has this address in the simulation, so nobody can tell. */
@@ -85,6 +99,7 @@ export function reachFrom(
   if (neighbour) return 'lost';
   const source = router && routerWorks(state, router, now) && sourceOutside(state, own, router);
   if (!source) return 'lost';
+  if (!leadsOutside(state, source)) return 'lost';
   return outside ? received(protocol, port, outside.ports) : reach(state, address, protocol, port, now, source);
 }
 

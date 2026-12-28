@@ -19,8 +19,8 @@ parts:
       - { number: 4, lab: kolla-configuration }
       - { number: 5, lab: kolla-bootstrap }
       - { number: 6, lab: kolla-prechecks }
-      - { number: 7, title: Deploy the cloud }
-      - { number: 8, title: Open the cloud }
+      - { number: 7, lab: kolla-deploy }
+      - { number: 8, lab: kolla-open }
   - title: Every day
     summary: The cloud runs. Change it without breaking it.
     labs:

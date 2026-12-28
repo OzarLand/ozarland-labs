@@ -43,12 +43,12 @@ function drawServers(target: HTMLElement, { host, deploy }: CloudView): void {
   const servers = [...host].sort((a, b) => rank[a.role]! - rank[b.role]!);
   target.replaceChildren(
     zone('Deploy host', 'your terminal', ready.map(([name]) => make('li', 'vm vm-active', make('span', 'vm-name', String(name)))), 'Nothing about Kolla-Ansible yet.'),
-    zone('Servers', 'Ubuntu 24.04', servers.map((h) => box(h.name, `${h.ram_mb / 1024} GB`, roles(h.name) || 'no role yet')), ''),
+    zone('Servers', 'Ubuntu 24.04', servers.map((h) => box(h.name, `${h.ram_mb / 1024} GB`, [roles(h.name) || 'no role yet', ...(h.containers ? [`${h.containers} containers`] : [])].join(' · '))), ''),
   );
 }
 
 export function drawMap(target: HTMLElement, view: CloudView): void {
-  if (view.host.some((h) => h.bare)) return drawServers(target, view);
+  if (view.host.some((h) => h.bare) && !view.network.length) return drawServers(target, view);
   const zones = view.network.map((network) => {
     const { name } = network;
     if (network.external) {
