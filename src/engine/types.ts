@@ -117,16 +117,39 @@ export interface Keypair {
   created_at: string;
 }
 
-export type VmState = 'building' | 'active' | 'stopped' | 'error';
+/** `resized`: moved while it was off, or resized. Nova waits for a confirmation. */
+export type VmState = 'building' | 'active' | 'stopped' | 'error' | 'resized';
 
 /** Work in progress on a VM: at `next_at` (simulated milliseconds) its step takes effect. */
 export interface Task {
-  name: 'create' | 'delete' | 'start' | 'stop' | 'reboot' | 'evacuate';
+  name: 'create' | 'delete' | 'start' | 'stop' | 'reboot' | 'evacuate' | 'live-migrate' | 'migrate' | 'confirm' | 'revert';
   step: 'schedule' | 'plug' | 'finish';
   started_at: number;
   next_at: number;
-  /** The host that does the work, when it is not the host of the VM: an evacuation. */
+  /** The host that does the work, when it is not the host of the VM: a move. */
   host?: string;
+  /** The record of a move. */
+  migration_id?: number;
+  /** A block migration was asked for. */
+  block?: boolean;
+}
+
+/** One line of `openstack server migration list`. */
+export interface Migration {
+  id: number;
+  uuid: string;
+  server_id: string;
+  type: 'live-migration' | 'migration' | 'evacuation';
+  status: string;
+  source: string;
+  dest: string | null;
+  /** Why it failed. The list of the moves does not show it. */
+  reason?: string;
+  flavor_id: string;
+  user_id: string;
+  project_id: string;
+  created_at: number;
+  updated_at: number;
 }
 
 /** One line of `openstack server event list`. */
@@ -157,6 +180,10 @@ export interface Server {
   updated_at: number;
   launched_at: number | null;
   metadata: Record<string, string>;
+  /** What it was before a cold migration, which it becomes again. */
+  resized_from: 'active' | 'stopped' | null;
+  /** It stopped running at least once since the start of the lab. */
+  interrupted: boolean;
   actions: Action[];
 }
 
@@ -175,11 +202,13 @@ export interface Host {
   booted_at: number;
   agent: Agent;
   /** VMs that Nova moved away or deleted while nobody on this host could act. */
-  leftovers: { id: string; name: string; reason: 'evacuated' | 'deleted'; running: boolean }[];
+  leftovers: { id: string; name: string; reason: 'evacuated' | 'deleted' | 'migrated'; running: boolean }[];
   /** VMs that a power cut stopped. Nova does not know it until the agent is back. */
   cut_off_vms: string[];
   /** A VM was started elsewhere while it still ran here: two machines wrote to the same disk. */
   ran_twice: boolean;
+  /** Its last restart found no VM on it, and Nova sent it nothing new. */
+  clean_restart: boolean;
   journal: JournalLine[];
   /** Lines of nova-compute.log. */
   log: LogLine[];
@@ -260,5 +289,6 @@ export interface CloudState {
   security_groups: SecurityGroup[];
   keypairs: Keypair[];
   servers: Server[];
+  migrations: Migration[];
   hosts: Host[];
 }

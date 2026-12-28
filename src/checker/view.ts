@@ -24,6 +24,9 @@ export interface CloudView {
     fault: string;
     /** Nova is in charge of it: the service of its host is up. */
     managed: boolean;
+    host: string;
+    /** It stopped running at least once since the start. */
+    interrupted: boolean;
   }[];
   network: { name: string; external: boolean; subnets: string[] }[];
   subnet: { name: string; network: string; cidr: string; dhcp: boolean }[];
@@ -32,7 +35,7 @@ export interface CloudView {
   floating_ip: { name: string; network: string; server: string }[];
   security_group: { name: string }[];
   /** Compute hosts, which only the administrator sees. */
-  host: { name: string; enabled: boolean; service: 'up' | 'down'; ran_twice: boolean }[];
+  host: { name: string; enabled: boolean; service: 'up' | 'down'; ran_twice: boolean; clean_restart: boolean }[];
 }
 
 export type Resource = keyof CloudView;
@@ -69,6 +72,8 @@ export function viewOf(state: CloudState, now = Date.now() + state.clock_shift):
           security_groups: s.security_groups,
           fault: s.fault?.message ?? '',
           managed: state.hosts.some((h) => h.name === s.host && serviceUp(h, now)),
+          host: s.host ?? '',
+          interrupted: s.interrupted,
         };
       }),
     network: state.networks
@@ -108,6 +113,7 @@ export function viewOf(state: CloudState, now = Date.now() + state.clock_shift):
       enabled: h.enabled,
       service: serviceUp(h, now) ? 'up' : 'down',
       ran_twice: h.ran_twice,
+      clean_restart: h.clean_restart,
     })),
   };
 }

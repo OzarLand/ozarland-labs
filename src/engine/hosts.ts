@@ -18,7 +18,8 @@ export type HostAction =
   | 'container-stop'
   | 'container-restart'
   | 'power-on'
-  | 'power-off';
+  | 'power-off'
+  | 'reboot';
 
 /** The fault a lab puts on a host. */
 export type HostFault = 'agent-stopped' | 'agent-cut-off' | 'no-power';
@@ -79,7 +80,7 @@ export function dueAt(state: CloudState, server: Server): number {
 export function domains(state: CloudState, host: Host): { id: string; running: boolean }[] {
   const own = state.servers.filter((s) => s.host === host.name && s.launched_at !== null && s.vm_state !== 'building');
   return [
-    ...own.map((s) => ({ id: s.id, running: s.vm_state === 'active' && !host.cut_off_vms.includes(s.id) })),
+    ...own.map((s) => ({ id: s.id, running: (s.vm_state === 'active' || (s.vm_state === 'resized' && s.resized_from === 'active')) && !host.cut_off_vms.includes(s.id) })),
     ...host.leftovers.map(({ id, running }) => ({ id, running })),
   ];
 }
@@ -115,7 +116,7 @@ const writeAgentStart = (host: Host, at: number) =>
 
 // ---------------------------------------------------------------- building
 
-type Machine = Pick<Host, 'forced_down' | 'power' | 'booted_at' | 'agent' | 'leftovers' | 'cut_off_vms' | 'ran_twice' | 'journal' | 'log'>;
+type Machine = Pick<Host, 'forced_down' | 'power' | 'booted_at' | 'agent' | 'leftovers' | 'cut_off_vms' | 'ran_twice' | 'clean_restart' | 'journal' | 'log'>;
 
 export const newMachine = (now: number): Machine => ({
   forced_down: false,
@@ -132,6 +133,7 @@ export const newMachine = (now: number): Machine => ({
   leftovers: [],
   cut_off_vms: [],
   ran_twice: false,
+  clean_restart: false,
   journal: [],
   log: [],
 });
@@ -192,7 +194,13 @@ function startAgent(host: Host, at: number): void {
 }
 
 function cutPower(state: CloudState, host: Host, now: number): void {
-  const running = domains(state, host).filter((d) => d.running);
+  const found = domains(state, host);
+  host.clean_restart = !found.length && !host.enabled;
+  const running = found.filter((d) => d.running);
+  for (const { id } of running) {
+    const server = state.servers.find((s) => s.id === id);
+    if (server?.host === host.name) server.interrupted = true;
+  }
   host.cut_off_vms.push(...running.map((d) => d.id).filter((id) => !host.leftovers.some((l) => l.id === id)));
   for (const left of host.leftovers) left.running = false;
   stopAgent(host, now);
@@ -241,7 +249,9 @@ export function operate(cloud: Cloud, name: string, action: HostAction): void {
     case 'power-off':
       if (host.power === 'on') cutPower(cloud.state, host, now);
       return;
+    case 'reboot':
     case 'power-on':
+      if (action === 'reboot' && host.power === 'on') cutPower(cloud.state, host, now);
       if (host.power !== 'off') return;
       host.power = 'on';
       host.booted_at = now + BOOT;
@@ -265,6 +275,10 @@ export function settleHosts(cloud: Cloud): void {
         log(host, ready, 'INFO', 'nova.compute.manager', `[instance: ${left.id}] ${text}`, periodic(host, 'init'));
       }
       host.leftovers = host.leftovers.filter((l) => l.reason !== 'evacuated');
+      for (const m of cloud.state.migrations) {
+        if (m.type !== 'evacuation' || m.source !== host.name || m.status !== 'done') continue;
+        Object.assign(m, { status: 'completed', updated_at: ready });
+      }
       for (const server of cloud.state.servers) {
         if (!host.cut_off_vms.includes(server.id) || server.host !== host.name || server.vm_state !== 'active') continue;
         const text = 

@@ -5,6 +5,8 @@ export interface Check {
   resource: Resource;
   name: string;
   where?: Record<string, string | number | boolean>;
+  /** Values that it must not have. */
+  not?: Record<string, string | number | boolean>;
   at_least?: Record<string, number>;
 }
 
@@ -38,14 +40,13 @@ export interface Objective {
 export type Answers = Record<string, number>;
 
 /** True when a resource of that name has every value asked for. For a list, one of its items must be the value. */
-export function isMet(view: CloudView, { resource, name, where = {}, at_least = {} }: Check): boolean {
+export function isMet(view: CloudView, { resource, name, where = {}, not = {}, at_least = {} }: Check): boolean {
+  const has = (value: unknown, wanted: unknown) => (Array.isArray(value) ? value.includes(wanted) : value === wanted);
   return (view[resource] as Record<string, unknown>[]).some(
     (item) =>
       item.name === name &&
-      Object.entries(where).every(([field, wanted]) => {
-        const value = item[field];
-        return Array.isArray(value) ? value.includes(wanted) : value === wanted;
-      }) &&
+      Object.entries(where).every(([field, wanted]) => has(item[field], wanted)) &&
+      Object.entries(not).every(([field, refused]) => !has(item[field], refused)) &&
       Object.entries(at_least).every(([field, least]) => Number(item[field]) >= least),
   );
 }

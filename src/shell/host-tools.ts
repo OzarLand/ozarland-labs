@@ -231,6 +231,7 @@ export async function systemctl(args: string[], m: Machine): Promise<ToolResult>
   const words = args.filter((a) => !a.startsWith('-'));
   const [command = '', ...names] = words;
   const { host, now } = m;
+  if (args.length === 1 && (command === 'reboot' || command === 'poweroff')) return restart(command, [], m);
   if (!['status', 'start', 'stop', 'restart', 'is-active', 'is-enabled'].includes(command) || !names.length) {
     return absent(`systemctl ${args.join(' ')}`);
   }
@@ -302,6 +303,35 @@ export function journalctl(args: string[], { host, now }: Machine): ToolResult {
   return out(kept.map((l) => `${journalText(host, l)}\n`).join(''));
 }
 
+// ---------------------------------------------------------------- the machine itself
+
+/** `reboot`, `shutdown` and `poweroff`. Nobody asks if a VM still runs here. */
+export async function restart(command: 'reboot' | 'shutdown' | 'poweroff', args: string[], m: Machine): Promise<ToolResult> {
+  const words = args.filter((a) => a !== 'now' && a !== '+0');
+  const known = command === 'shutdown' ? ['-r', '-h', '-P', '--reboot', '--poweroff'] : [];
+  if (words.some((a) => !known.includes(a)) || (command === 'shutdown' && words.length === args.length)) {
+    return absent(`${command} ${args.join(' ')}`.trim());
+  }
+  const again = command === 'reboot' || words.some((a) => a === '-r' || a === '--reboot');
+  await m.act(again ? 'reboot' : 'power-off');
+  return out('');
+}
+
+export function uptime(args: string[], { host, now }: Machine): ToolResult {
+  const minutes = Math.floor((now - host.booted_at) / 60_000);
+  const days = Math.floor(minutes / 1440);
+  const hours = Math.floor(minutes / 60) % 24;
+  const rest = minutes % 60;
+  const many = (n: number, word: string) => (n ? [`${n} ${word}${n > 1 ? 's' : ''}`] : []);
+  if (args.length === 1 && /^(-p|--pretty)$/.test(args[0]!)) {
+    const parts = [...many(days, 'day'), ...many(hours, 'hour'), ...many(rest, 'minute')];
+    return out(`up ${parts.join(', ') || '0 minutes'}\n`);
+  }
+  if (args.length) return absent(`uptime ${args.join(' ')}`);
+  const long = hours ? `${String(hours).padStart(2)}:${pad(rest)}` : `${rest} min`;
+  return out(` ${clock(new Date(now))} up ${days ? `${many(days, 'day')[0]}, ` : ''}${long},  1 user\n`);
+}
+
 // ---------------------------------------------------------------- virsh
 
 export function virsh(args: string[], { host, state }: Machine): ToolResult {
@@ -352,6 +382,11 @@ export async function ipmitool(
     case 'off':
       await m.act('power-off');
       return out('Chassis Power Control: Down/Off\n');
+    case 'cycle':
+    case 'reset':
+      if (m.host.power !== 'on') return fail('Set Chassis Power Control to Cycle failed: Command not supported in present state', 1);
+      await m.act('reboot');
+      return out(`Chassis Power Control: ${order === 'cycle' ? 'Cycle' : 'Reset'}\n`);
   }
   return absent(`ipmitool chassis power ${order ?? ''}`);
 }

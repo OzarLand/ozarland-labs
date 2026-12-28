@@ -14,7 +14,7 @@ export const ROOT = path.resolve(import.meta.dirname, '..');
 export interface Cause {
   id: string;
   label: string;
-  changes: CloudChanges;
+  changes?: CloudChanges;
   /** In HTML. */
   explain: string;
   solution: string[];

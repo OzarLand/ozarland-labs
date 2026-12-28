@@ -1,6 +1,7 @@
 /** The shell of `root` on a compute host, reached with `ssh`. */
 import { Bash, defineCommand } from 'just-bash';
-import { docker, journalctl, logText, systemctl } from './host-tools.ts';
+import { isUp } from '../engine/hosts.ts';
+import { docker, journalctl, logText, restart, systemctl, uptime } from './host-tools.ts';
 import type { Machine } from './host-tools.ts';
 import type { ToolResult } from './network-tools.ts';
 
@@ -34,6 +35,10 @@ export class HostShell {
         defineCommand('journalctl', async (args) => journalctl(args, machine())),
         defineCommand('hostname', async () => ({ stdout: `${name}\n`, stderr: '', exitCode: 0 })),
         defineCommand('whoami', async () => ({ stdout: 'root\n', stderr: '', exitCode: 0 })),
+        defineCommand('uptime', async (args) => uptime(args, machine())),
+        defineCommand('reboot', (args) => restart('reboot', args, machine())),
+        defineCommand('shutdown', (args) => restart('shutdown', args, machine())),
+        defineCommand('poweroff', (args) => restart('poweroff', args, machine())),
         // The session is already the one of root.
         defineCommand('sudo', async (args, ctx) => {
           const line = args.map((a) => `'${a.replaceAll("'", "'\\''")}'`).join(' ');
@@ -43,13 +48,19 @@ export class HostShell {
           await sleep(Number.parseFloat(args[0] ?? '') || 0);
           return { stdout: '', stderr: '', exitCode: 0 };
         }),
-        ...['openstack', 'ssh', 'ping', 'nc', 'ipmitool', 'virsh', 'dmesg', 'top', 'free', 'ps', 'ip', 'ss', 'reboot', 'shutdown', 'poweroff'].map(elsewhere),
+        ...['openstack', 'ssh', 'ping', 'nc', 'ipmitool', 'virsh', 'dmesg', 'top', 'free', 'ps', 'ip', 'ss', 'uname', 'dnf', 'apt'].map(elsewhere),
       ],
     });
   }
 
   get place(): string {
     return this.cwd === ROOT ? '~' : this.cwd.replace(`${ROOT}/`, '~/');
+  }
+
+  /** False once the host went down: the session is lost. */
+  get connected(): boolean {
+    const { host, now } = this.machine();
+    return isUp(host, now);
   }
 
   async run(line: string, columns: number, signal?: AbortSignal): Promise<ToolResult> {
