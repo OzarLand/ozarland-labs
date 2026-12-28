@@ -9,10 +9,13 @@ handled by Ansible itself.
 This file works inside ansible-core, so it has its licence: GNU General Public License, version 3 or later.
 """
 
+import atexit
 import collections
 import contextlib
+import contextvars
 import copy
 import fnmatch
+import gc
 import inspect
 import io
 import itertools
@@ -23,10 +26,12 @@ import re
 import runpy
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import threading
 import types
+import typing
 
 import multiprocessing.queues
 
@@ -177,10 +182,28 @@ def _prepare_screens():
         screen.reconfigure = lambda **options: None
 
 
-def _load_ansible():
-    """Loads Ansible as a new process does, and makes it run each task here, in front of the simulated hosts."""
+def _forget_ansible():
+    """Python keeps what the last run loaded, some 60 MB, as long as one of these places remembers it."""
     for name in [n for n in sys.modules if n.split(".")[0] in ("ansible", "ansible_collections")]:
         del sys.modules[name]
+    ours = lambda thing: "ansible" in str(getattr(getattr(thing, "__self__", thing), "__module__", "")) or "ansible" in type(thing).__module__
+    sys.meta_path[:] = [finder for finder in sys.meta_path if not ours(finder)]
+    sys.path_hooks[:] = [hook for hook in sys.path_hooks if not ours(hook)]
+    for path in [p for p, finder in sys.path_importer_cache.items() if ours(finder)]:
+        del sys.path_importer_cache[path]
+    for clear in typing._cleanups:
+        clear()
+    for number in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(number, signal.SIG_DFL)
+    # This process never ends, and never makes another one.
+    os.register_at_fork = lambda **functions: None
+    atexit.register = lambda function, *args, **kwargs: function
+    gc.collect()
+
+
+def _load_ansible():
+    """Loads Ansible as a new process does, and makes it run each task here, in front of the simulated hosts."""
+    _forget_ansible()
 
     _prepare_screens()
     from ansible.utils import multiprocessing as processes
@@ -418,7 +441,8 @@ def _start(command, program, args):
     from ansible.errors import AnsibleError
 
     try:
-        return command([program, *args]).run()
+        # What the run writes in the variables of its context goes away with it.
+        return contextvars.copy_context().run(lambda: command([program, *args]).run())
     except AnsibleError as error:
         print(f"[ERROR]: {error}", file=sys.stderr)
         return error.exit_code if hasattr(error, "exit_code") else 1

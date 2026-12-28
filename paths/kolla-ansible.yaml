@@ -27,6 +27,7 @@ parts:
       - { number: 9, lab: kolla-morning }
       - { number: 10, lab: kolla-setting }
       - { number: 11, lab: kolla-restarts }
+      - { number: 12, lab: kolla-cinder }
       - { number: 13, lab: kolla-image }
       - { number: 14, lab: kolla-backup }
       - { number: 16, lab: kolla-add-compute }

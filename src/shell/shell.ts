@@ -19,6 +19,7 @@ import { curl, scp, sshKeygen } from './deploy-host.ts';
 import { ETC, HOME, SOURCES } from '../engine/deployed.ts';
 import { Files } from './files.ts';
 import { ls } from './ls.ts';
+import { openssl } from './openssl.ts';
 import { NotSimulated, VmShell, isOpen } from './vm-shell.ts';
 
 export { HOME };
@@ -206,6 +207,7 @@ export class Shell {
       ls(),
       defineCommand('curl', curl),
       defineCommand('ssh-keygen', sshKeygen),
+      defineCommand('openssl', (args, context) => openssl(args, context, host.state())),
       defineCommand('hostname', async () => out('deploy\n')),
       defineCommand('chown', async (args, { fs, cwd }) => {
         const [owner = '', ...paths] = args.filter((a) => !a.startsWith('-'));
@@ -292,12 +294,21 @@ export class Shell {
       return { stdout: '', stderr: '', code: 0 };
     }
     const env = { ...this.env, COLUMNS: String(columns) };
-    const result = await this.bash.exec(line, { env, cwd: this.cwd, ...(signal ? { signal } : {}) });
+    const result = await this.bash.exec((await this.longCalls(line)) + line, { env, cwd: this.cwd, ...(signal ? { signal } : {}) });
     this.env = result.env;
     this.cwd = result.env.PWD ?? this.cwd;
     // As a real system says it.
     const stderr = result.stderr.replace(/EACCES: permission denied, \w+ '[^']*'/g, 'Permission denied');
     return { stdout: result.stdout, stderr, code: result.exitCode };
+  }
+
+  /** The simulated bash gives nine arguments at most to a program that is a file, and as many as you want to a function. */
+  private async longCalls(line: string): Promise<string> {
+    const { VIRTUAL_ENV: venv } = this.env;
+    if (!venv || line.split(/\s+/).length <= 10) return '';
+    const there = [];
+    for (const name of KOLLA_PROGRAMS) if (await this.bash.fs.exists(`${venv}/bin/${name}`)) there.push(`${name}() { in-page ${name} "$@"; }; `);
+    return there.join('');
   }
 
   private async runRemote(remote: RemoteShell, line: string, columns: number, signal?: AbortSignal): Promise<ShellResult> {

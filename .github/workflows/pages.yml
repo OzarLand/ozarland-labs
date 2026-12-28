@@ -18,6 +18,43 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  labs:
+    name: Play the labs (${{ matrix.part }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ["1/5", "2/5", "3/5", "4/5", "5/5"]
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install the dependencies
+        run: npm ci
+
+      - name: Keep the openstack client between runs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: .cache/wheels
+          key: wheels-${{ hashFiles('client/requirements.txt', 'client/kolla-requirements.txt', 'package-lock.json') }}
+
+      - name: Prepare the openstack client
+        run: npm run client
+
+      - name: Play the labs with the real client
+        run: npm run check-labs
+        env:
+          LABS_PART: ${{ matrix.part }}
+
   build:
     name: Check and build
     runs-on: ubuntu-24.04
@@ -51,9 +88,6 @@ jobs:
 
       - name: Prepare the openstack client
         run: npm run client
-
-      - name: Play the labs with the real client
-        run: npm run check-labs
 
       - name: Build the site
         run: npm run build
@@ -89,7 +123,7 @@ jobs:
 
   deploy:
     name: Deploy to GitHub Pages
-    needs: build
+    needs: [labs, build]
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     timeout-minutes: 15

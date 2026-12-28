@@ -6,6 +6,7 @@
  * scripts of the images of Kolla 22.2.0. Only what the roles of Nova use is here; the rest is refused.
  */
 import { md5 } from 'js-md5';
+import { haproxyStarts } from './certificates.ts';
 import type { Cloud } from './cloud.ts';
 import { imageId, shortName } from './containers.ts';
 import { BACKUPS, BACKUP_TEXT, cardsOf, filesToLoad, folderOf, hasAgents, loadFiles, setting, textOf, tidy, writeFile } from './deployed.ts';
@@ -146,9 +147,11 @@ function file({ deployment, host, args, dry }: Call): Answer {
 
 function copy({ deployment, host, args, content, dry }: Call): Answer {
   if (content === undefined) return absent('The module "copy" without a file');
-  const changed = textOf(deployment, deployment.hosts[host.name]!.files[args.dest]) !== content;
-  if (!dry) writeFile(deployment, host.name, args.dest, content);
-  return { changed, dest: args.dest };
+  // A whole folder comes file by file, and each says its name apart.
+  const dest = args.dest.endsWith('/') ? `${args.dest}${args._original_basename.split('/').at(-1)}` : args.dest;
+  const changed = textOf(deployment, deployment.hosts[host.name]!.files[dest]) !== content;
+  if (!dry) writeFile(deployment, host.name, dest, content);
+  return { changed, dest };
 }
 
 // ---------------------------------------------------------------- containers
@@ -224,6 +227,7 @@ function startAgain(call: Call): Answer {
   }
   kept.started_at = cloud.now();
   delete kept.stopped_at;
+  if (args.name === 'haproxy' && !haproxyStarts(deployment, kept.loaded)) kept.stopped_at = cloud.now();
   if (hasAgents(deployment, host.name) && (args.name === agentOf(host).container || host.helpers[args.name])) {
     operate(cloud, host.name, 'unit-restart', args.name);
     // The unit gives the hand back when the new container runs.

@@ -1,6 +1,9 @@
 /** A simple picture of the cloud, with names instead of identifiers. The checks and the map of the page read it. */
 import { BACKUPS, RESERVED, wantedForCompute } from '../engine/deployed.ts';
 import { RESERVED_RAM, domains, helperRuns, plugsNow, serviceUp } from '../engine/hosts.ts';
+import { CURRENT, RENEWED, served } from '../engine/certificates.ts';
+import { endpoints, isServed } from '../engine/services.ts';
+import { lacksForVolumes } from '../engine/volumes.ts';
 import { deployView } from './deploy-files.ts';
 import type { DeployView, Files } from './deploy-files.ts';
 import type { CloudState, DeployedContainer, Host, Port } from '../engine/types.ts';
@@ -83,6 +86,12 @@ export interface CloudView {
     renewed: string[];
     /** `nova` and `neutron`, when they have this host in their lists. */
     in_lists: string[];
+    /** On the control host: the certificate that a client of the cloud receives. `renewed` is the one that has just come. */
+    certificate: '' | 'current' | 'renewed';
+    /** The volume group on its second disk. */
+    volume_group: string;
+    /** Cinder answers, and a VM there can take a volume. */
+    takes_volumes: boolean;
     /** Containers that nobody stopped. */
     running: number;
     /** Full backups of the database on its disk. */
@@ -218,6 +227,9 @@ export function viewOf(state: CloudState, files: Files = {}, now = Date.now() + 
       role: h.role,
       ram_mb: h.ram,
       in_lists: [...(computes(state).includes(h) ? ['nova'] : []), ...(kindsOf(h, now).length ? ['neutron'] : [])],
+      certificate: h.role !== 'control' || !state.deployment ? '' : ({ [CURRENT]: 'current', [RENEWED]: 'renewed' } as const)[served(state) ?? ''] ?? '',
+      volume_group: state.deployment?.hosts[h.name]?.disks?.find((d) => d.group)?.group ?? '',
+      takes_volumes: h.role === 'compute' && Boolean(state.deployment?.in_service && 'volume' in (endpoints(state) ?? {}) && isServed(state, 'volume')) && !lacksForVolumes(state, h.name).length,
       running: Object.values(state.deployment?.hosts[h.name]?.containers ?? {}).filter((c) => !c.stopped_at).length,
       backups: Object.keys(state.deployment?.hosts[h.name]?.files ?? {}).filter((f) => f.startsWith(BACKUPS) && f.endsWith('.gz')).length,
       bare: state.deployment?.hosts[h.name]?.bare ?? false,

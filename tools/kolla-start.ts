@@ -9,6 +9,7 @@ import { loadPyodide } from 'pyodide';
 import { OpenStackClient, openrc } from '../src/client/runtime.ts';
 import { buildCloud } from '../src/engine/build.ts';
 import type { CloudDescription, KollaStart } from '../src/engine/build.ts';
+import { deployedCertificates } from '../src/engine/certificates.ts';
 import { Cloud } from '../src/engine/cloud.ts';
 import { ETC, emptyHost, newDeployment } from '../src/engine/deployed.ts';
 import { HOME, VENV } from '../src/shell/shell.ts';
@@ -55,7 +56,7 @@ lab_files
 `;
 
 async function make(description: CloudDescription): Promise<KollaStart> {
-  const { servers = 'deployed', kolla_ansible: tools = 'system', interfaces = ['eth0', 'eth1'], inventory = 'ready', configuration = 'ready', files: more = {}, commands = [], prepared, deployed, in_service, globals: other = {} } = description.deploy_host ?? {};
+  const { servers = 'deployed', kolla_ansible: tools = 'system', interfaces = ['eth0', 'eth1'], inventory = 'ready', configuration = 'ready', files: more = {}, commands = [], prepared, deployed, in_service, certificate, globals: other = {} } = description.deploy_host ?? {};
   const state = buildCloud(description);
   const names = state.hosts.map((h) => h.name);
   state.deployment = newDeployment(names, { tools, interfaces, ...(servers === 'empty' ? { commands: prepared ? ['bootstrap-servers', 'deploy', 'post-deploy'] : commands } : {}) });
@@ -72,6 +73,8 @@ async function make(description: CloudDescription): Promise<KollaStart> {
   if (inventory !== 'none') files[`${HOME}/multinode`] = { example, ready }[inventory].inventory;
   if (configuration === 'example') Object.assign(files, { [`${ETC}/globals.yml`]: example.globals, [`${ETC}/passwords.yml`]: example.passwords });
   if (configuration === 'ready') Object.assign(files, { [`${ETC}/globals.yml`]: globals(interfaces, other), [`${ETC}/passwords.yml`]: ready.passwords });
+
+  if (certificate) for (const [name, text] of Object.entries(deployedCertificates())) files[`${ETC}/certificates/${name}`] = text;
 
   const run = (program: string, args: string[], env: Record<string, string>) => {
     const request = { cwd: HOME, home: HOME, folders: [HOME, ETC], stdin: '', terminal: false, columns: 200, live: false };
@@ -104,7 +107,8 @@ async function make(description: CloudDescription): Promise<KollaStart> {
 
 /** All that counts for the deployment of a cloud in service. What the lab adds to it comes later: these labs share one. */
 function beforeService({ release, project, user, admin, quota, control_hosts, hosts, deploy_host = {} }: CloudDescription): CloudDescription {
-  const { new_builds, edited, files, strangers, clock_stopped, other_interfaces, ...shared } = deploy_host;
+  // The dates count from the start of the lab, and not here.
+  const { new_builds, new_disks, edited, files, strangers, clock_stopped, other_interfaces, ...shared } = deploy_host;
   const plain = (h: CloudDescription['hosts'][number]) => ({ name: h.name, vcpus: h.vcpus, ram_mb: h.ram_mb, disk_gb: h.disk_gb });
   return { title: 'The start', release, project, user, admin, quota, hosts: hosts.map(plain), control_hosts: control_hosts!.map((h) => plain(h as never)), deploy_host: shared, flavors: [], images: [], networks: [] };
 }
@@ -117,7 +121,7 @@ export async function kollaStart(lab: CloudDescription): Promise<KollaStart | un
   if (!lab.control_hosts) return undefined;
   const description = lab.deploy_host?.in_service ? beforeService(lab) : lab;
   const digest = createHash('sha256').update(JSON.stringify(description));
-  const engine = ['build', 'containers', 'deployed', 'hosts', 'kolla', 'services', 'system'].map((name) => `src/engine/${name}.ts`);
+  const engine = ['build', 'certificates', 'containers', 'deployed', 'hosts', 'kolla', 'services', 'system'].map((name) => `src/engine/${name}.ts`);
   for (const file of ['.cache/client/kolla.zip', '.cache/client/client.zip', 'client/bootstrap.py', 'client/kolla.py', 'tools/kolla-start.ts', ...engine]) digest.update(read(file));
   const kept = path.join(ROOT, `.cache/kolla/${digest.digest('hex').slice(0, 16)}.json`);
   if (existsSync(kept)) return JSON.parse(readFileSync(kept, 'utf8'));

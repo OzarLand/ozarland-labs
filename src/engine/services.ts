@@ -5,6 +5,7 @@
  */
 import { isDeployed, textOf } from './deployed.ts';
 import { agentOf, hostAddress, operate } from './hosts.ts';
+import { inHttps } from './certificates.ts';
 import { shortName } from './containers.ts';
 import type { Service } from './http.ts';
 import type { Answer, Args, Call } from './kolla.ts';
@@ -29,6 +30,7 @@ const ENDPOINTS: [Service, container: string, port: number][] = [
   ['compute', 'nova_api', 8774],
   ['network', 'neutron_server', 9696],
   ['placement', 'placement_api', 8780],
+  ['volume', 'cinder_api', 8776],
 ];
 
 /** The addresses of the services, when the learner deploys the cloud. Only those that run. */
@@ -38,7 +40,23 @@ export function endpoints(state: CloudState): Partial<Record<Service, string>> |
   const there = behindAll(call);
   if (!there.includes('haproxy') || !there.includes('keepalived')) return {};
   const found = ENDPOINTS.filter(([, container]) => there.includes(container));
-  return Object.fromEntries(found.map(([service, , port]) => [service, `http://${internalAddress(call)}:${port}`]));
+  return Object.fromEntries(found.map(([service, , port]) => [service, `${inHttps(state) ? 'https' : 'http'}://${internalAddress(call)}:${port}`]));
+}
+
+/** HAProxy knows this service since its last start. Kolla-Ansible writes the file of a new service, and restarts HAProxy only in some runs. */
+export function isServed(state: CloudState, service: Service): boolean {
+  const container = ENDPOINTS.find(([name]) => name === service)![1];
+  if (container !== 'cinder_api') return true;
+  return Object.values(state.deployment!.hosts).some((h) => `/etc/haproxy/services.d/${frontendFile(container)}` in (h.containers.haproxy?.loaded ?? {}));
+}
+
+const frontendFile = (container: string) => `${container.replaceAll('_', '-')}.cfg`;
+
+/** What HAProxy says of the services that it knows: the prechecks look for their names. */
+function haproxyStat(call: Call): string {
+  const files = Object.keys(place(call).containers.haproxy!.loaded).filter((f) => f.startsWith('/etc/haproxy/services.d/'));
+  const names = files.map((f) => f.split('/').at(-1)!.replace('.cfg', '').replaceAll('-', '_'));
+  return ['# pxname,svname', ...names.flatMap((n) => [`${n}_front,FRONTEND`, `${n}_back,BACKEND`]), ''].join('\n');
 }
 
 const behindAll = ({ deployment }: Pick<Call, 'deployment'>) => Object.values(deployment.hosts).flatMap((h) => running(h.containers));
@@ -175,12 +193,15 @@ export function askServices(call: Call, module: string, a: Args): Answer | undef
 
 /** Commands inside a container that has just started. */
 export function askContainers(call: Call, text: string): Answer | undefined {
+  if (/^echo "show stat" \| docker exec -i haproxy socat unix-connect:\S+ stdio$/.test(text)) return has(call, 'haproxy') ? printed(haproxyStat(call)) : failed('No such container: haproxy');
   const inside = /^docker exec (?:-\S+ )*(\S+) (.*)$/.exec(text);
   if (!inside) return /sysctl -n net\.ipv6\.conf\.all\.disable_ipv6$/.test(text) ? printed('0') : undefined;
   const [, name = '', line = ''] = inside;
   if (!has(call, name)) return { ...failed('non-zero return code'), rc: 1, stdout: '', stderr: `Error response from daemon: No such container: ${name}` };
   if (name === 'kolla_toolbox' && line === 'ansible --version') return printed('ansible [core 2.20.12]');
   if (name === 'rabbitmq' && line === 'rabbitmqctl --version') return printed(RABBITMQ);
+  // The prechecks refuse the queues of another type, which Kolla-Ansible no longer makes.
+  if (name === 'rabbitmq' && line === 'rabbitmqctl list_queues --silent name type --formatter json') return printed('[{"name":"conductor","type":"quorum"}]');
   if (name === 'rabbitmq' && /^rabbitmqctl (wait|enable_feature_flag|list_policies) /.test(line)) return printed('');
   if (name === 'keystone_fernet' && line.endsWith('fernet-push.sh')) return printed('');
   if (name === 'keystone' && line.startsWith('kolla_keystone_bootstrap ')) return printed(JSON.stringify({ failed: false, ...once(call, 'the first account of Keystone') }));

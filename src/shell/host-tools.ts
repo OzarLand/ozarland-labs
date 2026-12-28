@@ -311,7 +311,8 @@ export async function systemctl(args: string[], m: Machine): Promise<ToolResult>
   let code = 0;
   for (const given of names) {
     const unit = given.endsWith('.service') ? given : `${given}.service`;
-    const name = CONTAINERS[host.role].map(([n]) => n).find((n) => unitOf(n) === unit);
+    const there = m.state.deployment?.hosts[host.name]?.bare ? containersOf(m) : CONTAINERS[host.role];
+    const name = there.map(([n]) => n).find((n) => unitOf(n) === unit);
     if (!name) {
       const what = `${unit}: this lab only knows the units of the containers, such as ${unitOf(agentOf(host).container)}.\n`;
       return { stdout: text, stderr: what, exitCode: command === 'status' ? 4 : 5 };
@@ -344,6 +345,11 @@ export async function systemctl(args: string[], m: Machine): Promise<ToolResult>
       // What Kolla-Ansible stopped can start again.
       if (command === 'start' && kept?.stopped_at && !isAgent && !helper) {
         await m.act('unit-start', name);
+        continue;
+      }
+      // It looks at its disk again.
+      if (command === 'restart' && name === 'cinder_volume' && !kept?.stopped_at) {
+        await m.act('unit-restart', name);
         continue;
       }
       if (!isAgent && (!helper || (command === 'stop' && name === LIBVIRT))) return absent(`systemctl ${command} ${unit}`);

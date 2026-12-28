@@ -1,10 +1,18 @@
 /** Reads the files of the deploy host, as Kolla-Ansible will: its inventory, its settings, its passwords. */
 import { parse } from 'yaml';
 import { BACKUP_TEXT, ETC } from '../engine/deployed.ts';
+import { CURRENT, RENEWED, usable } from '../engine/certificates.ts';
 import { hostAddress } from '../engine/hosts.ts';
 import type { CloudState } from '../engine/types.ts';
 
 export type Files = Record<string, string>;
+
+type Pem = '' | 'current' | 'renewed' | 'broken';
+const pem = (text: string | undefined): Pem => {
+  if (text === undefined) return '';
+  const name = usable(text);
+  return name === CURRENT ? 'current' : name === RENEWED ? 'renewed' : 'broken';
+};
 
 export interface DeployView {
   /** The checks name each thing by its name; there is one deploy host. */
@@ -37,6 +45,11 @@ export interface DeployView {
   passed: string[];
   /** The settings remove some of the checks of `prechecks`. */
   checks_off: boolean;
+  /** Cinder, on a volume group of a server, and without its backups. */
+  cinder_lvm: boolean;
+  /** The two files of HAProxy. `current`: the certificate that ends soon. `renewed`: the next one. `broken`: HAProxy cannot start with it. */
+  external_pem: Pem;
+  internal_pem: Pem;
   /** A full backup of the database is on this computer. */
   backup: boolean;
   /** Passwords that `prechecks` refuses because they are empty. */
@@ -79,6 +92,9 @@ function settings(text: string): Record<string, unknown> | undefined {
   }
 }
 
+/** What the filter `bool` of Ansible takes for true. */
+const yes = (value: unknown) => /^(true|yes|on|1|t|y)$/i.test(String(value));
+
 /** The address of the gateway, and those of the services outside the cloud, in the network of the servers. */
 const TAKEN = ['192.0.2.0', '192.0.2.1', '192.0.2.53', '192.0.2.255'];
 
@@ -115,6 +131,9 @@ export function deployView(state: CloudState, files: Files, home = '/home/learne
     internal_address: internalAddress(state, given.kolla_internal_vip_address),
     passed: state.deployment?.passed ?? [],
     checks_off: Object.entries(given).some(([name, v]) => name.startsWith('prechecks_enable_') && /^(false|no|off|0)$/i.test(String(v))),
+    cinder_lvm: yes(given.enable_cinder) && yes(given.enable_cinder_backend_lvm) && given.enable_cinder_backup !== undefined && !yes(given.enable_cinder_backup),
+    external_pem: pem(files[`${ETC}/certificates/haproxy.pem`]),
+    internal_pem: pem(files[`${ETC}/certificates/haproxy-internal.pem`]),
     backup: paths.some((p) => p.endsWith('.gz') && files[p] === BACKUP_TEXT),
     // The same search as the task "Checking empty passwords" of the role prechecks.
     empty_passwords: (files[`${ETC}/passwords.yml`] ?? '').split('\n').filter((l) => /^[^#].*:\s*$/.test(l) && !l.includes('ssh_key')).length,

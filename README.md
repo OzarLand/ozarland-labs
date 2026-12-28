@@ -45,6 +45,7 @@ after the other. These are written; the rest is on the way.
 | 9. [The morning tour](labs/kolla-morning/) | Four looks at a cloud in use, and one sick container. One of two faults |
 | 10. [Change one setting of Nova](labs/kolla-setting/) | Write one setting, bring it to the hosts, check what restarted |
 | 11. [Who restarts?](labs/kolla-restarts/) | A setting for one service only, with a prediction and a proof |
+| 12. [Give the VMs disks of their own](labs/kolla-cinder/) | Add Cinder to a cloud in use: a service is more than its containers |
 | 13. [Update one image](labs/kolla-image/) | What `pull` and `deploy` do with a new build under the same tag |
 | 14. [Back up the database](labs/kolla-backup/) | A command that ends well and saves nothing, then a real backup and its copy |
 | 16. [One more compute](labs/kolla-add-compute/) | A new server joins a cloud in use, and `--limit` does not mean what it seems |
@@ -88,7 +89,8 @@ page ── terminal ── simulated bash ──┐
   hosts behind it are simulated. On empty servers it can run `bootstrap-servers`, `prechecks`, `pull`, `deploy` and
   `post-deploy`, in full: the files are the real ones, and a container is only a name that is there or not. On the cloud of
   the island, in use, `genconfig`, `reconfigure`, `deploy-containers`, `check`, `mariadb-backup` and `stop` run in full too, and the commands of the empty servers bring in a new one.
-  `stop` only stops whole servers, a backup is a file with nothing to restore inside, and `scp` only copies from a server to your computer. There, only `nova_scheduler`,
+  `stop` only stops whole servers, a backup is a file with nothing to restore inside, and `scp` only copies from a server to your computer.
+  Cinder can join that cloud, on a second disk of a server; `vgs` and `pvs` say what is on it. A VM takes a volume only when Cinder is deployed in full. There, only `nova_scheduler`,
   `nova_compute`, libvirt, Open vSwitch, its agent and the metadata agent can stop, start, or fall sick. In the lab "Change one setting of
   Nova", the hosts only know Nova, always with `-t nova`.
   Of the settings that you write, only `reserved_host_memory_mb` and the `debug` of `nova-scheduler` change how the cloud works; a run writes the others in

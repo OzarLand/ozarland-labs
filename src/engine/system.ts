@@ -4,6 +4,7 @@
  */
 import { cardsOf, textOf, writeFile } from './deployed.ts';
 import { hostAddress } from './hosts.ts';
+import { groupOf } from './lvm.ts';
 import type { Answer, Call } from './kolla.ts';
 import { absent, failed, once, printed } from './kolla.ts';
 
@@ -152,6 +153,8 @@ function lookAt(call: Call, text: string): Answer | undefined {
   }
   if (text.startsWith('systemctl is-active chrony')) return ended(right ? 0 : 3, `inactive\ninactive\ninactive\ninactive\n${right ? 'active' : 'inactive'}\n`);
   if (text === 'timedatectl status') return said(clockStatus(cloud.now(), right));
+  const group = /^vgs (\S+)$/.exec(text)?.[1];
+  if (group) return groupOf(deployment, call.host.name, group) ? said(`${group}\n`) : ended(5, '', `  Volume group "${group}" not found\n  Cannot process volume group ${group}`);
   const address = /^ping -c 3 (\S+)$/.exec(text)?.[1];
   if (address) {
     const answers = deployment.strangers.includes(address) || cloud.state.hosts.some((h) => hostAddress(cloud.state, h) === address);

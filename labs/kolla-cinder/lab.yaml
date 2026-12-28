@@ -1,0 +1,125 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 35
+title: Give the VMs disks of their own
+summary: The orders of the shop need a safe place. Add Cinder to a cloud in use, and see that a service is more than its containers.
+level: advanced
+minutes: 30
+releases: ["2026.1"]
+cloud: island
+changes:
+  deploy_host:
+    new_disks:
+      - { host: compute-2, name: sdb, size_gb: 500 }
+
+objectives:
+  - id: disk
+    text: "The new disk of `compute-2` holds the volume group `cinder-volumes`."
+    check: { resource: host, name: compute-2, where: { volume_group: cinder-volumes } }
+    hints:
+      - "Look at the disks first: `ssh compute-2 lsblk`. The new one has nothing under its name."
+      - "Two commands on `compute-2`: `pvcreate /dev/sdb` gives the disk to LVM, then `vgcreate cinder-volumes /dev/sdb` makes the group. Kolla-Ansible looks for this name."
+
+  - id: settings
+    text: "`compute-2` is in the group `[storage]` of your inventory, and `globals.yml` asks for Cinder with LVM, without backups."
+    check: { resource: deploy, name: deploy, where: { storage: compute-2, strangers: 0, cinder_lvm: true, readable: true } }
+    hints:
+      - "In `multinode`, the group `[storage]` is near the top, and it is empty. Write `compute-2` under it."
+      - "In `/etc/kolla/globals.yml`, add three lines: `enable_cinder: \"yes\"`, `enable_cinder_backend_lvm: \"yes\"` and `enable_cinder_backup: \"no\"`."
+
+  - id: tag
+    text: "Before you deploy: a colleague proposes `kolla-ansible deploy -i multinode -t cinder`, to disturb nobody. It ends without an error. What does `openstack volume list` say then?"
+    question:
+      choices:
+        - text: "Connection refused: HAProxy does not know Cinder yet"
+          correct: true
+          why: "The containers of Cinder run, and the file for HAProxy is written. But the task that restarts HAProxy does not have the tag `cinder`. Nobody listens on the address of the cloud, port 8776."
+        - text: "An empty list: all is ready"
+          why: "`-t cinder` runs the tasks with this tag, and only them. Cinder also needs HAProxy, Nova, and the two containers that carry a disk through the network: `iscsid` and `tgtd`."
+        - text: "An error of Keystone: it does not know Cinder"
+          why: "Keystone knows it: the run with `-t cinder` wrote the service and its address there. `openstack catalog list` shows it. The address does not answer."
+      shown_by: "sed -i '/^.storage.$/a compute-2' multinode; kolla-ansible deploy -i multinode -t cinder -e enable_cinder=yes -e enable_cinder_backend_lvm=yes -e enable_cinder_backup=no > try.txt 2>&1; openstack volume list 2>&1 | grep -o 'Connection refused' | tail -1"
+      shows: Connection refused
+    hints:
+      - "Which way does your command take? Your computer, the address of the cloud, HAProxy, then the container of Cinder. Who must learn that Cinder exists?"
+
+  - id: deployed
+    text: "Cinder answers, and the VMs of both compute servers can take a volume."
+    check:
+      - { resource: host, name: compute-1, where: { takes_volumes: true } }
+      - { resource: host, name: compute-2, where: { takes_volumes: true } }
+    hints:
+      - "The usual order: `kolla-ansible prechecks -i multinode --use-test-images`, then `pull`, then `deploy`. Without a tag: Cinder needs others to change with it."
+      - "`prechecks` stops on `vgs cinder-volumes`? The volume group is not on the server that is in `[storage]`. On `Please enable at least one backend`? A line is missing in `globals.yml`."
+      - "You used `-t cinder`? Nothing is lost. Run `kolla-ansible deploy -i multinode` without a tag: it adds what is missing."
+
+  - id: volume
+    text: "`shop` has a volume named `orders`, of 10 GB."
+    check: { resource: volume, name: orders, where: { status: in-use, size: 10, server: shop, in_vm: shop } }
+    hints:
+      - "`openstack volume create --size 10 orders`, wait some seconds until it is `available`, then `openstack server add volume shop orders`."
+      - "The volume is in `error`? `openstack volume service list`: is `cinder-volume` up? If you made the volume group after the deployment, `cinder-volume` has not seen it: `ssh compute-2 systemctl restart kolla-cinder_volume-container.service`. Then delete the volume, and create it again."
+
+  - id: vms
+    text: "`shop` and `db` never stopped."
+    keep: true
+    check:
+      - { resource: server, name: shop, where: { status: ACTIVE, interrupted: false } }
+      - { resource: server, name: db, where: { status: ACTIVE, interrupted: false } }
+    hints: []
+
+solution:
+  - ssh compute-2 lsblk
+  - ssh compute-2 pvcreate /dev/sdb
+  - ssh compute-2 vgcreate cinder-volumes /dev/sdb
+  - ssh compute-2 vgs
+  - sed -i '/^.storage.$/a compute-2' multinode
+  - "echo 'enable_cinder: \"yes\"' >> /etc/kolla/globals.yml"
+  - "echo 'enable_cinder_backend_lvm: \"yes\"' >> /etc/kolla/globals.yml"
+  - "echo 'enable_cinder_backup: \"no\"' >> /etc/kolla/globals.yml"
+  - tail -4 /etc/kolla/globals.yml
+  - kolla-ansible prechecks -i multinode --use-test-images > checks.txt
+  - tail -6 checks.txt
+  - kolla-ansible pull -i multinode > pull.txt
+  - kolla-ansible deploy -i multinode > deploy.txt
+  - tail -6 deploy.txt
+  - openstack volume service list
+  - openstack volume create --size 10 orders
+  - sleep 5
+  - openstack volume list
+  - openstack server add volume shop orders
+  - sleep 5
+  - openstack volume list
+  - ssh compute-2 vgs
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: only the tag of Cinder
+    commands:
+      - ssh compute-2 vgcreate cinder-volumes /dev/sdb
+      - sed -i '/^.storage.$/a compute-2' multinode
+      - "printf 'enable_cinder: \"yes\"\\nenable_cinder_backend_lvm: \"yes\"\\nenable_cinder_backup: \"no\"\\n' >> /etc/kolla/globals.yml"
+      - kolla-ansible deploy -i multinode -t cinder
+      - openstack volume create --size 10 orders || true
+    open: [tag, deployed, volume]
+  - name: the volume group is missing
+    commands:
+      - sed -i '/^.storage.$/a compute-2' multinode
+      - "printf 'enable_cinder: \"yes\"\\nenable_cinder_backend_lvm: \"yes\"\\nenable_cinder_backup: \"no\"\\n' >> /etc/kolla/globals.yml"
+      - kolla-ansible prechecks -i multinode --use-test-images | grep 'cinder-volumes' && kolla-ansible deploy -i multinode
+      - openstack volume create --size 10 orders
+      - sleep 10
+      - openstack server add volume shop orders || true
+    open: [disk, tag, volume]
+  - name: no backend
+    commands:
+      - ssh compute-2 vgcreate cinder-volumes /dev/sdb
+      - sed -i '/^.storage.$/a compute-2' multinode
+      - "printf 'enable_cinder: \"yes\"\\nenable_cinder_backup: \"no\"\\n' >> /etc/kolla/globals.yml"
+      - kolla-ansible prechecks -i multinode --use-test-images | grep 'at least one backend'
+    open: [settings, tag, deployed, volume]
+
+learn_more:
+  - { title: "Where Cinder and Glance keep their data: LVM, Ceph or NFS", url: "https://academy.ozarland.com/deploy/storage/cinder-and-glance-backends-compared-lvm-ceph-nfs/" }
+  - { title: "Cinder, in Kolla-Ansible", url: "https://docs.openstack.org/kolla-ansible/2026.1/reference/storage/cinder-guide.html" }
