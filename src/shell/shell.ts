@@ -177,20 +177,35 @@ export class Shell {
         if (text === undefined) return out('');
         try {
           await fs.writeFile(path, text);
-        } catch {
-          return fail(`${name}: ${given}: No such file or directory`, 1);
+        } catch (error) {
+          return fail(`${name}: ${given}: ${String(error).includes('EACCES') ? 'Permission denied' : 'No such file or directory'}`, 1);
         }
         return out('');
       });
+    const disk = new Files(
+      { [`${HOME}/.keep`]: '', '/tmp/.keep': '', ...(tools === 'none' ? {} : { '/etc/.keep': '' }), ...(deploys ? { [`${SOURCES}/.keep`]: '' } : {}), ...files },
+      true,
+    );
     /** What the deploy host has besides Kolla-Ansible. */
     const deployHost = [
-      defineCommand('sudo', async (args, ctx) => ctx.exec!(quoted(args), { cwd: ctx.cwd })),
+      defineCommand('sudo', async (args, ctx) => {
+        disk.root = true;
+        try {
+          return await ctx.exec!(quoted(args), { cwd: ctx.cwd });
+        } finally {
+          disk.root = false;
+        }
+      }),
       defineCommand('whoami', async () => out('learner\n')),
       defineCommand('hostname', async () => out('deploy\n')),
-      // The files have no owner here: every one is the learner's.
       defineCommand('chown', async (args, { fs, cwd }) => {
-        const [, ...paths] = args.filter((a) => !a.startsWith('-'));
-        for (const path of paths) if (!(await fs.exists(fs.resolvePath(cwd, path)))) return fail(`chown: cannot access '${path}': No such file or directory`, 1);
+        const [owner = '', ...paths] = args.filter((a) => !a.startsWith('-'));
+        for (const given of paths) {
+          const path = fs.resolvePath(cwd, given);
+          if (!(await fs.exists(path))) return fail(`chown: cannot access '${given}': No such file or directory`, 1);
+          if (!disk.root && disk.isForeign(path)) return fail(`chown: changing ownership of '${given}': Operation not permitted`, 1);
+          if (/^learner(:|$)/.test(owner)) disk.mine?.add(path);
+        }
         return paths.length ? out('') : fail('chown: missing operand', 1);
       }),
       ...['apt', 'apt-get'].map((name) =>
@@ -206,7 +221,7 @@ export class Shell {
     this.bash = new Bash({
       cwd: HOME,
       env: this.env,
-      fs: new Files({ [`${HOME}/.keep`]: '', '/tmp/.keep': '', ...(tools === 'none' ? {} : { '/etc/.keep': '' }), ...(deploys ? { [`${SOURCES}/.keep`]: '' } : {}), ...files }),
+      fs: disk,
       customCommands: [
         program('openstack'),
         ...(deployment ? deployHost : []),
@@ -268,7 +283,9 @@ export class Shell {
     const result = await this.bash.exec(line, { env, cwd: this.cwd, ...(signal ? { signal } : {}) });
     this.env = result.env;
     this.cwd = result.env.PWD ?? this.cwd;
-    return { stdout: result.stdout, stderr: result.stderr, code: result.exitCode };
+    // As a real system says it.
+    const stderr = result.stderr.replace(/EACCES: permission denied, \w+ '[^']*'/g, 'Permission denied');
+    return { stdout: result.stdout, stderr, code: result.exitCode };
   }
 
   private async runRemote(remote: RemoteShell, line: string, columns: number, signal?: AbortSignal): Promise<ShellResult> {

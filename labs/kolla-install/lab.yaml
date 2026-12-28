@@ -47,6 +47,16 @@ solution:
 
 # Attempts that must not pass, with the objectives they leave open. The tests play them.
 wrong_attempts:
+  - name: the folder is made without the rights of the administrator
+    commands:
+      - python3 -m venv ~/kolla-venv
+      - source ~/kolla-venv/bin/activate
+      - pip install git+https://opendev.org/openstack/kolla-ansible@stable/2026.1
+      - kolla-ansible install-deps
+      - mkdir -p /etc/kolla
+      - sudo mkdir /etc/kolla
+      - cp ~/kolla-venv/share/kolla-ansible/etc_examples/kolla/* /etc/kolla
+    open: [examples]
   - name: pip runs outside the virtual environment
     commands:
       - pip install git+https://opendev.org/openstack/kolla-ansible@stable/2026.1
@@ -74,7 +84,7 @@ wrong_attempts:
       - source ~/kolla-venv/bin/activate
       - pip install git+https://opendev.org/openstack/kolla-ansible@stable/2026.1
       - sudo mkdir -p /etc/kolla
-      - cp -r ~/kolla-venv/share/kolla-ansible/etc_examples/kolla/* /etc/kolla
+      - sudo cp -r ~/kolla-venv/share/kolla-ansible/etc_examples/kolla/* /etc/kolla
     open: [collections]
 
 learn_more:

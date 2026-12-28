@@ -500,6 +500,12 @@ def _genpwd(args):
     from kolla_ansible.cmd import genpwd
 
     genpwd.generate_RSA.__defaults__ = (1024,)
+    # The page keeps no modes. A password in the file means that the program has already been there, and closed it.
+    path = "/etc/kolla/passwords.yml"
+    if os.path.exists(path):
+        with open(path) as file:
+            if re.search(r"^\w+: *\S", file.read(), re.M):
+                os.chmod(path, 0o600)
     genpwd.main()
 
 

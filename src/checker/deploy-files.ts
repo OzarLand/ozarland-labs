@@ -25,6 +25,8 @@ export interface DeployView {
   storage: string;
   /** Hosts of the inventory that do not exist. */
   strangers: number;
+  /** Kolla-Ansible can read `globals.yml`. A space missing after a colon is enough to stop it. */
+  readable: boolean;
   /** `globals.yml` with the default values of Kolla-Ansible. */
   base_distro: string;
   network_interface: string;
@@ -63,13 +65,15 @@ export function groupsOf(inventory: string): Record<string, string[]> {
   return groups;
 }
 
-function settings(text: string): Record<string, unknown> {
+/** Nothing when the file cannot be read. */
+function settings(text: string): Record<string, unknown> | undefined {
   try {
     // Ansible keeps the last one of two lines with the same name.
     const read: unknown = parse(text, { uniqueKeys: false });
-    return read && typeof read === 'object' ? (read as Record<string, unknown>) : {};
+    if (read === null) return {};
+    return typeof read === 'object' ? (read as Record<string, unknown>) : undefined;
   } catch {
-    return {};
+    return undefined;
   }
 }
 
@@ -88,7 +92,8 @@ export function deployView(state: CloudState, files: Files, home = '/home/learne
   const inventory = files[`${home}/${INVENTORY}`];
   const groups = groupsOf(inventory ?? '');
   const members = (group: string) => [...new Set(groups[group] ?? [])].sort();
-  const given = settings(files[`${ETC}/globals.yml`] ?? '');
+  const read = settings(files[`${ETC}/globals.yml`] ?? '');
+  const given = read ?? {};
   const value = (name: string, usual: string) => String(given[name] ?? usual);
   const known = [...state.hosts.map((h) => h.name), 'localhost'];
   return {
@@ -100,6 +105,7 @@ export function deployView(state: CloudState, files: Files, home = '/home/learne
     inventory: inventory !== undefined,
     ...(Object.fromEntries(GROUPS.map((g) => [g, members(g).join(' ')])) as Record<(typeof GROUPS)[number], string>),
     strangers: new Set(Object.values(groups).flat().filter((h) => !known.includes(h))).size,
+    readable: read !== undefined,
     // The default values are those of `ansible/group_vars/all` in Kolla-Ansible 22.2.0.
     base_distro: value('kolla_base_distro', 'rocky'),
     network_interface: value('network_interface', 'eth0'),

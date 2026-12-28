@@ -9,12 +9,31 @@ type Copy = Parameters<InMemoryFs['cp']>;
 const isProgram = (path: string) => /\/bin\/[^/]+$/.test(path) && !path.endsWith('/activate');
 
 export class Files extends InMemoryFs {
-  constructor(files: Record<string, string>) {
+  /** `sudo` runs a command in the name of the administrator. */
+  root = false;
+  /** Folders of `/etc` that are the learner's. Undefined: nobody asks, as for `root` on a server. */
+  readonly mine: Set<string> | undefined;
+
+  /** With `guarded`, the learner writes in `/etc` only where a folder is theirs: those that the files already have. */
+  constructor(files: Record<string, string>, guarded = false) {
     const known = Object.entries(files).map(([path, content]) => [path, isProgram(path) ? { content, mode: 0o755 } : content]);
     super(Object.fromEntries(known) as InitialFiles);
+    const folders = Object.keys(files).map((path) => /^\/etc\/[^/]+(?=\/)/.exec(path)?.[0]);
+    this.mine = guarded ? new Set(folders.filter((f) => f !== undefined)) : undefined;
+  }
+
+  /** Does this path belong to the administrator? */
+  isForeign(path: string): boolean {
+    if (!this.mine || !path.startsWith('/etc')) return false;
+    return ![...this.mine].some((folder) => path === folder || path.startsWith(`${folder}/`));
+  }
+
+  private mayChange(path: string): void {
+    if (!this.root && this.isForeign(path)) throw new Error(`EACCES: permission denied, open '${path}'`);
   }
 
   private async needFolder(path: string): Promise<void> {
+    this.mayChange(path);
     const folder = path.replace(/\/+[^/]*\/*$/, '') || '/';
     if (!(await this.exists(folder))) throw new Error(`ENOENT: no such file or directory, open '${path}'`);
   }
@@ -35,7 +54,18 @@ export class Files extends InMemoryFs {
     return super.cp(...args);
   }
 
+  override async mkdir(...args: Parameters<InMemoryFs['mkdir']>): Promise<void> {
+    if (!(await this.exists(args[0]))) this.mayChange(args[0]);
+    return super.mkdir(...args);
+  }
+
+  override async rm(...args: Parameters<InMemoryFs['rm']>): Promise<void> {
+    this.mayChange(args[0]);
+    return super.rm(...args);
+  }
+
   override async mv(from: string, to: string): Promise<void> {
+    this.mayChange(from);
     await this.needFolder(to);
     return super.mv(from, to);
   }

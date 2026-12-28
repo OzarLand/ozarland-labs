@@ -31,7 +31,7 @@ h1 { font-size: 2rem; line-height: 1.15; margin-top: 0.6em; }
 h2 { font-size: 1.4rem; }
 a { color: var(--link); text-underline-offset: 0.15em; }
 img { max-width: 100%; height: auto; }
-code { font: 0.875em var(--mono); background: var(--surface); border: 1px solid var(--border); border-radius: 0.25rem; padding: 0.05rem 0.3rem; }
+code { font: 0.875em var(--mono); background: var(--surface); border: 1px solid var(--border); border-radius: 0.25rem; padding: 0.05rem 0.3rem; overflow-wrap: anywhere; }
 button { font: inherit; color: inherit; cursor: pointer; }
 :is(a, button, summary):focus-visible { outline: 2px solid var(--focus); outline-offset: 0; box-shadow: 0 0 0 4px var(--keyline); }
 .small, .facts { font-size: 0.9rem; color: var(--muted); }

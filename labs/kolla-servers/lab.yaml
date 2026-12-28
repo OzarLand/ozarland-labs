@@ -67,7 +67,7 @@ objectives:
       shows: "compute-1 and compute-2 run the VMs"
       choices:
         - { text: control-1, why: "`control-1` is the head of the cloud: it answers the commands and keeps the databases." }
-        - { text: compute-1 and compute-2, correct: true, why: "They are the *compute hosts*. `control-1` is the *control host*: it answers the commands and keeps the databases. A VM that takes too much memory cannot hurt it, because no VM runs there." }
+        - { text: compute-1 and compute-2, correct: true, why: "They are called compute hosts. `control-1` is the control host: it answers the commands and keeps the databases. A VM that takes too much memory cannot hurt it, because no VM runs there." }
         - { text: All three, why: "It is possible on a very small cloud. But here a greedy VM could then slow down the databases, and the whole cloud with them. Jo wants them apart." }
     hints:
       - "`cat request.txt`"
