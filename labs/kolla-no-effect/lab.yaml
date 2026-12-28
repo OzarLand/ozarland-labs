@@ -27,7 +27,7 @@ changes:
 
 objectives:
   - id: changed
-    text: "`run-dashboard.txt` says `changed` for `horizon.cfg`, and `failed=0`. What do you know?"
+    text: "`run-dashboard.txt` says `changed` for the task \"Copying over haproxy config for horizon\", and `failed=0`. What do you know?"
     question:
       choices:
         - text: "A file was written on `control-1`. Nothing says that a service has read it"
@@ -40,6 +40,7 @@ objectives:
       shown_by: "ssh control-1 grep bind /etc/kolla/haproxy/services.d/horizon.cfg; ssh control-1 docker exec haproxy grep bind /etc/haproxy/services.d/horizon.cfg"
       shows: "bind 192.0.2.5:80\n"
     hints:
+      - "The task in the output: `grep -A1 'haproxy config for horizon' run-dashboard.txt | cut -c 1-120`. It writes `horizon.cfg` on `control-1`."
       - "Compare two files. The one that Kolla-Ansible wrote: `ssh control-1 cat /etc/kolla/haproxy/services.d/horizon.cfg`. And the one that HAProxy has read: `ssh control-1 docker exec haproxy cat /etc/haproxy/services.d/horizon.cfg`."
 
   - id: dashboard

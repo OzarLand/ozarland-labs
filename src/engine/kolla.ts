@@ -10,7 +10,7 @@ import { DATABASE, POSITION, databaseStarted, logTime, strangeSetting } from './
 import { haproxyStarts } from './certificates.ts';
 import type { Cloud } from './cloud.ts';
 import { imageId, shortName } from './containers.ts';
-import { BACKUPS, BACKUP_TEXT, cardsOf, filesToLoad, folderOf, hasAgents, loadFiles, setting, textOf, tidy, writeFile } from './deployed.ts';
+import { BACKUPS, BACKUP_TEXT, cardsOf, folderOf, hasAgents, hasRead, loadFiles, setting, textOf, tidy, writeFile } from './deployed.ts';
 import { agentOf, agentRuns, helperRuns, hostAddress, isUp, operate, stopTime } from './hosts.ts';
 import { stableId } from './ids.ts';
 import { askContainers, askServices, firstSteps, keepImage, portAnswers, prepare } from './services.ts';
@@ -129,6 +129,8 @@ function file({ deployment, host, args, dry }: Call): Answer {
   const { state = 'file' } = args;
   const path = within(args.path ?? args.dest ?? args.name, args);
   const known = path in place.files || place.folders.includes(path);
+  // With `--diff`, Ansible looks at what is there before it reads it.
+  if (args._diff_peek) return { changed: false, path, state: path in place.files ? 'file' : known ? 'directory' : 'absent', appears_binary: false };
   if (state === 'absent') {
     if (known && !dry) {
       for (const p of Object.keys(place.files)) if (p === path || p.startsWith(`${path}/`)) delete place.files[p];
@@ -147,6 +149,13 @@ function file({ deployment, host, args, dry }: Call): Answer {
   // The owner and the mode of a file: the simulation does not keep them.
   if (state === 'file') return known ? { changed: false, path, state } : failed(`file (${path}) is absent, cannot continue`);
   return absent(`The module "file" with "state: ${state}"`);
+}
+
+/** With `--diff`, Ansible reads the file that it is going to replace. */
+function slurp({ deployment, host, args }: Call): Answer {
+  const text = textOf(deployment, deployment.hosts[host.name]!.files[args.path ?? args.src]);
+  if (text === undefined) return failed(`file not found: ${args.path ?? args.src}`);
+  return { changed: false, content: btoa(String.fromCharCode(...new TextEncoder().encode(text))), encoding: 'base64' };
 }
 
 function copy({ deployment, host, args, content, dry }: Call): Answer {
@@ -187,11 +196,7 @@ const isRunning = ({ cloud, deployment, host }: Call, name: string) => {
   return helper ? helperRuns(helper, cloud.now()) : !deployment.hosts[host.name]!.containers[name]?.stopped_at;
 };
 
-const upToDate = (call: Call, name: string, kept: DeployedContainer) => {
-  const wanted = filesToLoad(call.deployment, call.host.name, name);
-  const sorted = (o: object) => JSON.stringify(Object.entries(o).sort());
-  return wanted !== undefined && sorted(wanted) === sorted(kept.loaded);
-};
+const upToDate = (call: Call, name: string, kept: DeployedContainer) => hasRead(call.deployment, call.host.name, name, kept);
 
 function compare(call: Call): Answer {
   const { name } = call.args;
@@ -390,7 +395,8 @@ function toolbox(call: Call): Answer {
       return { changed: true };
     case 'mysql_user':
       if (a.name.startsWith('backup_')) once(call, BACKUP_USER);
-      return once(call, [module_name, a]);
+      // Two tasks give the same user, and do not log in to the database in the same way.
+      return once(call, [module_name, a.name, a.password, a.host, a.priv]);
     case 'mysql_db':
     case 'rabbitmq_user':
     case 'openstack.cloud.catalog_service':
@@ -426,6 +432,7 @@ const MODULES: Record<string, (call: Call) => Answer> = {
   stat,
   file,
   copy,
+  slurp,
   kolla_container: container,
   kolla_container_facts: containerFacts,
   kolla_toolbox: toolbox,

@@ -1,6 +1,6 @@
 /** Reads the files of the deploy host, as Kolla-Ansible will: its inventory, its settings, its passwords. */
 import { parse } from 'yaml';
-import { BACKUP_TEXT, ETC } from '../engine/deployed.ts';
+import { BACKUP_TEXT, ETC, setting } from '../engine/deployed.ts';
 import { CURRENT, RENEWED, usable } from '../engine/certificates.ts';
 import { strangeSetting } from '../engine/database.ts';
 import { hostAddress } from '../engine/hosts.ts';
@@ -53,6 +53,10 @@ export interface DeployView {
   internal_pem: Pem;
   /** The settings for MariaDB, when there are some, are among those that it knows. */
   database_settings_ok: boolean;
+  /** The files of `/etc/kolla/config/`, which go to the servers with the next runs. */
+  custom: string[];
+  /** One of them switches the debug messages of every service on. */
+  global_debug: boolean;
   /** A full backup of the database is on this computer. */
   backup: boolean;
   /** Passwords that `prechecks` refuses because they are empty. */
@@ -138,6 +142,8 @@ export function deployView(state: CloudState, files: Files, home = '/home/learne
     external_pem: pem(files[`${ETC}/certificates/haproxy.pem`]),
     internal_pem: pem(files[`${ETC}/certificates/haproxy-internal.pem`]),
     database_settings_ok: !strangeSetting(files[`${ETC}/config/galera.cnf`] ?? ''),
+    custom: paths.filter((p) => p.startsWith(`${ETC}/config/`)).map((p) => p.slice(`${ETC}/config/`.length)),
+    global_debug: yes(setting(files[`${ETC}/config/global.conf`] ?? '', 'DEFAULT', 'debug')),
     backup: paths.some((p) => p.endsWith('.gz') && files[p] === BACKUP_TEXT),
     // The same search as the task "Checking empty passwords" of the role prechecks.
     empty_passwords: (files[`${ETC}/passwords.yml`] ?? '').split('\n').filter((l) => /^[^#].*:\s*$/.test(l) && !l.includes('ssh_key')).length,

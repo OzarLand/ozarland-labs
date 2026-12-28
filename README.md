@@ -55,6 +55,8 @@ after the other. These are written; the rest is on the way.
 | 19. [The change that does not arrive](labs/kolla-no-effect/) | Two runs without an error, and no effect: follow a setting to the service |
 | 20. [The database is down](labs/kolla-database/) | Every service complains, and one is sick. One of two faults |
 | 21. [A week without Jo](labs/kolla-week/) | Four jobs alone, in the right order, while the shop sells |
+| 22. [See before you change](labs/kolla-preview/) | `--check --diff`: what the next run would change, before it writes |
+| 23. [One server is different](labs/kolla-one-server/) | An exception for one compute host, and which file wins |
 
 ## How it works
 

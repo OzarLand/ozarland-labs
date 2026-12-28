@@ -298,6 +298,7 @@ export const FAULT_AGE = 25 * MINUTE;
 
 /** Puts the host in the state a lab wants, a while before the learner arrives. */
 export function prepareHost(state: CloudState, host: Host, now: number, fault?: HostFault): void {
+  if (state.deployment?.in_service) tellReserved(state, host, now);
   writeStart(host, host.agent.started_at!);
   writeAgentStart(host, host.agent.started_at! + 3 * SECOND);
   const since = now - FAULT_AGE;
