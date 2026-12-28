@@ -1,0 +1,166 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 12
+title: The cloud says it is full
+summary: A host is almost empty, and Nova finds no room for a new VM. Someone counts wrong. Compare the books, then correct one line.
+level: advanced
+minutes: 30
+releases: ["2026.1"]
+cloud: small-cloud
+changes:
+  title: The shop's cloud
+  admin: true
+  servers:
+    - { name: shop, image: ubuntu-24.04, flavor: m1.small, network: private, address: 10.0.0.11, host: compute-1, status: ACTIVE }
+    - { name: db, image: ubuntu-24.04, flavor: m1.large, network: private, address: 10.0.0.20, host: compute-1, status: ACTIVE }
+    - { name: mail, image: ubuntu-24.04, flavor: m1.small, network: private, address: 10.0.0.50, host: compute-2, status: ACTIVE }
+    - { name: report, image: ubuntu-24.04, flavor: m1.large, network: private, status: ERROR, fault: "No valid host was found. ", created_minutes_ago: 10 }
+
+objectives:
+  - id: report
+    text: "A VM named `report` is `ACTIVE`, with at least 8 GB of memory."
+    check:
+      resource: server
+      name: report
+      where: { status: ACTIVE, networks: private }
+      at_least: { ram_mb: 8192 }
+    hints:
+      - "Nova does not look at the hosts to find room. It asks Placement, which keeps the books. Look at the page of each host: `openstack resource provider list`, then `openstack resource provider usage show`, with the ID of the host."
+      - "Compare the two books. For Nova: `openstack server list --all-projects --long -c ID -c Name -c Flavor -c Host`. For Placement: `openstack resource provider show --allocations`, with the ID of `compute-2`. Each line has the ID of its owner. Who does not belong there?"
+      - "An ID that is in no list of VMs: `openstack server show` with this ID finds nothing. The VM is gone, its line stayed. Remove it: `openstack resource provider allocation delete`, with this ID."
+      - "The ID of a VM that runs on `compute-1`? It has a line on both hosts. Remove one of the two, and only that one: `openstack resource provider allocation unset --provider`, then the ID of `compute-2`, then the ID of the VM."
+      - "Nova does not try again by itself. Back in your account, delete `report`, and create it again: `openstack server create --image ubuntu-24.04 --flavor m1.large --network private --wait report`"
+
+  - id: compute-1
+    text: "On `compute-1`, Placement counts the VMs that are there, and nothing else."
+    keep: true
+    check: { resource: host, name: compute-1, where: { counted_right: true } }
+    hints: []
+
+  - id: compute-2
+    text: "On `compute-2`, Placement counts the VMs that are there, and nothing else."
+    check: { resource: host, name: compute-2, where: { counted_right: true } }
+    hints:
+      - "It is the same repair as for `report`: one line of Placement on `compute-2` belongs to nobody there."
+
+  - id: keep-shop
+    text: "`shop` still runs, and never stopped."
+    keep: true
+    check: { resource: server, name: shop, where: { status: ACTIVE, interrupted: false } }
+    hints: []
+
+  - id: keep-db
+    text: "`db` still runs, and never stopped."
+    keep: true
+    check: { resource: server, name: db, where: { status: ACTIVE, interrupted: false } }
+    hints: []
+
+  - id: keep-mail
+    text: "`mail` still runs, and never stopped."
+    keep: true
+    check: { resource: server, name: mail, where: { status: ACTIVE, interrupted: false } }
+    hints: []
+
+causes:
+  - id: deleted
+    label: A VM was gone, and its line stayed
+    changes:
+      leftover_allocations:
+        - { name: old-report, host: compute-2, flavor: m1.large }
+    explain: |
+      1. `openstack resource provider usage show` counted 10240 MB on `compute-2`. The only VM there, `mail`, has 2048.
+      2. `openstack resource provider show --allocations` gave two owners. One was `mail`. The other was in no list of VMs,
+         and `openstack server show` did not find it.
+      3. The log of `nova-compute` on `compute-2` said it at every round: `has allocations against this compute host but is not
+         found in the database`. It only says it. It never deletes such a line, because the VM could be one that is being
+         created.
+
+      The owner no longer exists, so its whole allocation could go: `allocation delete`.
+
+      **The lesson:** Placement does not look at the hosts. It believes what is written, as long as nobody corrects it.
+    solution:
+      - openstack server show report -c status -c fault
+      - source admin-openrc
+      - openstack compute service list
+      - openstack allocation candidate list --resource VCPU=4 --resource MEMORY_MB=8192 --resource DISK_GB=80
+      - openstack resource provider list
+      - openstack resource provider usage show $(openstack resource provider list --name compute-2 -f value -c uuid)
+      - openstack resource provider show --allocations $(openstack resource provider list --name compute-2 -f value -c uuid)
+      - openstack server list --all-projects --long -c ID -c Name -c Host
+      - ssh compute-2 tail -n 1 /var/log/kolla/nova/nova-compute.log
+      - openstack resource provider allocation delete $(ssh compute-2 tail -n 1 /var/log/kolla/nova/nova-compute.log | grep -o 'Instance [0-9a-f-]*' | cut -d ' ' -f 2)
+      - openstack allocation candidate list --resource VCPU=4 --resource MEMORY_MB=8192 --resource DISK_GB=80
+      - source openrc
+      - openstack server delete --wait report
+      - openstack server create --image ubuntu-24.04 --flavor m1.large --network private --wait report
+
+  - id: moved
+    label: A VM had moved, and it still held its old place
+    changes:
+      leftover_allocations:
+        - { name: db, host: compute-2, flavor: m1.large }
+    explain: |
+      1. `openstack resource provider usage show` counted 10240 MB on `compute-2`. The only VM there, `mail`, has 2048.
+      2. `openstack resource provider show --allocations` gave two owners: `mail`, and `db`. But `db` runs on `compute-1`.
+      3. `openstack resource provider allocation show`, with the ID of `db`, gave **two** hosts. No move was in progress: the
+         old place had never been given back.
+
+      `allocation unset --provider` removed the line of `compute-2`, and kept the one of `compute-1`. `allocation delete` would
+      have removed both. Placement would then have believed that `compute-1` had 8 GB more than it has.
+
+      **The lesson:** the same symptom has two repairs. Look for the owner of the line before you remove it.
+    solution:
+      - openstack server show report -c status -c fault
+      - source admin-openrc
+      - openstack compute service list
+      - openstack resource provider list
+      - openstack resource provider usage show $(openstack resource provider list --name compute-2 -f value -c uuid)
+      - openstack resource provider show --allocations $(openstack resource provider list --name compute-2 -f value -c uuid)
+      - openstack server list --all-projects --long -c ID -c Name -c Host -c "Task State"
+      - openstack resource provider allocation show $(openstack server list --all-projects --name db -f value -c ID)
+      - openstack resource provider allocation unset --provider $(openstack resource provider list --name compute-2 -f value -c uuid) $(openstack server list --all-projects --name db -f value -c ID)
+      - openstack allocation candidate list --resource VCPU=4 --resource MEMORY_MB=8192 --resource DISK_GB=80
+      - source openrc
+      - openstack server delete --wait report
+      - openstack server create --image ubuntu-24.04 --flavor m1.large --network private --wait report
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: report is only created again
+    cause: deleted
+    commands:
+      - openstack server delete --wait report
+      - openstack server create --image ubuntu-24.04 --flavor m1.large --network private report
+      - sleep 20
+    open: [report, compute-2]
+  - name: the service of the host is restarted
+    cause: deleted
+    commands:
+      - ssh compute-2 systemctl restart kolla-nova_compute-container.service
+      - sleep 20
+      - openstack server delete --wait report
+      - openstack server create --image ubuntu-24.04 --flavor m1.large --network private report
+      - sleep 20
+    open: [report, compute-2]
+  - name: the whole allocation of a VM that runs is deleted
+    cause: moved
+    commands:
+      - source admin-openrc
+      - openstack resource provider allocation delete $(openstack server list --all-projects --name db -f value -c ID)
+      - source openrc
+      - openstack server delete --wait report
+      - openstack server create --image ubuntu-24.04 --flavor m1.large --network private --wait report
+    open: [compute-1]
+  - name: another VM is deleted to make room
+    cause: moved
+    commands:
+      - openstack server delete --wait db
+      - openstack server delete --wait report
+      - openstack server create --image ubuntu-24.04 --flavor m1.large --network private --wait report
+    open: [keep-db]
+
+learn_more:
+  - { title: "Placement allocations do not match the instances", url: "https://academy.ozarland.com/runbooks/scheduling/placement-allocations-out-of-sync-audit-and-heal/" }
+  - { title: "No valid host was found, although capacity exists", url: "https://academy.ozarland.com/runbooks/scheduling/no-valid-host-with-free-capacity/" }
+  - { title: "The resource register", url: "https://academy.ozarland.com/village/06-the-resource-register/" }

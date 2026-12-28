@@ -5,6 +5,7 @@ import { FAULT_AGE, newMachine, prepareHost, writeLog } from './hosts.ts';
 import type { HostFault } from './hosts.ts';
 import { stableHex, stableId, stableMac } from './ids.ts';
 import { ROUTER_GATEWAY, ROUTER_INTERFACE } from './network.ts';
+import { allocate, allocations, resourcesOf } from './placement.ts';
 import type { CloudState, Port, SecurityGroupRule, Server, Volume } from './types.ts';
 import { writeRefusal } from './volumes.ts';
 
@@ -78,6 +79,8 @@ export interface CloudDescription {
     detach?: 'waiting' | 'lost' | 'refused';
   }[];
   floating_ips?: { address: string; network: string; server?: string }[];
+  /** Room that Placement still counts on a host, for a VM that is elsewhere, or that no longer exists. */
+  leftover_allocations?: { name: string; host: string; flavor: string }[];
 }
 
 /** Some fields of a description, down to some fields of the items of its lists. */
@@ -191,6 +194,8 @@ export function buildCloud(d: CloudDescription, now = Date.now()): CloudState {
     servers: [],
     volumes: [],
     attachments: [],
+    allocations: [],
+    placement_generation: 0,
     migrations: [],
     hosts: hosts.map((h) => ({
       name: h.name,
@@ -335,6 +340,7 @@ export function buildCloud(d: CloudDescription, now = Date.now()): CloudState {
   addDhcpPorts(state, now);
   state.hosts.forEach((host, i) => prepareHost(state, host, now, hosts[i]!.fault));
   for (const v of d.volumes ?? []) addVolume(state, v, now);
+  for (const a of d.leftover_allocations ?? []) addLeftover(state, a, now);
   return state;
 }
 
@@ -389,6 +395,22 @@ function addVolume(state: CloudState, v: VolumeDescription, now: number): void {
   writeLog(host, at + 1000, 'INFO', 'nova.virt.block_device', text, `None ${request_id}`);
   if (ended) writeRefusal(host, at + 303_000, attachment_id, `None ${request_id}`);
   host.log.sort((a, b) => a.at - b.at);
+}
+
+/** The agent of the host sees it at each round, and leaves it there (Nova, `_remove_deleted_instances_allocations`). */
+function addLeftover(state: CloudState, { name, host, flavor }: NonNullable<CloudDescription['leftover_allocations']>[number], now: number): void {
+  const consumer = stableId(`server ${name}`);
+  const server = state.servers.find((s) => s.id === consumer);
+  const resources = resourcesOf(state.flavors.find((f) => f.name === flavor)!);
+  allocate(state, consumer, { ...allocations(state).get(consumer), [host]: resources });
+  const shown = JSON.stringify({ resources }).replaceAll('"', "'").replaceAll(':', ': ').replaceAll(',', ', ');
+  const [level, text] = server
+    ? (['WARNING', `Instance ${consumer} has been moved to another host ${server.host}(${server.host}). There are allocations remaining against the source host that might need to be removed: ${shown}.`] as const)
+    : (['INFO', `Instance ${consumer} has allocations against this compute host but is not found in the database.`] as const);
+  const node = state.hosts.find((h) => h.name === host)!;
+  for (const minutes of [3, 2, 1]) {
+    writeLog(node, now - minutes * 60_000 + 20_000, level, 'nova.compute.resource_tracker', text, `None req-${stableId(`${host} update`)} - - - - - -`);
+  }
 }
 
 function rule(seed: string, over: Partial<SecurityGroupRule>): SecurityGroupRule {

@@ -3,6 +3,7 @@ import { serviceUp } from '../engine/hosts.ts';
 import type { CloudState, Port } from '../engine/types.ts';
 import { serverStatus } from '../engine/compute.ts';
 import { interfacesOf } from '../engine/network.ts';
+import { countsRight } from '../engine/placement.ts';
 import { servesNewPorts } from '../engine/dhcp.ts';
 import { downloads, reach } from '../engine/path.ts';
 
@@ -40,8 +41,8 @@ export interface CloudView {
   volume: { name: string; status: string; size: number; server: string; in_vm: string }[];
   floating_ip: { name: string; network: string; server: string }[];
   security_group: { name: string }[];
-  /** Compute hosts, which only the administrator sees. */
-  host: { name: string; enabled: boolean; service: 'up' | 'down'; ran_twice: boolean; clean_restart: boolean }[];
+  /** Compute hosts, which only the administrator sees. `counted_right`: Placement counts there the VMs that are there. */
+  host: { name: string; enabled: boolean; service: 'up' | 'down'; ran_twice: boolean; clean_restart: boolean; counted_right: boolean }[];
 }
 
 export type Resource = keyof CloudView;
@@ -132,6 +133,7 @@ export function viewOf(state: CloudState, now = Date.now() + state.clock_shift):
       service: serviceUp(h, now) ? 'up' : 'down',
       ran_twice: h.ran_twice,
       clean_restart: h.clean_restart,
+      counted_right: countsRight(state, h),
     })),
   };
 }

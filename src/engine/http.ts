@@ -36,7 +36,7 @@ export function json(status: number, body: unknown, headers: Record<string, stri
   };
 }
 
-export type Service = 'identity' | 'image' | 'compute' | 'network' | 'volume';
+export type Service = 'identity' | 'image' | 'compute' | 'network' | 'volume' | 'placement';
 
 const TITLES: Record<number, string> = {
   400: 'Bad Request',
@@ -49,6 +49,14 @@ const TITLES: Record<number, string> = {
   501: 'Not Implemented',
 };
 
+/** Placement puts a sentence of its web library before its own. The client only shows the last one. */
+const EXPLAINED: Record<number, string> = {
+  400: 'The server could not comply with the request since it is either malformed or otherwise incorrect.',
+  403: 'Access was denied to this resource.',
+  404: 'The resource could not be found.',
+  409: 'There was a conflict when trying to complete your request.',
+};
+
 /** Each service writes its errors in its own way; the client reads them all. */
 export function errorResponse(service: Service, error: ApiError): ApiResponse {
   const { status, kind, message } = error;
@@ -58,6 +66,11 @@ export function errorResponse(service: Service, error: ApiError): ApiResponse {
     case 'compute':
     case 'volume':
       return json(status, { [kind]: { code: status, message } });
+    case 'placement': {
+      // The client shows the title of a server error, and the end of the detail of the others.
+      const detail = `${EXPLAINED[status] ?? ''}\n\n${message}`;
+      return json(status, { errors: [{ status, title: status === 501 ? message : TITLES[status], detail, code: kind }] });
+    }
     case 'network':
       return json(status, { NeutronError: { type: kind, message, detail: '' } });
     case 'image': {

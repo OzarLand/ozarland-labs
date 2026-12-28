@@ -60,7 +60,7 @@ async function type(command: string): Promise<void> {
 try {
   await page.goto(url);
   await shot('0-home');
-  assert.equal(await page.locator('.card').count(), 13);
+  assert.equal(await page.locator('.card').count(), 14);
   await page.click('[data-lab="first-vm"]');
   await shot('1-lab');
   assert.equal(await met(), 0);
@@ -218,13 +218,22 @@ try {
   await shot('9-stuck-volume');
   assert.equal(await overflow(), 0);
 
+  // The commands of Placement, which come from another package.
+  await openLab('ghost-allocations');
+  await shot('10-ghost-allocations-text');
+  for (const command of await page.locator('#solution [data-cause]:not([hidden]) .command code').allTextContents()) await type(command);
+  await page.waitForFunction(() => document.querySelectorAll('#objectives li:not(.met)').length === 0, null, { timeout: 60_000 });
+  await page.waitForTimeout(1500);
+  await shot('10-ghost-allocations');
+  assert.equal(await overflow(), 0);
+
   // Several faults at once.
   await openLab('island-down');
-  await shot('10-island-down-text');
+  await shot('11-island-down-text');
   for (const command of await page.locator('#solution .command code').allTextContents()) await type(command);
   await page.waitForFunction(() => document.querySelectorAll('#objectives li:not(.met)').length === 0, null, { timeout: 60_000 });
   await page.waitForTimeout(1500);
-  await shot('10-island-down');
+  await shot('11-island-down');
   assert.equal(await overflow(), 0);
 
   // Two accounts in the playground.
@@ -232,7 +241,7 @@ try {
   await type('source admin-openrc');
   await type('openstack compute service list -c Host -c Status');
   await page.waitForTimeout(1500);
-  await shot('10-playground');
+  await shot('12-playground');
   assert.equal(await overflow(), 0);
 
   assert.deepEqual(problems, []);
