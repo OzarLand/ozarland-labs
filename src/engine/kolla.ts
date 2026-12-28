@@ -120,10 +120,13 @@ function stat({ deployment, host, args }: Call): Answer {
   return { changed: false, stat: exists ? { exists, isreg: false, isdir: true, islnk: false, path: args.path } : { exists } };
 }
 
+/** A whole folder comes file by file: the module receives the folder, and the name of the file apart. */
+const within = (path: string, { _original_basename: name }: Args): string => (path.endsWith('/') && name ? `${path}${name.split('/').at(-1)}` : path);
+
 function file({ deployment, host, args, dry }: Call): Answer {
   const place = deployment.hosts[host.name]!;
   const { state = 'file' } = args;
-  const path = args.path ?? args.dest ?? args.name;
+  const path = within(args.path ?? args.dest ?? args.name, args);
   const known = path in place.files || place.folders.includes(path);
   if (state === 'absent') {
     if (known && !dry) {
@@ -147,8 +150,7 @@ function file({ deployment, host, args, dry }: Call): Answer {
 
 function copy({ deployment, host, args, content, dry }: Call): Answer {
   if (content === undefined) return absent('The module "copy" without a file');
-  // A whole folder comes file by file, and each says its name apart.
-  const dest = args.dest.endsWith('/') ? `${args.dest}${args._original_basename.split('/').at(-1)}` : args.dest;
+  const dest = within(args.dest, args);
   const changed = textOf(deployment, deployment.hosts[host.name]!.files[dest]) !== content;
   if (!dry) writeFile(deployment, host.name, dest, content);
   return { changed, dest };

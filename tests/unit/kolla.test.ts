@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { deployedCertificates, haproxyStarts, renewedCertificate, served } from '../../src/engine/certificates.ts';
 import { parse } from 'yaml';
 import { buildCloud, changeCloud } from '../../src/engine/build.ts';
 import type { CloudDescription } from '../../src/engine/build.ts';
@@ -313,4 +314,30 @@ describe('a cloud in service', () => {
     expect(refuse(['stop', '-i', 'multinode', '--yes-i-really-really-mean-it', '-t', 'nova'])).toContain('only stops whole servers');
     expect(refuse(['stop', '-i', 'multinode', '--yes-i-really-really-mean-it', '--limit', 'compute-2'])).toBeUndefined();
   });
+});
+
+describe('a cloud in HTTPS', () => {
+  const { 'haproxy-internal.pem': current } = deployedCertificates();
+  const { 'cloud.crt': crt, 'cloud.key': key } = renewedCertificate();
+  const PEM = '/etc/haproxy/certificates/haproxy-internal.pem';
+  const loaded = (text: string) => {
+    const d = newDeployment(['control-1']);
+    writeFile(d, 'control-1', '/pem', text);
+    d.hosts['control-1']!.containers.haproxy = { params: '', loaded: { [PEM]: d.hosts['control-1']!.files['/pem']! }, started_at: null };
+    return d;
+  };
+
+  it('serves the certificate that HAProxy has loaded', () => {
+    expect(served({ deployment: loaded(current) })).toBe('island-1');
+    expect(served({ deployment: loaded(crt + key) })).toBe('island-2');
+  });
+
+  it('needs the right key beside it', () => {
+    for (const text of [crt, key, crt + readKey(current), '']) {
+      const d = loaded(text);
+      expect(haproxyStarts(d, d.hosts['control-1']!.containers.haproxy!.loaded)).toBe(false);
+    }
+  });
+
+  const readKey = (text: string) => text.slice(text.indexOf('-----BEGIN PRIVATE'));
 });
