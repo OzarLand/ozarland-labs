@@ -10,10 +10,17 @@ This file works inside ansible-core, so it has its licence: GNU General Public L
 """
 
 import collections
+import contextlib
+import copy
+import fnmatch
+import inspect
+import io
 import itertools
 import json
 import os
 import operator
+import runpy
+import shlex
 import subprocess
 import sys
 import threading
@@ -110,6 +117,39 @@ def _look_here(path):
     return {"exists": True, "path": path, "isdir": folder, "isreg": not folder, "islnk": False}
 
 
+def _find_here(args):
+    """The module `find` on the deploy host: the learner's files of a folder."""
+    paths, patterns, recurse = args.get("paths", args.get("path")), args.get("patterns", args.get("pattern", "*")), args.get("recurse")
+    found = []
+    for path in [paths] if isinstance(paths, str) else paths:
+        for folder, folders, files in os.walk(path):
+            found += [os.path.join(folder, name) for name in files if _matches(name, patterns)]
+            if not recurse:
+                break
+    return {"changed": False, "files": [{"path": path} for path in sorted(found)], "matched": len(found), "examined": len(found)}
+
+
+def _matches(name, patterns):
+    patterns = patterns.split(",") if isinstance(patterns, str) else patterns
+    return any(fnmatch.fnmatch(name, pattern) for pattern in patterns)
+
+
+def _python_here(line):
+    """A Python program of Kolla-Ansible that a role runs on the deploy host."""
+    interpreter, program, *args = shlex.split(line)
+    if not program.startswith(SHARE):
+        raise FileNotFoundError(2, "Not simulated", program)
+    before, output = sys.argv, io.StringIO()
+    sys.argv = [program, *args]
+    try:
+        with contextlib.redirect_stdout(output), contextlib.suppress(SystemExit):
+            runpy.run_path(program, run_name="__main__")
+    finally:
+        sys.argv = before
+    text = output.getvalue().rstrip("\n")
+    return {"changed": True, "rc": 0, "stdout": text, "stdout_lines": text.split("\n"), "stderr": "", "stderr_lines": []}
+
+
 def _load_ansible():
     """Loads Ansible as a new process does, and makes it run each task here, in front of the simulated hosts."""
     for name in [n for n in sys.modules if n.split(".")[0] in ("ansible", "ansible_collections")]:
@@ -176,6 +216,10 @@ def _load_ansible():
         module = (module_name or self._task.action).rpartition(".")[2]
         if host == "localhost" and module == "stat":
             return {"changed": False, "stat": _look_here(args["path"])}
+        if host == "localhost" and module == "find":
+            return _find_here(args)
+        if host == "localhost" and module == "command":
+            return _python_here(args["_raw_params"])
         source = args.get("src")
         answer = json.loads(
             lab_cloud.module(
@@ -246,9 +290,26 @@ def _hurry():
     def wrap(values):
         return map(tuple.__new__, itertools.repeat(Wrapped), zip(values))
 
+    # The same variables serve for many templates: the wrapped ones are kept, and copied in one go.
+    ready = {}
+
+    def wrap_items(values):
+        if len(values) < 100:
+            return zip(values.keys(), wrap(values.values()))
+        names, wrapped = ready.get(id(values), ((), {}))
+        now = list(values.values())
+        if len(names) != len(values) or not all(map(operator.is_, names, values)) or not all(
+            map(operator.is_, map(operator.itemgetter(0), wrapped.values()), now)
+        ):
+            wrapped = dict(zip(values.keys(), wrap(now)))
+            if len(ready) > 50:
+                ready.clear()
+            ready[id(values)] = (list(values), wrapped)
+        return wrapped
+
     def source(values, lazy_options):
         templar = _lazy_containers.TemplateContext.current().templar
-        items = zip(values.keys(), wrap(values.values())) if isinstance(values, dict) else wrap(values)
+        items = wrap_items(values) if isinstance(values, dict) else wrap(values)
         return _lazy_containers._LazyValueSource(source=items, templar=templar, lazy_options=lazy_options)
 
     _lazy_containers._LazyValue = Wrapped
@@ -268,6 +329,60 @@ def _hurry():
         return host_group_vars.combine_vars(data, joined[key])
 
     host_group_vars.VarsModule.load_found_files = load_once
+
+    # For each task, Ansible marks each variable a second time, for the old name `vars`. A text always gets the same mark.
+    from ansible.vars import manager
+
+    mark = manager._DEPRECATE_VARS.tag
+    marked = {}
+
+    def mark_once(value):
+        if not isinstance(value, str):
+            return mark(value)
+        found = marked.get(id(value))
+        if found is None or found[0] is not value:
+            found = marked[id(value)] = (value, mark(value))
+        return found[1]
+
+    manager._DEPRECATE_VARS = types.SimpleNamespace(tag=mark_once)
+
+    # A task is copied several times, with about forty fields each time.
+    from ansible.playbook import base
+    from ansible.utils.sentinel import Sentinel
+
+    copy_fields = base.FieldAttributeBase.copy
+    plans = {}
+
+    def plan(kind):
+        """The fields of a kind of object: where to read each one, where to write it. None when a field is special."""
+        fields = []
+        for name, field in kind.fattributes.items():
+            if inspect.getattr_static(kind, name) is not field:
+                return None
+            fields.append((f"_{name}", [f"_{n}" for n in (field.name, field.alias) if n]))
+        return fields if kind.__setattr__ is object.__setattr__ else None
+
+    def copy_fast(self):
+        kind = type(self)
+        if kind not in plans:
+            plans[kind] = plan(kind)
+        if plans[kind] is None:
+            return copy_fields(self)
+        new, here = kind(), self.__dict__
+        there = new.__dict__
+        for source, targets in plans[kind]:
+            value = here[source] if source in here else getattr(self, source, Sentinel)
+            if value is not None and value is not Sentinel and type(value) not in (bool, int, str):
+                value = copy.copy(value)
+            for target in targets:
+                there[target] = value
+        for name in ("_loader", "_variable_manager", "_origin", "_validated", "_finalized", "_uuid"):
+            there[name] = getattr(self, name)
+        if hasattr(self, "_ds"):
+            new._ds = self._ds
+        return new
+
+    base.FieldAttributeBase.copy = copy_fast
 
 
 _hurry.templates = {}
