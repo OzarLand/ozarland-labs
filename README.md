@@ -15,6 +15,7 @@ messages read in the code of OpenStack 2026.1. It has not been compared with a r
 | [Reach a VM from outside](labs/floating-ip/) | A floating IP and the security group rules that go with it |
 | [A VM that nobody can reach](labs/unreachable-vm/) | Follow the packet; the page hides one of three faults |
 | [No valid host was found](labs/no-valid-host/) | As the administrator; one of three faults again |
+| [A compute host is down](labs/compute-down/) | On the host itself: containers, services, logs. One of three faults, and one of them needs an evacuation |
 | [Playground](labs/playground/) | The same cloud, without an exercise |
 
 ## How it works
@@ -53,8 +54,11 @@ page ── terminal ── simulated bash ──┐
 - The VMs have no system inside. `ping`, `ssh` and `nc -z` follow the packet through the floating IP, the router, the
   state of the VM and its security groups, then stop: nobody can log in. The console text, the answer times and the
   build times are invented.
-- Images and flavors can only be read. There are no volumes, no Placement, no load balancers, no Heat, no dashboard and
-  no logs.
+- Images and flavors can only be read. There are no volumes, no Placement, no load balancers, no Heat, no
+  dashboard.
+- On a compute host, only `nova-compute` lives: its container, its unit, its log, its place in the journal. The other
+  containers are listed, and refuse any order. The layout is the one of Kolla-Ansible 22.2.0 with Docker on Ubuntu; the
+  exact text of `docker`, `systemctl` and `virsh` is rebuilt by hand and has not been compared with a real host.
 - Networks are IPv4 only. A router has no static routes, and a VM plugs into a network, not into a port made before.
 - On a line with several commands, the errors are shown after the results.
 

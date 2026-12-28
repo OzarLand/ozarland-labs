@@ -6,6 +6,7 @@ import type { CloudDescription } from '../../src/engine/build.ts';
 import { Cloud } from '../../src/engine/cloud.ts';
 import { fingerprint } from '../../src/engine/compute.ts';
 import { reach } from '../../src/engine/path.ts';
+import { newMachine } from '../../src/engine/hosts.ts';
 import { viewOf } from '../../src/checker/view.ts';
 
 const description: CloudDescription = parse(readFileSync(new URL('../../clouds/small-cloud.yaml', import.meta.url), 'utf8'));
@@ -43,7 +44,8 @@ function signIn(name: string, project: string): void {
 
 beforeEach(() => {
   // A clock that only moves when the test says so.
-  cloud = new Cloud(buildCloud({ ...description, admin: true }), () => Date.parse('2026-06-01T10:00:00Z'));
+  const now = Date.parse('2026-06-01T10:00:00Z');
+  cloud = new Cloud(buildCloud({ ...description, admin: true }, now), () => now);
   signIn('learner', 'island');
 });
 
@@ -97,7 +99,7 @@ describe('life of a VM', () => {
 
   it('falls in error when no host has room, and leaves room when a VM goes away', () => {
     // Room for one VM of 2048 MB: the host keeps 512 MB for itself.
-    cloud.state.hosts = [{ name: 'compute-1', vcpus: 1, ram: 4096, disk: 40, enabled: true, disabled_reason: null }];
+    cloud.state.hosts = [{ name: 'compute-1', vcpus: 1, ram: 4096, disk: 40, enabled: true, disabled_reason: null, ...newMachine(0) }];
     const first = create().body.server.id;
     const second = create({ name: 'second' }).body.server.id;
     cloud.advance(10);

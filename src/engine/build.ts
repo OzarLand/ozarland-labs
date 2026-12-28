@@ -1,5 +1,7 @@
 /** Turns the short description of a cloud (`clouds/*.yaml`) into the full state the engine plays. */
 import { fingerprint } from './compute.ts';
+import { newMachine, prepareHost } from './hosts.ts';
+import type { HostFault } from './hosts.ts';
 import { stableHex, stableId, stableMac } from './ids.ts';
 import { ROUTER_GATEWAY, ROUTER_INTERFACE } from './network.ts';
 import type { CloudState, Port, SecurityGroupRule, Server } from './types.ts';
@@ -21,7 +23,7 @@ export interface CloudDescription {
   /** The learner also gets the account of the administrator. */
   admin?: boolean;
   quota: CloudState['quota'];
-  hosts: { name: string; vcpus: number; ram_mb: number; disk_gb: number; disabled?: string }[];
+  hosts: { name: string; vcpus: number; ram_mb: number; disk_gb: number; disabled?: string; fault?: HostFault }[];
   flavors: { name: string; id: string; vcpus: number; ram_mb: number; disk_gb: number }[];
   images: {
     name: string;
@@ -85,7 +87,8 @@ const CREATED_AT = '2026-04-01T08:00:00Z';
 /** Passwords of the fictional users. They open nothing but the simulation. */
 export const LAB_PASSWORD = 'lab';
 
-export function buildCloud(d: CloudDescription): CloudState {
+/** `now` is the time of the learner: what happened to a host happened a while before. */
+export function buildCloud(d: CloudDescription, now = Date.now()): CloudState {
   const created_at = CREATED_AT;
   const project = { id: stableHex(`project ${d.project}`), name: d.project };
   const admins = { id: stableHex('project admin'), name: 'admin' };
@@ -163,6 +166,7 @@ export function buildCloud(d: CloudDescription): CloudState {
       disk: h.disk_gb,
       enabled: h.disabled === undefined,
       disabled_reason: h.disabled ?? null,
+      ...newMachine(now),
     })),
   };
 
@@ -284,6 +288,7 @@ export function buildCloud(d: CloudDescription): CloudState {
       created_at,
     });
   }
+  state.hosts.forEach((host, i) => prepareHost(state, host, now, d.hosts[i]!.fault));
   return state;
 }
 

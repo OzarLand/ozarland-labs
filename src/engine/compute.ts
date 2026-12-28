@@ -3,6 +3,7 @@ import { md5 } from 'js-md5';
 import { ApiError, CLOUD_URL, json, notSimulated } from './http.ts';
 import type { ApiRequest, ApiResponse } from './http.ts';
 import type { Caller, Cloud } from './cloud.ts';
+import { agentReady, dueAt, hostAddress, instanceName, lastReport, leaveBehind, serviceUp } from './hosts.ts';
 import { newId, stableId } from './ids.ts';
 import { page } from './lists.ts';
 import { plugServer, unplugServer } from './network.ts';
@@ -12,7 +13,7 @@ const LATEST = 103;
 const GIB = 1024 ** 3;
 
 /** How long each kind of work takes, in simulated milliseconds. Invented: every real cloud has its own pace. */
-const PACE = { schedule: 1000, plug: 2000, boot: 8000, delete: 3000, start: 3000, stop: 4000, reboot: 5000 };
+const PACE = { schedule: 1000, plug: 2000, boot: 8000, delete: 3000, start: 3000, stop: 4000, reboot: 5000, evacuate: 10000 };
 
 const bad = (message: string) => new ApiError(400, 'badRequest', message);
 const missing = (message: string) => new ApiError(404, 'itemNotFound', message);
@@ -34,15 +35,15 @@ export function settleServers(cloud: Cloud): void {
   for (;;) {
     const now = cloud.now();
     const due = cloud.state.servers
-      .filter((s) => s.task && s.task.next_at <= now)
-      .sort((a, b) => a.task!.next_at - b.task!.next_at)[0];
+      .map((server) => ({ server, at: dueAt(cloud.state, server) }))
+      .filter(({ at }) => at <= now)
+      .sort((a, b) => a.at - b.at)[0];
     if (!due) return;
-    applyStep(cloud, due, due.task!);
+    applyStep(cloud, due.server, due.server.task!, due.at);
   }
 }
 
-function applyStep(cloud: Cloud, server: Server, task: Task): void {
-  const at = task.next_at;
+function applyStep(cloud: Cloud, server: Server, task: Task, at: number): void {
   const finish = (state: VmState) => {
     server.vm_state = state;
     server.task = null;
@@ -61,7 +62,7 @@ function applyStep(cloud: Cloud, server: Server, task: Task): void {
   switch (task.name) {
     case 'create':
       if (task.step === 'schedule') {
-        const host = chooseHost(cloud.state, flavorOf(cloud.state, server));
+        const host = chooseHost(cloud.state, flavorOf(cloud.state, server), (h) => serviceUp(h, at));
         if (!host) return fail('No valid host was found. ');
         server.host = host.name;
         server.task = { ...task, step: 'plug', next_at: task.started_at + PACE.plug };
@@ -94,6 +95,21 @@ function applyStep(cloud: Cloud, server: Server, task: Task): void {
     case 'reboot':
       portsTo('ACTIVE');
       return finish('active');
+    case 'evacuate': {
+      if (task.step === 'schedule') {
+        const usable = (h: Host) => serviceUp(h, at) && h.name !== server.host && (!task.host || h.name === task.host);
+        const host = chooseHost(cloud.state, flavorOf(cloud.state, server), usable);
+        if (!host) return fail('No valid host was found. ');
+        server.task = { ...task, step: 'finish', host: host.name, next_at: task.started_at + PACE.evacuate };
+        return;
+      }
+      leaveBehind(cloud.state, cloud.state.hosts.find((h) => h.name === server.host)!, server, 'evacuated');
+      server.host = task.host!;
+      server.launched_at = at;
+      // Since the version 2.95 of the API, an evacuated VM waits, stopped, for someone to start it.
+      portsTo('DOWN');
+      return finish('stopped');
+    }
   }
 }
 
@@ -102,18 +118,19 @@ const CPU_RATIO = 4;
 const RESERVED_RAM = 512;
 
 function usedOn(state: CloudState, host: Host) {
-  const guests = state.servers.filter((s) => s.host === host.name).map((s) => flavorOf(state, s));
+  const guests = state.servers.filter((s) => s.host === host.name || s.task?.host === host.name).map((s) => flavorOf(state, s));
   const sum = (key: 'vcpus' | 'ram' | 'disk') => guests.reduce((total, f) => total + f[key], 0);
   return { vms: guests.length, vcpus: sum('vcpus'), ram: sum('ram'), disk: sum('disk') };
 }
 
-/** The enabled host with the most free memory among those that have room for the flavor. */
-export function chooseHost(state: CloudState, wanted: Flavor): Host | null {
+/** The enabled host with the most free memory among those that are usable and have room for the flavor. */
+export function chooseHost(state: CloudState, wanted: Flavor, usable: (host: Host) => boolean = () => true): Host | null {
   const fits = state.hosts.flatMap((host) => {
     const used = usedOn(state, host);
     const free = host.ram - RESERVED_RAM - used.ram;
     const room =
       host.enabled &&
+      usable(host) &&
       wanted.vcpus <= host.vcpus &&
       used.vcpus + wanted.vcpus <= host.vcpus * CPU_RATIO &&
       wanted.ram <= free &&
@@ -129,6 +146,7 @@ function flavorOf(state: CloudState, server: Server): Flavor {
 
 export function serverStatus(server: Server): string {
   if (server.task?.name === 'reboot') return 'REBOOT';
+  if (server.task?.name === 'evacuate') return 'REBUILD';
   return { building: 'BUILD', active: 'ACTIVE', stopped: 'SHUTOFF', error: 'ERROR' }[server.vm_state];
 }
 
@@ -136,7 +154,7 @@ function taskState(server: Server): string | null {
   const { task } = server;
   if (!task) return null;
   if (task.name === 'create') return { schedule: 'scheduling', plug: 'networking', finish: 'spawning' }[task.step];
-  return { delete: 'deleting', start: 'powering-on', stop: 'powering-off', reboot: 'rebooting' }[task.name];
+  return { delete: 'deleting', start: 'powering-on', stop: 'powering-off', reboot: 'rebooting', evacuate: 'rebuilding' }[task.name];
 }
 
 /** Everything a request needs to know. */
@@ -173,7 +191,17 @@ function flavorView(flavor: Flavor, version: number) {
   };
 }
 
-function serverView({ state, caller }: Context, server: Server, version: number) {
+/** What Nova thinks of the host of a VM. `UNKNOWN`: its service no longer reports. */
+function hostStatus({ cloud, state }: Context, server: Server): string {
+  const host = state.hosts.find((h) => h.name === server.host);
+  if (!host) return '';
+  if (host.forced_down) return 'DOWN';
+  if (!host.enabled) return 'MAINTENANCE';
+  return serviceUp(host, cloud.now()) ? 'UP' : 'UNKNOWN';
+}
+
+function serverView(c: Context, server: Server, version: number) {
+  const { state, caller } = c;
   const flavor = flavorOf(state, server);
   const addresses: Record<string, unknown[]> = {};
   for (const port of state.ports.filter((p) => p.device_id === server.id)) {
@@ -245,7 +273,8 @@ function serverView({ state, caller }: Context, server: Server, version: number)
       ? {
           'OS-EXT-SRV-ATTR:host': server.host,
           'OS-EXT-SRV-ATTR:hypervisor_hostname': server.host,
-          'OS-EXT-SRV-ATTR:instance_name': `instance-${md5(server.id).slice(0, 8)}`,
+          'OS-EXT-SRV-ATTR:instance_name': instanceName(server.id),
+          ...(version >= 16 ? { host_status: hostStatus(c, server) } : {}),
         }
       : {}),
     ...(version >= 9 ? { locked: false } : {}),
@@ -457,11 +486,22 @@ function act(c: Context, server: Server, body: Record<string, any>, req: ApiRequ
       return begin('reboot', 'reboot', ['active', ...(body.reboot?.type === 'HARD' ? (['stopped', 'error'] as const) : [])], PACE.reboot);
     case 'os-getConsoleOutput': {
       if (!server.host) throw conflict(`Instance ${server.id} is not ready`);
+      if (!agentReady(state.hosts.find((h) => h.name === server.host)!, cloud.now())) {
+        // Nova asks the agent, waits a minute for its answer, and gives up.
+        cloud.advance(60);
+        throw new ApiError(
+          500,
+          'computeFault',
+          'Unexpected API Error. Please report this at http://bugs.launchpad.net/nova/ and attach the Nova API log if ' +
+            "possible.\n<class 'oslo_messaging.exceptions.MessagingTimeout'>",
+        );
+      }
       const text = consoleText(cloud, server, state.images.find((i) => i.id === server.image_id));
       const length = body[name]?.length;
       return json(200, { output: length ? text.split('\n').slice(-Number(length)).join('\n') : text });
     }
   }
+  if (name === 'evacuate') return evacuate(c, server, body.evacuate ?? {}, microversion(req));
   if (name === 'addSecurityGroup' || name === 'removeSecurityGroup') {
     const wanted = body[name]?.name;
     const group = ownGroups(c).find((g) => g.name === wanted || g.id === wanted);
@@ -480,6 +520,25 @@ function act(c: Context, server: Server, body: Record<string, any>, req: ApiRequ
     return json(202, null);
   }
   throw notSimulated({ ...req, path: `${req.path} (${name})` });
+}
+
+/** Builds a VM again on another host, because its own is lost. Nova only checks that the service is down. */
+function evacuate({ cloud, state, caller }: Context, server: Server, asked: any, version: number): ApiResponse {
+  if (!caller.admin) throw policy('os_compute_api:os-evacuate');
+  if (version < 95) throw unknown('This simulated cloud evacuates a VM from the version 2.95 of the API, the default of this client.');
+  const { host } = asked;
+  if (host && !state.hosts.some((h) => h.name === host)) throw missing(`Compute host ${host} not found.`);
+  if (host && host === server.host) throw bad("The target host can't be the same one.");
+  const refuse = (attr: string, value: string | null) =>
+    conflict(`Cannot 'evacuate' instance ${server.id} while it is in ${attr} ${value}`);
+  if (!['active', 'stopped', 'error'].includes(server.vm_state)) throw refuse('vm_state', server.vm_state);
+  if (server.task) throw refuse('task_state', taskState(server));
+  const source = state.hosts.find((h) => h.name === server.host);
+  if (!source) throw unknown('This simulated cloud only evacuates a VM that has a host.');
+  if (serviceUp(source, cloud.now())) throw bad(`Compute service of ${source.name} is still in use.`);
+  startTask(cloud, server, 'evacuate', PACE.schedule);
+  server.task = { ...server.task!, step: 'schedule', ...(host ? { host } : {}) };
+  return json(200, null);
 }
 
 function startTask(cloud: Cloud, server: Server, name: Task['name'], duration: number): void {
@@ -542,7 +601,12 @@ function servers(c: Context, req: ApiRequest, parts: string[]): ApiResponse {
   if (!sub) {
     if (req.method === 'GET') return json(200, { server: serverView(c, server, version) });
     if (req.method === 'DELETE') {
-      if (server.task?.name !== 'delete') startTask(cloud, server, 'delete', PACE.delete);
+      const host = state.hosts.find((h) => h.name === server.host);
+      if (host && !serviceUp(host, cloud.now())) {
+        // Nobody on the host can act: Nova only forgets the VM.
+        leaveBehind(state, host, server, 'deleted');
+        applyStep(cloud, server, { name: 'delete', step: 'finish', started_at: cloud.now(), next_at: 0 }, cloud.now());
+      } else if (server.task?.name !== 'delete') startTask(cloud, server, 'delete', PACE.delete);
       return json(204, null);
     }
     if (req.method === 'PUT' && Object.keys(req.body?.server ?? {}).every((k) => k === 'name') && req.body.server.name) {
@@ -752,10 +816,10 @@ function services({ cloud, state, caller }: Context, req: ApiRequest, id: string
     host: host.name,
     zone: 'nova',
     status: host.enabled ? 'enabled' : 'disabled',
-    state: 'up',
-    updated_at: micro(cloud.now()),
+    state: serviceUp(host, cloud.now()) ? 'up' : 'down',
+    updated_at: micro(lastReport(host, cloud.now())),
     disabled_reason: host.disabled_reason,
-    forced_down: false,
+    forced_down: host.forced_down,
   });
   if (req.method === 'GET' && !id) {
     if (!caller.admin) throw policy('os_compute_api:os-services:list');
@@ -768,23 +832,36 @@ function services({ cloud, state, caller }: Context, req: ApiRequest, id: string
     if (!caller.admin) throw policy('os_compute_api:os-services:update');
     const host = state.hosts.find((h) => serviceId(h) === id);
     if (!host) throw missing(`Compute service ${id} could not be found.`);
-    const { status, disabled_reason, ...rest } = req.body ?? {};
-    if (Object.keys(rest).length || !['enabled', 'disabled'].includes(status)) throw notSimulated(req);
-    host.enabled = status === 'enabled';
-    host.disabled_reason = host.enabled ? null : (disabled_reason ?? null);
+    const { status, disabled_reason, forced_down, ...rest } = req.body ?? {};
+    if (Object.keys(rest).length || ![undefined, 'enabled', 'disabled'].includes(status)) throw notSimulated(req);
+    if (status === undefined && forced_down === undefined) {
+      throw bad("No updates were requested. Fields 'status' or 'forced_down' should be specified.");
+    }
+    if (forced_down === false && host.leftovers.some((l) => l.reason === 'evacuated')) {
+      throw bad(
+        `Unable to force up host ${host.name} as \`done\` evacuation migration records remain associated with the host. ` +
+          'Ensure the compute service has been restarted, allowing these records to move to `completed` before retrying ' +
+          'this request.',
+      );
+    }
+    if (status !== undefined) {
+      host.enabled = status === 'enabled';
+      host.disabled_reason = host.enabled ? null : (disabled_reason ?? null);
+    }
+    if (forced_down !== undefined) host.forced_down = forced_down === true;
     return json(200, { service: view(host) });
   }
   throw notSimulated(req);
 }
 
 /** The compute hosts. Since the version 2.88 of the API, what they have and use is no longer shown here. */
-function hypervisors({ state }: Context, req: ApiRequest, id: string | undefined, sub: string | undefined): ApiResponse {
+function hypervisors({ cloud, state }: Context, req: ApiRequest, id: string | undefined, sub: string | undefined): ApiResponse {
   const version = microversion(req);
   const hostId = (host: Host) => stableId(`hypervisor ${host.name}`);
   const brief = (host: Host) => ({
     id: hostId(host),
     hypervisor_hostname: host.name,
-    state: 'up',
+    state: serviceUp(host, cloud.now()) ? 'up' : 'down',
     status: host.enabled ? 'enabled' : 'disabled',
   });
   const view = (host: Host) => {
@@ -793,7 +870,7 @@ function hypervisors({ state }: Context, req: ApiRequest, id: string | undefined
       ...brief(host),
       hypervisor_type: 'QEMU',
       hypervisor_version: 8002002,
-      host_ip: `192.0.2.${11 + state.hosts.indexOf(host)}`,
+      host_ip: hostAddress(state, host),
       service: { id: serviceId(host), host: host.name, disabled_reason: host.disabled_reason },
       ...(version >= 88
         ? { uptime: null }

@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { loadPyodide } from 'pyodide';
 import { buildCloud } from '../../src/engine/build.ts';
 import type { CloudDescription } from '../../src/engine/build.ts';
+import { operate } from '../../src/engine/hosts.ts';
 import { Cloud } from '../../src/engine/cloud.ts';
 import { OpenStackClient, openrc, openrcFiles } from '../../src/client/runtime.ts';
 import { HOME, Shell } from '../../src/shell/shell.ts';
@@ -25,7 +26,12 @@ export async function startClient(description: CloudDescription) {
       const cloud = new Cloud(buildCloud(changed));
       client.cloud = cloud;
       const shell = new Shell(
-        { runClient: async (request) => client.run(request), advance: async (s) => cloud.advance(s), state: () => cloud.state },
+        {
+          runClient: async (request) => client.run(request),
+          advance: async (s) => cloud.advance(s),
+          operate: async (host, action) => operate(cloud, host, action),
+          state: () => cloud.state,
+        },
         openrc(cloud),
         openrcFiles(cloud, HOME),
       );

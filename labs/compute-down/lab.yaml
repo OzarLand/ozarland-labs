@@ -1,0 +1,163 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 7
+title: A compute host is down
+summary: Nova says that a host is down, and two production VMs are on it. Find out what is really dead before you act.
+level: advanced
+minutes: 25
+releases: ["2026.1"]
+cloud: small-cloud
+changes:
+  title: The shop's cloud
+  admin: true
+  security_groups:
+    - name: web
+      description: Web servers
+      rules:
+        - { protocol: icmp }
+        - { protocol: tcp, ports: [22] }
+  servers:
+    - { name: shop, image: ubuntu-24.04, flavor: m1.small, network: private, address: 10.0.0.11, host: compute-1, status: ACTIVE, security_groups: [web] }
+    - { name: db, image: ubuntu-24.04, flavor: m1.medium, network: private, address: 10.0.0.20, host: compute-1, status: ACTIVE }
+    - { name: report, image: ubuntu-24.04, flavor: m1.medium, network: private, address: 10.0.0.30, host: compute-2, status: ACTIVE }
+  floating_ips:
+    - { address: 203.0.113.50, network: public, server: shop }
+
+objectives:
+  - id: shop
+    text: "`shop` is `ACTIVE`, it answers to `ping` at `203.0.113.50`, and the service of its host is `up`."
+    check: { resource: server, name: shop, where: { status: ACTIVE, reachable: icmp, managed: true } }
+    hints:
+      - "`down` only means that `nova-compute` has not reported for a minute. Two questions come first: does the host answer, and do its VMs still run? `ping -c 2 compute-1` and `ping -c 2 203.0.113.50`"
+      - "If the host answers, go and look: `ssh compute-1`, then `docker ps -a` and `docker exec nova_libvirt virsh list --all`. If it does not, ask the small computer that manages its power: `ipmitool -H compute-1-bmc power status`"
+      - "On the host, `systemctl status kolla-nova_compute-container.service` says if the service runs, and `tail /var/log/kolla/nova/nova-compute.log` says what it wrote last. Is it stopped, or does it run without reaching anyone?"
+      - "Three repairs exist. A stopped service is started: `systemctl start kolla-nova_compute-container.service`. A service that runs but has lost its connection is restarted: `systemctl restart` and the same name. Only when the power is off, and stays off: as the administrator, `openstack server evacuate` with the ID of the VM, wait until it is `SHUTOFF`, then `openstack server start` with the same ID. Do not add `--wait`: it waits for `ACTIVE`, which does not come."
+
+  - id: db
+    text: "`db` is `ACTIVE`, and the service of its host is `up`."
+    check: { resource: server, name: db, where: { status: ACTIVE, managed: true } }
+    hints:
+      - "`db` has no address outside. It is on the same host as `shop`, so the same repair is right for both."
+
+  - id: once
+    text: "No VM of `compute-1` ever ran on two hosts at once."
+    keep: true
+    check: { resource: host, name: compute-1, where: { ran_twice: false } }
+    hints: []
+
+causes:
+  - id: stopped
+    label: The service was stopped, and nobody started it again
+    changes:
+      hosts:
+        - { name: compute-1, fault: agent-stopped }
+    explain: |
+      1. `ping compute-1` and `ping 203.0.113.50` both answer. The host is alive, and so is `shop`.
+      2. On the host, `docker ps -a` shows `nova_compute` as `Exited (0)`: it ended without an error. `virsh list` still
+         shows two VMs `running`.
+      3. `journalctl -u kolla-nova_compute-container.service` says `Stopping`, then `Stopped`. A service that crashes
+         does not write that: someone asked for it.
+
+      **The lesson:** `nova-compute` gives orders to the VMs, it does not carry them. When it stops, the VMs go on. You
+      start the service, and nothing else.
+    solution:
+      - ping -c 2 203.0.113.50
+      - ssh compute-1
+      - docker ps -a
+      - docker exec nova_libvirt virsh list --all
+      - journalctl -u kolla-nova_compute-container.service --since -1h
+      - systemctl start kolla-nova_compute-container.service
+      - exit
+      - sleep 10
+      - source admin-openrc
+      - openstack compute service list
+
+  - id: cut-off
+    label: The service runs, but it has lost RabbitMQ
+    changes:
+      hosts:
+        - { name: compute-1, fault: agent-cut-off }
+    explain: |
+      1. `ping compute-1` and `ping 203.0.113.50` both answer. The host is alive, and so is `shop`.
+      2. On the host, `docker ps` shows `nova_compute` as `Up`, but `(unhealthy)`. Nothing is stopped.
+      3. `/var/log/kolla/nova/nova-compute.log` ends with `AMQP server … is unreachable`, then
+         `Lost connection to nova-conductor for reporting service status`. The line that should follow,
+         `Recovered from being unable to report status`, is not there.
+
+      RabbitMQ carries the messages between the services of OpenStack. The service of `compute-2` found it again, this one
+      did not. A restart opens a new connection, and the VMs do not notice it.
+
+      **The lesson:** `Up` in `docker ps` is not a proof of health. And if **several** hosts go down at the same minute,
+      do not restart them one by one: look at RabbitMQ first.
+    solution:
+      - ping -c 2 203.0.113.50
+      - ssh compute-1
+      - docker ps --filter name=nova_compute
+      - tail -n 5 /var/log/kolla/nova/nova-compute.log
+      - systemctl restart kolla-nova_compute-container.service
+      - exit
+      - sleep 10
+      - source admin-openrc
+      - openstack compute service list
+
+  - id: power
+    label: The host has no power
+    changes:
+      hosts:
+        - { name: compute-1, fault: no-power }
+    explain: |
+      1. Neither `ping compute-1` nor `ping 203.0.113.50` answers. That is not enough: a broken cable looks the same.
+      2. `ipmitool -H compute-1-bmc power status` settles it: `Chassis Power is off`. `power on` changes nothing, the
+         machine is broken. Now you **know** that no VM runs there.
+      3. Nova still shows `shop` and `db` as `ACTIVE`. It repeats the last thing it heard.
+      4. `openstack server evacuate` builds each VM again on `compute-2`, from the disk it had in the shared storage. It
+         comes back `SHUTOFF`, so you start it.
+
+      **The lesson:** evacuation is right here, for one reason: the power is off, and you checked it by a way that does not
+      go through the host.
+    solution:
+      - ping -c 2 compute-1 || ping -c 2 203.0.113.50 || true
+      - ipmitool -H compute-1-bmc power status
+      - source admin-openrc
+      - openstack compute service set --disable --disable-reason "No power" compute-1 nova-compute
+      - openstack server list --all-projects --host compute-1
+      - for id in $(openstack server list --all-projects --host compute-1 -f value -c ID); do openstack server evacuate $id; done
+      - sleep 15
+      - for id in $(openstack server list --all-projects --status SHUTOFF -f value -c ID); do openstack server start $id; done
+      - sleep 5
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: a host that is alive is evacuated
+    cause: stopped
+    commands:
+      - source admin-openrc
+      - for id in $(openstack server list --all-projects --host compute-1 -f value -c ID); do openstack server evacuate $id; done
+      - sleep 15
+      - for id in $(openstack server list --all-projects --status SHUTOFF -f value -c ID); do openstack server start $id; done
+      - sleep 5
+    open: [once]
+  - name: a service that already runs is started
+    cause: cut-off
+    commands:
+      - ssh compute-1 systemctl start kolla-nova_compute-container.service
+      - ssh compute-1 docker start nova_compute
+    open: [shop, db]
+  - name: the VMs are restarted
+    cause: cut-off
+    commands:
+      - openstack server reboot shop
+      - openstack server reboot db
+    open: [shop, db]
+  - name: the evacuated VMs are not started
+    cause: power
+    commands:
+      - source admin-openrc
+      - for id in $(openstack server list --all-projects --host compute-1 -f value -c ID); do openstack server evacuate $id; done
+    open: [shop, db]
+
+learn_more:
+  - { title: "nova-compute is down, the VMs still run", url: "https://academy.ozarland.com/runbooks/recovery/nova-compute-down-instances-still-running/" }
+  - { title: "A compute host is lost: fence before you evacuate", url: "https://academy.ozarland.com/runbooks/recovery/compute-host-failure-fence-before-evacuate/" }
+  - { title: "Where the logs are, and how to read a line", url: "https://academy.ozarland.com/runbooks/logs/where-openstack-logs-are-and-how-to-read-a-line/" }

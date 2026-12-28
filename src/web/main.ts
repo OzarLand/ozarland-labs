@@ -7,6 +7,7 @@ import { viewOf } from '../checker/view.ts';
 import { openrc, openrcFiles } from '../client/runtime.ts';
 import type { CloudChanges, CloudDescription } from '../engine/build.ts';
 import { buildCloud, changeCloud } from '../engine/build.ts';
+import type { HostAction } from '../engine/hosts.ts';
 import { Cloud } from '../engine/cloud.ts';
 import type { CloudState } from '../engine/types.ts';
 import { complete } from '../shell/complete.ts';
@@ -199,6 +200,7 @@ function newShell(): Shell {
   const host = {
     runClient: (request: Parameters<Engine['run']>[0]) => engine.run(request),
     advance: (seconds: number) => engine.advance(seconds),
+    operate: (name: string, action: HostAction) => engine.operate(name, action),
     state: () => engine.state,
   };
   return new Shell(host, openrc(new Cloud(engine.state)), progress.files);
@@ -209,7 +211,7 @@ const editor = new LineEditor(
   {
     write: (text) => terminal.write(text),
     columns: () => terminal.cols,
-    complete: (before) => complete(before, lab.commands),
+    complete: (before) => complete(before, lab.commands, shell.machine !== ''),
     submit: (line) => void execute(line),
   },
   progress.history,
@@ -218,7 +220,8 @@ const editor = new LineEditor(
 function prompt(): void {
   // The administrator can break more: the prompt says so.
   const who = shell.account === 'admin' ? '\x1b[31madmin\x1b[0m ' : '';
-  editor.start(`${who}\x1b[33m${shell.place}\x1b[0m $ `);
+  if (shell.machine) editor.start(`\x1b[31mroot@${shell.machine}\x1b[0m:\x1b[33m${shell.place}\x1b[0m# `);
+  else editor.start(`${who}\x1b[33m${shell.place}\x1b[0m $ `);
   // One of these keys may send a line: the rest then waits for the next prompt.
   while (ahead.length && !running) editor.feed(ahead.shift()!);
 }
@@ -330,7 +333,9 @@ async function begin(): Promise<void> {
   document.documentElement.dataset.ready = 'yes';
   // The cloud works while nobody types: a VM in BUILD becomes ACTIVE by itself.
   setInterval(() => {
-    if (!running && !engine.busy && engine.state.servers.some((s) => s.task)) void engine.advance(0).then(save);
+    const { servers, hosts } = engine.state;
+    const moving = servers.some((s) => s.task) || hosts.some((h) => h.agent.returning);
+    if (!running && !engine.busy && moving) void engine.advance(0).then(save);
   }, 1000);
 }
 

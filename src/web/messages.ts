@@ -1,5 +1,6 @@
 /** What the page and its worker say to each other. */
 import type { RunRequest, RunResult } from '../client/runtime.ts';
+import type { HostAction } from '../engine/hosts.ts';
 import type { CloudState } from '../engine/types.ts';
 
 export type ToWorker =
@@ -7,6 +8,7 @@ export type ToWorker =
   | { type: 'run'; id: number; request: RunRequest }
   /** Moves the simulated clock; zero seconds only applies what is due by now. */
   | { type: 'advance'; id: number; seconds: number }
+  | { type: 'operate'; id: number; host: string; action: HostAction }
   | { type: 'replace'; id: number; state: CloudState };
 
 export type FromWorker =

@@ -1,4 +1,5 @@
 /** A simple picture of the cloud, with names instead of identifiers. The checks and the map of the page read it. */
+import { serviceUp } from '../engine/hosts.ts';
 import type { CloudState, Port } from '../engine/types.ts';
 import { serverStatus } from '../engine/compute.ts';
 import { interfacesOf } from '../engine/network.ts';
@@ -21,6 +22,8 @@ export interface CloudView {
     reachable: string[];
     security_groups: string[];
     fault: string;
+    /** Nova is in charge of it: the service of its host is up. */
+    managed: boolean;
   }[];
   network: { name: string; external: boolean; subnets: string[] }[];
   subnet: { name: string; network: string; cidr: string; dhcp: boolean }[];
@@ -29,12 +32,12 @@ export interface CloudView {
   floating_ip: { name: string; network: string; server: string }[];
   security_group: { name: string }[];
   /** Compute hosts, which only the administrator sees. */
-  host: { name: string; enabled: boolean }[];
+  host: { name: string; enabled: boolean; service: 'up' | 'down'; ran_twice: boolean }[];
 }
 
 export type Resource = keyof CloudView;
 
-export function viewOf(state: CloudState): CloudView {
+export function viewOf(state: CloudState, now = Date.now() + state.clock_shift): CloudView {
   const project = state.projects[0]!.id;
   const own = <T extends { project_id: string }>(items: T[]) => items.filter((i) => i.project_id === project);
   const networkName = (id: string | null) => state.networks.find((n) => n.id === id)?.name ?? '';
@@ -65,6 +68,7 @@ export function viewOf(state: CloudState): CloudView {
           ],
           security_groups: s.security_groups,
           fault: s.fault?.message ?? '',
+          managed: state.hosts.some((h) => h.name === s.host && serviceUp(h, now)),
         };
       }),
     network: state.networks
@@ -99,6 +103,11 @@ export function viewOf(state: CloudState): CloudView {
       };
     }),
     security_group: own(state.security_groups).map((g) => ({ name: g.name })),
-    host: state.hosts.map((h) => ({ name: h.name, enabled: h.enabled })),
+    host: state.hosts.map((h) => ({
+      name: h.name,
+      enabled: h.enabled,
+      service: serviceUp(h, now) ? 'up' : 'down',
+      ran_twice: h.ran_twice,
+    })),
   };
 }

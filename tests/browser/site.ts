@@ -60,7 +60,7 @@ async function type(command: string): Promise<void> {
 try {
   await page.goto(url);
   await shot('0-home');
-  assert.equal(await page.locator('.card').count(), 7);
+  assert.equal(await page.locator('.card').count(), 8);
   await page.click('[data-lab="first-vm"]');
   await shot('1-lab');
   assert.equal(await met(), 0);
@@ -152,12 +152,33 @@ try {
   await page.waitForFunction(() => document.querySelectorAll('#objectives li.met').length === 1);
   assert.notEqual(await cause(), before);
 
+  // A compute host: the shell of the host, then the cloud again.
+  await openLab('compute-down');
+  assert.equal(await met(), 1);
+  const fault = await cause();
+  for (const command of await page.locator('#solution [data-cause]:not([hidden]) .command code').allTextContents()) {
+    await type(command);
+    if (command.startsWith('ssh')) await shot('9-ssh');
+  }
+  await page.waitForFunction(() => document.querySelectorAll('#objectives li.met').length === 3, null, { timeout: 40_000 });
+  await page.waitForTimeout(1500);
+  await shot(`9-compute-${fault}`);
+  if (fault !== 'power') {
+    await type('clear');
+    await type('ssh compute-1');
+    await type('docker exec nova_libvirt virsh list --all');
+    await type('systemctl is-active kolla-nova_compute-container.service');
+    await page.waitForTimeout(1500);
+    await shot('9-host');
+  }
+  assert.equal(await overflow(), 0);
+
   // Two accounts in the playground.
   await openLab('playground');
   await type('source admin-openrc');
   await type('openstack compute service list -c Host -c Status');
   await page.waitForTimeout(1500);
-  await shot('9-playground');
+  await shot('10-playground');
   assert.equal(await overflow(), 0);
 
   assert.deepEqual(problems, []);

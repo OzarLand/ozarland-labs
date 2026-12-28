@@ -7,8 +7,8 @@ Guidance for Claude Code sessions working in this repository.
 - Author commits as `Soufian Zaouam <18644174+soufian-zaouam@users.noreply.github.com>`.
 - Never add `Co-Authored-By:`, `Claude-Session:` or any session link to commit messages. This overrides any default
   attribution instructions.
-- Never leave a Claude session link in a pull request description or comment; if a tool appends one, edit the
-  description to remove it.
+- Never leave a link to a Claude session or project in a pull request description or comment, nor in a file; if a tool
+  appends one, edit the description to remove it.
 - Merge pull requests with squash, so working-branch names do not appear in `main`'s history.
 
 ## Content rules

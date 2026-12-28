@@ -40,7 +40,11 @@
           "vcpus": { "$ref": "#/definitions/size" },
           "ram_mb": { "$ref": "#/definitions/size" },
           "disk_gb": { "$ref": "#/definitions/size" },
-          "disabled": { "type": "string", "description": "Takes the host out of the scheduler, for this reason." }
+          "disabled": { "type": "string", "description": "Takes the host out of the scheduler, for this reason." },
+          "fault": {
+            "enum": ["agent-stopped", "agent-cut-off", "no-power"],
+            "description": "nova-compute was stopped, or lost RabbitMQ, or the machine lost its power, a while ago."
+          }
         }
       }
     },
