@@ -3,7 +3,7 @@
 Practise OpenStack in your browser: the real `openstack` client, in front of a simulated cloud. Nothing to install, no
 account, no server.
 
-**Status: beta.** It is online at <https://ozarland.github.io/ozarland-labs/>. The simulated cloud follows rules and
+**Status: beta.** It is online at <https://labs.ozarland.com/>. The simulated cloud follows rules and
 messages read in the code of OpenStack 2026.1. It has not been compared with a real cloud yet:
 [a recording of yours](CONTRIBUTING.md#record-a-real-cloud) would help.
 
@@ -47,7 +47,7 @@ page ── terminal ── simulated bash ──┐
 | `src/engine/` | The simulated cloud |
 | `src/shell/` | The shell and the command line |
 | `src/checker/` | The objectives |
-| `src/web/` | The page |
+| `src/web/` | The page. Its look is the one of ozarland.com and book.ozarland.com: palette, header, painted scenes |
 
 ## What it does not do
 

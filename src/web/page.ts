@@ -71,10 +71,20 @@ const LEVELS: Record<string, string> = {
   playground: 'Do as you like',
 };
 
-const top = (home: string, name: string, more = '') =>
-  `<header class="top"><a class="brand" href="${home}">${name}</a><span class="tag">Beta</span>${more}</header>`;
+/** `root` leads to the root of the site, `home` is where the name of the site leads. */
+const top = (root: string, home: string, more: string) =>
+  `<header class="top"><div class="wrap"><a class="brand" href="${home}"><img src="${root}assets/favicon.svg" alt="" width="26" height="26">OzarLand labs</a><span class="tag">Beta</span>${more}</div></header>`;
 
-export function homeBody(labs: LabSummary[]): string {
+const SITES = `<nav class="sites" aria-label="The other sites of OzarLand">
+<a href="https://ozarland.com/">OzarLand</a>
+<a href="https://academy.ozarland.com/">Academy</a>
+<a href="https://academy.ozarland.com/runbooks/">Runbooks</a>
+<a href="https://book.ozarland.com/">Book</a>
+<a href="https://ai.ozarland.com/">AI</a>
+</nav>`;
+
+/** `art` gives the address of a picture of the site. */
+export function homeBody(labs: LabSummary[], art: (name: string) => string): string {
   const card = (lab: LabSummary) => `<li><a class="card" data-lab="${lab.id}" href="labs/${lab.id}/">
 <h3>${escape(lab.title)}</h3>
 <p>${escape(lab.summary)}</p>
@@ -82,16 +92,23 @@ export function homeBody(labs: LabSummary[]): string {
 </a></li>`;
   const groups = Object.entries(LEVELS).flatMap(([level, title]) => {
     const cards = labs.filter((lab) => lab.level === level).map(card);
-    return cards.length ? [`<h2>${title}</h2>\n<ul class="cards">\n${cards.join('\n')}\n</ul>`] : [];
+    return cards.length ? [`<section class="level-${level}">\n<h2>${title}</h2>\n<ul class="cards">\n${cards.join('\n')}\n</ul>\n</section>`] : [];
   });
-  return `${top('https://ozarland.com/', 'OzarLand')}
-<main class="home prose">
-<h1>OpenStack labs, in your browser</h1>
-<p>Type real <code>openstack</code> commands on a small cloud that lives in this page. Nothing to install, no account, no
-bill.</p>
+  return `${top('', './', SITES)}
+<main class="home wrap prose">
+<div class="hero">
+<div class="plate">
+<h1>OpenStack labs</h1>
+<p class="tagline">The island's workshop, in your browser.</p>
+<p class="lead">Type real <code>openstack</code> commands on a small cloud that lives in this page. Nothing to install, no
+account, no bill.</p>
+</div>
+<img src="${art('workshop')}" alt="The workshop of the island, open on the sea: LUMO holds a sheet of paper while three people work around." width="1100" height="733">
+</div>
 ${groups.join('\n')}
+<section>
 <h2>What is real, and what is not</h2>
-<ul>
+<ul class="truth">
 <li><strong>The client is real.</strong> It is <code>python-openstackclient</code>, the one operators use, running in your
 browser.</li>
 <li><strong>The cloud is simulated.</strong> It follows the rules and the messages read in the code of OpenStack. It has
@@ -100,15 +117,17 @@ not been compared with a real cloud yet.</li>
 there is no system inside to log in to.</li>
 </ul>
 <p>Your progress stays in this browser. The page sends nothing about you to anyone.</p>
+</section>
 </main>
-${footer('')}`;
+<div class="colophon"><img src="${art('colophon')}" alt="" loading="lazy"></div>
+<footer class="home-footer"><div class="wrap">${links('')}</div></footer>`;
 }
 
-export const footer = (root: string) => `<footer>
+const links = (root: string) => `<div class="links">
 <a href="${REPOSITORY}">Source and issues</a>
 <a href="${root}licences.txt">Licences of the software used</a>
 <span>OzarLand is a community project, not affiliated with the OpenInfra Foundation.</span>
-</footer>`;
+</div>`;
 
 export interface LabPage extends LabSummary {
   start: string;
@@ -165,7 +184,7 @@ export function labBody(lab: LabPage): string {
   const tabs =
     '<nav class="tabs"><button type="button" data-show="lab">Lab</button><button type="button" data-show="terminal">Terminal</button></nav>';
   const erase = (id: string, text: string) => `<button type="button" class="link" id="${id}">${text}</button>`;
-  return `${top(root, 'OzarLand labs', tabs)}
+  return `${top(root, root, tabs)}
 <main class="lab">
 <article class="text prose">
 <h1>${escape(lab.title)}</h1>
@@ -176,7 +195,7 @@ ${lab.objectives.length ? exercise(lab) : ''}
 <span id="sure" hidden>Erase this cloud and your progress?
 ${lab.causes.length ? `${erase('sure-yes', 'Yes, with the same cause')} ${erase('sure-other', 'Yes, with another cause')}` : erase('sure-yes', 'Yes, erase')}
 ${erase('sure-no', 'No')}</span></p>
-${footer(root)}
+<footer>${links(root)}</footer>
 </article>
 <section class="bench" aria-label="Terminal and cloud">
 <div class="screen">

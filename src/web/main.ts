@@ -169,16 +169,17 @@ const terminal = new Terminal({
   scrollback: 5000,
   screenReaderMode: false,
   theme: {
-    background: '#1c1712',
-    foreground: '#f0e6d2',
-    cursor: '#e0b354',
-    selectionBackground: '#5a4a34',
-    green: '#9ec07c',
-    yellow: '#e0b354',
-    blue: '#8fb3dd',
-    cyan: '#86c1b9',
-    red: '#e58a74',
-    magenta: '#c9a2d8',
+    // The night of the island: the colours of the dark theme of the other sites.
+    background: matchMedia('(prefers-color-scheme: dark)').matches ? '#0b1220' : '#142038',
+    foreground: '#fbf4e4',
+    cursor: '#f0b440',
+    selectionBackground: '#3a4f7a',
+    green: '#70c78a',
+    yellow: '#f0b440',
+    blue: '#74b7ee',
+    cyan: '#4cc3d6',
+    red: '#e0825f',
+    magenta: '#c3b2e6',
   },
 });
 const fit = new FitAddon();
