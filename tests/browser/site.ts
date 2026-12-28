@@ -60,7 +60,7 @@ async function type(command: string): Promise<void> {
 try {
   await page.goto(url);
   await shot('0-home');
-  assert.equal(await page.locator('.card').count(), 8);
+  assert.equal(await page.locator('.card').count(), 9);
   await page.click('[data-lab="first-vm"]');
   await shot('1-lab');
   assert.equal(await met(), 0);
@@ -171,6 +171,21 @@ try {
     await page.waitForTimeout(1500);
     await shot('9-host');
   }
+  assert.equal(await overflow(), 0);
+
+  // A whole maintenance, with a session that the restart of the host cuts.
+  await openLab('drain-host');
+  await shot('9-drain-start');
+  for (const command of await page.locator('#solution [data-cause]:not([hidden]) .command code').allTextContents()) {
+    if (command !== 'ssh compute-1 reboot') await type(command);
+    else {
+      await type('ssh compute-1');
+      await type('reboot');
+    }
+  }
+  await page.waitForFunction(() => document.querySelectorAll('#objectives li.met').length === 5, null, { timeout: 60_000 });
+  await page.waitForTimeout(1500);
+  await shot('9-drain');
   assert.equal(await overflow(), 0);
 
   // Two accounts in the playground.

@@ -2,7 +2,7 @@
 
 const LOCAL = ['cat', 'clear', 'echo', 'grep', 'help', 'history', 'ls', 'nc', 'openstack', 'ping', 'sleep', 'source', 'ssh'];
 /** On a compute host. */
-const REMOTE = ['cat', 'clear', 'docker', 'exit', 'grep', 'history', 'journalctl', 'ls', 'systemctl', 'tail'];
+const REMOTE = ['cat', 'clear', 'docker', 'exit', 'grep', 'history', 'journalctl', 'ls', 'reboot', 'systemctl', 'tail', 'uptime'];
 
 export function complete(before: string, commands: string[], remote = false): { word: string; candidates: string[] } {
   const last = before.split(/[|;&]|\$\(/).at(-1)!.trimStart();

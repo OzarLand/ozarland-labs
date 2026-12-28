@@ -147,6 +147,11 @@ export class Shell {
     }
     await this.settle();
     const { stdout, stderr, exitCode } = await remote.run(line, columns, signal);
+    if (!remote.connected) {
+      this.remote = null;
+      const lost = `Connection to ${remote.name} closed by remote host.\nConnection to ${remote.name} closed.\n`;
+      return { stdout, stderr: stderr + lost, code: 255 };
+    }
     return { stdout, stderr, code: exitCode };
   }
 

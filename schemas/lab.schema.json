@@ -48,11 +48,11 @@
     "causes": {
       "type": "array",
       "minItems": 2,
-      "description": "Different faults behind the same symptom. The page picks one; it asks which one it was at the end.",
+      "description": "Different faults behind the same symptom; without \"changes\", all is well. The page picks one; it asks which one it was at the end.",
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "label", "changes", "explain", "solution"],
+        "required": ["id", "label", "explain", "solution"],
         "properties": {
           "id": { "type": "string", "pattern": "^[a-z0-9-]+$" },
           "label": { "type": "string", "minLength": 1 },
@@ -95,6 +95,12 @@
         "where": {
           "type": "object",
           "minProperties": 1,
+          "additionalProperties": { "type": ["string", "number", "boolean"] }
+        },
+        "not": {
+          "type": "object",
+          "minProperties": 1,
+          "description": "Values that the resource must not have.",
           "additionalProperties": { "type": ["string", "number", "boolean"] }
         },
         "at_least": { "type": "object", "minProperties": 1, "additionalProperties": { "type": "number" } }

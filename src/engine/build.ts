@@ -159,6 +159,7 @@ export function buildCloud(d: CloudDescription, now = Date.now()): CloudState {
       created_at,
     })),
     servers: [],
+    migrations: [],
     hosts: d.hosts.map((h) => ({
       name: h.name,
       vcpus: h.vcpus,
@@ -241,6 +242,8 @@ export function buildCloud(d: CloudDescription, now = Date.now()): CloudState {
       updated_at: at,
       launched_at: failed ? null : at,
       metadata: {},
+      resized_from: null,
+      interrupted: false,
       actions: [
         {
           request_id: `req-${stableId(`request ${s.name}`)}`,

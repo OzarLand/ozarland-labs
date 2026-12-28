@@ -1,0 +1,209 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 8
+title: Empty a host before its maintenance
+summary: A host needs a restart, and its customers must not notice. Move its VMs away, restart it, and put it back to work.
+level: advanced
+minutes: 30
+releases: ["2026.1"]
+cloud: small-cloud
+changes:
+  title: The shop's cloud
+  admin: true
+  hosts:
+    - { name: compute-3, vcpus: 8, ram_mb: 16384, disk_gb: 500 }
+  security_groups:
+    - name: web
+      description: Web servers
+      rules:
+        - { protocol: icmp }
+        - { protocol: tcp, ports: [22] }
+  servers:
+    - { name: shop, image: ubuntu-24.04, flavor: m1.small, network: private, address: 10.0.0.11, host: compute-1, status: ACTIVE, security_groups: [web] }
+    - { name: db, image: ubuntu-24.04, flavor: m1.large, network: private, address: 10.0.0.20, host: compute-1, status: ACTIVE }
+    - { name: archive, image: ubuntu-24.04, flavor: m1.small, network: private, address: 10.0.0.40, host: compute-1, status: SHUTOFF }
+    - { name: report, image: ubuntu-24.04, flavor: m1.large, network: private, address: 10.0.0.30, host: compute-2, status: ACTIVE }
+    - { name: mail, image: ubuntu-24.04, flavor: m1.small, network: private, address: 10.0.0.50, host: compute-3, status: ACTIVE }
+  floating_ips:
+    - { address: 203.0.113.50, network: public, server: shop }
+
+objectives:
+  - id: shop
+    text: "`shop` runs on another host, and it never stopped."
+    check: { resource: server, name: shop, where: { status: ACTIVE, interrupted: false }, not: { host: compute-1 } }
+    hints:
+      - "First close the door, so that no new VM arrives: `openstack compute service set --disable --disable-reason \"New kernel\" compute-1 nova-compute`. The VMs that are there stay there. List them: `openstack server list --all-projects --host compute-1`"
+      - "A VM that runs can move while it runs: `openstack server migrate --live-migration` and its ID. The command comes back before the end of the move. Look at the result: `openstack server migration list -c Status -c \"Source Compute\" -c \"Dest Compute\" -c \"Server UUID\"`"
+
+  - id: db
+    text: "`db` runs on another host, and it never stopped."
+    check: { resource: server, name: db, where: { status: ACTIVE, interrupted: false }, not: { host: compute-1 } }
+    hints:
+      - "`No valid host was found`: Nova looked for a host for this VM, and none was suitable. `db` needs 8 GB. Who could take it? `openstack compute service list --long` shows the status, the state and the reason of each host."
+      - "A host that is `disabled` receives nothing: `openstack compute service set --enable` puts it back, once you know that its work is over. A host that is `down` receives nothing either: go and look, `ssh compute-3`, then `systemctl status kolla-nova_compute-container.service`. Then ask for the move again."
+
+  - id: archive
+    text: "`archive` is on another host, `SHUTOFF`, and its move is confirmed."
+    check: { resource: server, name: archive, where: { status: SHUTOFF }, not: { host: compute-1 } }
+    hints:
+      - "`archive` is `SHUTOFF`: there is nothing to move live. `openstack server migrate` and its ID, without `--live-migration`, moves its disk. The VM then waits in `VERIFY_RESIZE`, and `compute-1` keeps a copy of it until you say yes: `openstack server migration confirm` and the same ID."
+
+  - id: restarted
+    text: "`compute-1` was restarted while it was empty and `disabled`."
+    check: { resource: host, name: compute-1, where: { clean_restart: true } }
+    hints:
+      - "Look one last time: `openstack server list --all-projects --host compute-1` must print nothing. Then `ssh compute-1`, and `reboot`."
+      - "You restarted it too early? If `shop` or `db` was on it, it stopped: start the lab again. If not, empty the host, and restart it once more."
+
+  - id: back
+    text: "After its restart, `compute-1` is back to work: `enabled` and `up`."
+    check: { resource: host, name: compute-1, where: { clean_restart: true, enabled: true, service: up } }
+    hints:
+      - "A host takes a minute to start. `ping -c 2 compute-1` says when it answers, `openstack compute service list` says when its service is `up`."
+      - "Nobody enables a host for you: `openstack compute service set --enable compute-1 nova-compute`"
+
+causes:
+  - id: room
+    label: There was room, and every VM could leave at once
+    explain: |
+      1. `compute-1` was disabled first. Without that, the scheduler may send a new VM to a host that you are emptying.
+      2. `shop` and `db` moved while they ran. Their memory was copied to the other host, then the network followed.
+      3. `archive` was off, so it moved another way, and Nova waited for your confirmation.
+
+      **The lesson:** the order matters. Disable, move, check, restart, check, enable.
+    solution:
+      - source admin-openrc
+      - openstack compute service set --disable --disable-reason "New kernel" compute-1 nova-compute
+      - openstack server list --all-projects --host compute-1
+      - for id in $(openstack server list --all-projects --host compute-1 --status ACTIVE -f value -c ID); do openstack server migrate --live-migration $id; done
+      - sleep 15
+      - openstack server migration list -c Status -c "Source Compute" -c "Dest Compute" -c "Server UUID"
+      - for id in $(openstack server list --all-projects --host compute-1 -f value -c ID); do openstack server migrate $id; done
+      - sleep 15
+      - for id in $(openstack server list --all-projects --status VERIFY_RESIZE -f value -c ID); do openstack server migration confirm $id; done
+      - sleep 5
+      - openstack server list --all-projects --host compute-1
+      - ssh compute-1 reboot
+      - sleep 60
+      - openstack compute service list
+      - openstack compute service set --enable compute-1 nova-compute
+
+  - id: forgotten
+    label: "`compute-3` was still disabled after an old maintenance"
+    changes:
+      hosts:
+        - { name: compute-3, disabled: "New kernel, back before noon" }
+    explain: |
+      1. `db` could not leave: `No valid host was found`. Nova does not say why.
+      2. `compute-2` had less than 8 GB left, too little for `db`.
+      3. `openstack compute service list --long` showed `compute-3` as `up`, but `disabled`, for a maintenance that was over.
+         Someone had restarted it and gone home.
+
+      **The lesson:** a maintenance ends when the host is `enabled` again. A forgotten host is lost capacity that no alarm
+      shows, and you find it on the day you need it.
+    solution:
+      - source admin-openrc
+      - openstack compute service set --disable --disable-reason "New kernel" compute-1 nova-compute
+      - openstack compute service list --long
+      - openstack compute service set --enable compute-3 nova-compute
+      - for id in $(openstack server list --all-projects --host compute-1 --status ACTIVE -f value -c ID); do openstack server migrate --live-migration $id; done
+      - sleep 15
+      - openstack server migration list -c Status -c "Source Compute" -c "Dest Compute" -c "Server UUID"
+      - for id in $(openstack server list --all-projects --host compute-1 -f value -c ID); do openstack server migrate $id; done
+      - sleep 15
+      - for id in $(openstack server list --all-projects --status VERIFY_RESIZE -f value -c ID); do openstack server migration confirm $id; done
+      - sleep 5
+      - openstack server list --all-projects --host compute-1
+      - ssh compute-1 reboot
+      - sleep 60
+      - openstack compute service list
+      - openstack compute service set --enable compute-1 nova-compute
+
+  - id: silent
+    label: "`nova-compute` was stopped on `compute-3`"
+    changes:
+      hosts:
+        - { name: compute-3, fault: agent-stopped }
+    explain: |
+      1. `db` could not leave: `No valid host was found. There are not enough hosts available.`
+      2. `compute-2` had less than 8 GB left, too little for `db`.
+      3. `openstack compute service list` showed `compute-3` as `enabled`, but `down`: its `nova-compute` was stopped. The
+         scheduler never chooses a host that is `down`.
+
+      **The lesson:** look at the health of the other hosts **before** you empty one. They must carry its load.
+    solution:
+      - source admin-openrc
+      - openstack compute service set --disable --disable-reason "New kernel" compute-1 nova-compute
+      - openstack compute service list
+      - ssh compute-3 systemctl start kolla-nova_compute-container.service
+      - sleep 10
+      - for id in $(openstack server list --all-projects --host compute-1 --status ACTIVE -f value -c ID); do openstack server migrate --live-migration $id; done
+      - sleep 15
+      - openstack server migration list -c Status -c "Source Compute" -c "Dest Compute" -c "Server UUID"
+      - for id in $(openstack server list --all-projects --host compute-1 -f value -c ID); do openstack server migrate $id; done
+      - sleep 15
+      - for id in $(openstack server list --all-projects --status VERIFY_RESIZE -f value -c ID); do openstack server migration confirm $id; done
+      - sleep 5
+      - openstack server list --all-projects --host compute-1
+      - ssh compute-1 reboot
+      - sleep 60
+      - openstack compute service list
+      - openstack compute service set --enable compute-1 nova-compute
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: the host is restarted with its VMs
+    cause: room
+    commands:
+      - source admin-openrc
+      - openstack compute service set --disable compute-1 nova-compute
+      - ssh compute-1 reboot
+      - sleep 60
+      - openstack compute service set --enable compute-1 nova-compute
+    open: [shop, db, archive, restarted, back]
+  - name: every VM is moved cold
+    cause: room
+    commands:
+      - source admin-openrc
+      - openstack compute service set --disable compute-1 nova-compute
+      - for id in $(openstack server list --all-projects --host compute-1 -f value -c ID); do openstack server migrate $id; done
+      - sleep 15
+      - for id in $(openstack server list --all-projects --status VERIFY_RESIZE -f value -c ID); do openstack server migration confirm $id; done
+      - sleep 5
+    open: [shop, db, restarted, back]
+  - name: nobody looks at the result of the moves
+    cause: forgotten
+    commands:
+      - source admin-openrc
+      - openstack compute service set --disable compute-1 nova-compute
+      - for id in $(openstack server list --all-projects --host compute-1 --status ACTIVE -f value -c ID); do openstack server migrate --live-migration $id; done
+      - sleep 15
+    open: [db, archive, restarted, back]
+  - name: the cold migration is not confirmed
+    cause: room
+    commands:
+      - source admin-openrc
+      - openstack compute service set --disable compute-1 nova-compute
+      - for id in $(openstack server list --all-projects --host compute-1 --status ACTIVE -f value -c ID); do openstack server migrate --live-migration $id; done
+      - sleep 15
+      - for id in $(openstack server list --all-projects --host compute-1 -f value -c ID); do openstack server migrate $id; done
+      - sleep 15
+    open: [archive, restarted, back]
+  - name: the host is not disabled
+    cause: room
+    commands:
+      - source admin-openrc
+      - for id in $(openstack server list --all-projects --host compute-1 --status ACTIVE -f value -c ID); do openstack server migrate --live-migration $id; done
+      - sleep 15
+      - for id in $(openstack server list --all-projects --host compute-1 -f value -c ID); do openstack server migrate $id; done
+      - sleep 15
+      - for id in $(openstack server list --all-projects --status VERIFY_RESIZE -f value -c ID); do openstack server migration confirm $id; done
+      - sleep 5
+      - ssh compute-1 reboot
+      - sleep 60
+    open: [restarted, back]
+
+learn_more:
+  - { title: "Moving instances off a host for maintenance", url: "https://academy.ozarland.com/runbooks/migration/moving-instances-off-a-host-for-maintenance/" }
+  - { title: "A live migration never completes", url: "https://academy.ozarland.com/runbooks/migration/live-migration-never-completes-or-times-out/" }

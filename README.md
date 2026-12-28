@@ -16,6 +16,7 @@ messages read in the code of OpenStack 2026.1. It has not been compared with a r
 | [A VM that nobody can reach](labs/unreachable-vm/) | Follow the packet; the page hides one of three faults |
 | [No valid host was found](labs/no-valid-host/) | As the administrator; one of three faults again |
 | [A compute host is down](labs/compute-down/) | On the host itself: containers, services, logs. One of three faults, and one of them needs an evacuation |
+| [Empty a host before its maintenance](labs/drain-host/) | Live migration, cold migration, a restart, and back in service. One of three situations |
 | [Playground](labs/playground/) | The same cloud, without an exercise |
 
 ## How it works
