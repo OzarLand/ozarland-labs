@@ -11,6 +11,7 @@
     "client": "node tools/build-client.ts",
     "build": "node tools/build.ts",
     "serve": "node tools/serve.ts",
+    "compare": "node tools/compare.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --dir tests/unit",
     "check-labs": "vitest run --dir tests/labs",
