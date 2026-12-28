@@ -6,7 +6,8 @@
  */
 import type { CloudState, Flavor, Host, Resources, Server } from './types.ts';
 
-export const computes = (state: CloudState) => state.hosts.filter((h) => h.role === 'compute');
+/** Those that Nova knows. */
+export const computes = (state: CloudState) => state.hosts.filter((h) => h.role === 'compute' && !h.unknown_to_nova);
 
 /** What a VM asks for. A flavor without a disk has no `DISK_GB`. */
 export function resourcesOf({ vcpus, ram, disk }: Pick<Flavor, 'vcpus' | 'ram' | 'disk'>): Resources {

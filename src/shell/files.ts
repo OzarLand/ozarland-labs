@@ -8,6 +8,10 @@ type Copy = Parameters<InMemoryFs['cp']>;
 /** The programs of a virtual environment, and the script of Kolla-Ansible. The list of files that is saved has no modes: the place says it. */
 const isProgram = (path: string) => (/\/bin\/[^/]+$/.test(path) && !path.endsWith('/activate')) || path.endsWith('/share/kolla-ansible/init-runonce');
 
+/** The files of the administrator, which `post-deploy` writes for its owner alone. */
+const isSecret = (path: string) => /^\/etc\/kolla\/([\w-]+-openrc[\w-]*\.sh|clouds\.yaml)$/.test(path);
+const modeOf = (path: string) => (isProgram(path) ? 0o755 : isSecret(path) ? 0o600 : undefined);
+
 export class Files extends InMemoryFs {
   /** `sudo` runs a command in the name of the administrator. */
   root = false;
@@ -16,7 +20,7 @@ export class Files extends InMemoryFs {
 
   /** With `guarded`, the learner writes in `/etc` only where a folder is theirs: those that the files already have. */
   constructor(files: Record<string, string>, guarded = false) {
-    const known = Object.entries(files).map(([path, content]) => [path, isProgram(path) ? { content, mode: 0o755 } : content]);
+    const known = Object.entries(files).map(([path, content]) => [path, modeOf(path) ? { content, mode: modeOf(path) } : content]);
     super(Object.fromEntries(known) as InitialFiles);
     const folders = Object.keys(files).map((path) => /^\/etc\/[^/]+(?=\/)/.exec(path)?.[0]);
     this.mine = guarded ? new Set(folders.filter((f) => f !== undefined)) : undefined;
@@ -41,7 +45,8 @@ export class Files extends InMemoryFs {
   override async writeFile(...args: Write): Promise<void> {
     await this.needFolder(args[0]);
     await super.writeFile(...args);
-    if (isProgram(args[0])) await this.chmod(args[0], 0o755);
+    const mode = modeOf(args[0]);
+    if (mode) await this.chmod(args[0], mode);
   }
 
   override async appendFile(...args: Write): Promise<void> {

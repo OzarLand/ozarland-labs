@@ -28,6 +28,9 @@ parts:
       - { number: 10, lab: kolla-setting }
       - { number: 11, lab: kolla-restarts }
       - { number: 13, lab: kolla-image }
+      - { number: 14, lab: kolla-backup }
+      - { number: 16, lab: kolla-add-compute }
+      - { number: 17, lab: kolla-remove-compute }
   - title: When it breaks
     summary: A run fails, or a service does not come back. This part comes last.
     labs: []

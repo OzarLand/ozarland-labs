@@ -1,7 +1,9 @@
 /** Two programs of the deploy host that `init-runonce`, the script of Kolla-Ansible, needs. */
 import type { CommandContext } from 'just-bash';
 import { CIRROS } from '../engine/image.ts';
-import { fail, out } from './network-tools.ts';
+import { fail, out, ssh } from './network-tools.ts';
+import type { NetworkHost } from './network-tools.ts';
+import { quoted } from './remote-shell.ts';
 
 /** The value of an option, and what is left without it. */
 function take(args: string[], name: string): [string | undefined, string[]] {
@@ -43,4 +45,44 @@ export async function sshKeygen(args: string[], { fs, cwd }: CommandContext) {
   await fs.writeFile(path, `-----BEGIN PRIVATE KEY-----\n${base64(secret).replace(/.{64}/g, '$&\n').trimEnd()}\n-----END PRIVATE KEY-----\n`);
   await fs.writeFile(`${path}.pub`, `ecdsa-sha2-nistp256 ${base64(key)} learner@deploy\n`);
   return out(`Generating public/private ecdsa key pair.\nYour identification has been saved in ${name}\nYour public key has been saved in ${name}.pub\n`);
+}
+
+/** Copies files from a server to this computer. It asks the server with `ssh`, as the real one does. */
+export async function scp(args: string[], { fs, cwd }: CommandContext, network: NetworkHost) {
+  const words = args.filter((a) => !a.startsWith('-'));
+  const options = args.filter((a) => a.startsWith('-')).join('').replaceAll('-', '');
+  const target = words.at(-1) ?? '';
+  const sources = words.slice(0, -1).map((w) => /^([^/:]+):(.*)$/.exec(w));
+  if (!sources.length) return fail('usage: scp [-r] server:/path/of/the/file place', 1);
+  if (/[^rpqC]/.test(options) || target.includes(':') || sources.some((s) => !s)) {
+    return fail('scp: here it only copies from a server to this computer, such as: scp control-1:/etc/hostname .', 1);
+  }
+  const place = fs.resolvePath(cwd, target);
+  const isFolder = (await fs.exists(place)) && (await fs.stat(place)).isDirectory;
+  let stderr = '';
+  const copy = async (server: string, from: string, to: string) => {
+    const { stdout } = await ssh([server, quoted(['cat', from])], network);
+    await fs.mkdir(to.replace(/\/[^/]+$/, ''), { recursive: true });
+    await fs.writeFile(to, stdout);
+  };
+  for (const [, server = '', pattern = ''] of sources as RegExpExecArray[]) {
+    const kind = 'if [ -d "$f" ]; then echo "folder $f"; elif [ -e "$f" ]; then echo "file $f"; else echo "nothing $f"; fi';
+    const answer = await ssh([server, `for f in ${pattern || '.'}; do ${kind}; done`], network);
+    if (answer.exitCode) return { ...answer, stderr: `${answer.stderr}scp: Connection closed\n` };
+    const found = answer.stdout.trimEnd().split('\n').map((l) => l.split(/ (.*)/s) as [string, string]);
+    if (found.length + sources.length > 2 && !isFolder) return fail(`scp: ${target}: Not a directory`, 1);
+    for (const [what, path] of found) {
+      const name = path.replace(/\/$/, '').split('/').at(-1)!;
+      const to = isFolder ? `${place}/${name}` : place;
+      if (what === 'nothing') stderr += `scp: ${path}: No such file or directory\n`;
+      else if (what === 'file') await copy(server, path, to);
+      else if (!options.includes('r')) stderr += `scp: ${path}: not a regular file\n`;
+      else {
+        const inside = await ssh([server, quoted(['find', path, '-type', 'f'])], network);
+        await fs.mkdir(to, { recursive: true });
+        for (const file of inside.stdout.split('\n').filter(Boolean)) await copy(server, file, `${to}/${file.slice(path.replace(/\/$/, '').length + 1)}`);
+      }
+    }
+  }
+  return { stdout: '', stderr, exitCode: stderr ? 1 : 0 };
 }

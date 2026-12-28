@@ -4,15 +4,16 @@
  * answers to `openstack` is in the other files, and a service answers once its container is there (`endpoints`).
  */
 import { isDeployed, textOf } from './deployed.ts';
-import { hostAddress } from './hosts.ts';
+import { agentOf, hostAddress, operate } from './hosts.ts';
 import { shortName } from './containers.ts';
 import type { Service } from './http.ts';
 import type { Answer, Args, Call } from './kolla.ts';
-import type { CloudState } from './types.ts';
+import type { CloudState, DeployedContainer } from './types.ts';
 import { absent, failed, once, printed } from './kolla.ts';
 
 const place = ({ deployment, host }: Call) => deployment.hosts[host.name]!;
-const has = (call: Call, container: string) => container in place(call).containers;
+const running = (containers: Record<string, DeployedContainer>) => Object.keys(containers).filter((name) => !containers[name]!.stopped_at);
+const has = (call: Call, container: string) => running(place(call).containers).includes(container);
 
 /** Does the cloud itself hold this address, since `keepalived` runs? */
 export function cloudHolds(state: CloudState, address: string): boolean {
@@ -40,12 +41,12 @@ export function endpoints(state: CloudState): Partial<Record<Service, string>> |
   return Object.fromEntries(found.map(([service, , port]) => [service, `http://${internalAddress(call)}:${port}`]));
 }
 
-const behindAll = ({ deployment }: Pick<Call, 'deployment'>) => Object.values(deployment.hosts).flatMap((h) => Object.keys(h.containers));
+const behindAll = ({ deployment }: Pick<Call, 'deployment'>) => Object.values(deployment.hosts).flatMap((h) => running(h.containers));
 
 /** The containers behind an address: those of its host, or those of all when it is the internal address of the cloud. */
 function behind({ cloud, deployment }: Call, address: string): string[] {
   const owner = cloud.state.hosts.find((h) => hostAddress(cloud.state, h) === address);
-  if (owner) return Object.keys(deployment.hosts[owner.name]!.containers);
+  if (owner) return running(deployment.hosts[owner.name]!.containers);
   const all = behindAll({ deployment });
   return all.includes('keepalived') ? all : [];
 }
@@ -112,9 +113,22 @@ export function firstSteps(call: Call): Answer | undefined {
       if (!known && !call.dry) volumes.push(name);
       return { changed: !known };
     }
+    case 'stop_and_remove_container': {
+      const known = name in place(call).containers;
+      if (known && !call.dry) delete place(call).containers[name];
+      return { changed: known };
+    }
     case 'stop_container': {
+      if (place(call).containers[name]?.stopped_at) return { changed: false };
       if (!has(call, name)) return call.args.ignore_missing ? { changed: false } : failed(`No such container: ${name} to stop.`);
-      if (!call.dry) delete place(call).containers[name];
+      if (call.dry) return { changed: true };
+      if (!call.deployment.in_service) delete place(call).containers[name];
+      else {
+        const { cloud, host } = call;
+        const now = cloud.now();
+        if (name === agentOf(host).container || host.helpers[name]) operate(cloud, host.name, 'unit-stop', name);
+        place(call).containers[name]!.stopped_at = now;
+      }
       return { changed: true };
     }
   }

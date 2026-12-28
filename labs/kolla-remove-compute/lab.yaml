@@ -1,0 +1,125 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 34
+title: One compute less
+summary: A server goes back to Jo, and VMs run on it. Five steps, and their order is the lesson.
+level: advanced
+minutes: 25
+releases: ["2026.1"]
+cloud: island
+changes:
+  servers:
+    - { name: report, image: cirros, flavor: m1.tiny, network: demo-net, address: 10.0.0.30, host: compute-2, status: ACTIVE }
+
+objectives:
+  - id: vms
+    text: "`db` and `report` run on `compute-1`, and they never stopped."
+    check:
+      - { resource: server, name: db, where: { status: ACTIVE, host: compute-1, interrupted: false } }
+      - { resource: server, name: report, where: { status: ACTIVE, host: compute-1, interrupted: false } }
+    hints:
+      - "Close the door first, so that no new VM arrives: `openstack compute service set --disable --disable-reason \"Goes back to Jo\" compute-2 nova-compute`."
+      - "Which VMs are there? `openstack server list --all-projects --host compute-2`. Move each of them while it runs: `openstack server migrate --live-migration` and its ID. The command comes back before the end: wait, then list again."
+
+  - id: stopped
+    text: "No container runs on `compute-2`, and all of them still run on `compute-1` and `control-1`."
+    check:
+      - { resource: host, name: compute-2, where: { running: 0 } }
+      - { resource: host, name: compute-1, where: { running: 9, touched: "" } }
+      - { resource: host, name: control-1, where: { running: 32, touched: "" } }
+    hints:
+      - "`kolla-ansible stop -i multinode --yes-i-really-really-mean-it --limit compute-2`. Read it twice before you press Enter: without `--limit compute-2`, it stops the whole cloud."
+      - "`no hosts matched`? `compute-2` is no longer in your inventory, so `--limit` finds nobody. Put the line back under `[compute]`, stop the server, then remove the line."
+      - "The whole cloud is down? This is what the long option warns about. On a real cloud, you would bring it back with `kolla-ansible deploy-containers`, and explain yourself to the island. Here, use \"Start over\"."
+
+  - id: inventory
+    text: "`compute-2` is no longer in your inventory."
+    check: { resource: deploy, name: deploy, where: { compute: compute-1 } }
+    hints:
+      - "Remove its line in `multinode`, with `nano`, or `sed -i '/^compute-2/d' multinode`. If you forget it, the next `deploy` starts its containers again."
+
+  - id: lists
+    text: "Nova and Neutron have forgotten `compute-2`."
+    check:
+      - { resource: host, name: compute-2, where: { running: 0 }, not: { in_lists: nova } }
+      - { resource: host, name: compute-2, where: { running: 0 }, not: { in_lists: neutron } }
+    hints:
+      - "Its agent first: `openstack network agent list --host compute-2` gives its ID, for `openstack network agent delete`. Then `openstack compute service list --host compute-2`, and `openstack compute service delete`."
+      - "`Unable to delete compute service that is hosting instances`: a VM is still there. Go back to the first step."
+      - "You deleted the agent of Neutron, and it is there again? It still ran, and told Neutron that it is alive. Stop the containers, then delete it once more."
+
+  - id: order
+    text: "A colleague removes `compute-2` from the inventory **first**, then runs `stop` with `--limit compute-2`. What happens?"
+    question:
+      choices:
+        - text: "Nothing stops: Ansible finds no server with this name"
+          correct: true
+          why: "The containers keep running on a server that Kolla-Ansible has forgotten. Nobody updates them, and `nova-compute` still takes orders. Put the line back, stop, then remove it."
+        - text: "It stops the whole cloud"
+          why: "Luckily not: a `--limit` that matches nobody means nobody. It is the run **without** `--limit` that stops everything."
+        - text: "It stops `compute-2`: `--limit` gives its name"
+          why: "`--limit` only chooses among the servers of the inventory. It cannot add one."
+      shown_by: "sed -i '/^compute-2/d' multinode; kolla-ansible stop -i multinode --yes-i-really-really-mean-it --limit compute-2 > stop.txt 2>&1; ssh compute-2 docker ps | grep nova_compute"
+      shows: (healthy)
+    hints:
+      - "Who are the servers that a run can work on? Those of `multinode`. `--limit` makes this list shorter, never longer."
+
+  - id: shop
+    text: "`shop` answers all the time."
+    keep: true
+    check: { resource: server, name: shop, where: { status: ACTIVE, interrupted: false, reachable: icmp } }
+    hints: []
+
+solution:
+  - openstack compute service set --disable --disable-reason "Goes back to Jo" compute-2 nova-compute
+  - openstack server list --all-projects --host compute-2
+  - for id in $(openstack server list --all-projects --host compute-2 -f value -c ID); do openstack server migrate --live-migration $id; done
+  - sleep 30
+  - openstack server list --all-projects --host compute-2
+  - kolla-ansible stop -i multinode --yes-i-really-really-mean-it --limit compute-2 > stop.txt
+  - tail -4 stop.txt
+  - ssh compute-2 docker ps
+  - sed -i '/^compute-2/d' multinode
+  - head -10 multinode
+  - openstack network agent delete $(openstack network agent list --host compute-2 -f value -c ID)
+  - openstack compute service delete $(openstack compute service list --host compute-2 -f value -c ID)
+  - openstack compute service list
+  - openstack network agent list
+  - ping -c 2 203.0.113.150
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: the stop has no limit
+    commands:
+      - for id in $(openstack server list --all-projects --host compute-2 -f value -c ID); do openstack server migrate --live-migration $id; done
+      - sleep 30
+      - kolla-ansible stop -i multinode --yes-i-really-really-mean-it
+    open: [vms, stopped, inventory, lists, order, shop]
+  - name: the server stops with its VMs
+    commands:
+      - kolla-ansible stop -i multinode --yes-i-really-really-mean-it --limit compute-2
+      - sed -i '/^compute-2/d' multinode
+      - openstack compute service delete $(openstack compute service list --host compute-2 -f value -c ID) || true
+    open: [vms, lists, order]
+  - name: the inventory comes first
+    commands:
+      - for id in $(openstack server list --all-projects --host compute-2 -f value -c ID); do openstack server migrate --live-migration $id; done
+      - sleep 30
+      - sed -i '/^compute-2/d' multinode
+      - kolla-ansible stop -i multinode --yes-i-really-really-mean-it --limit compute-2 || true
+    open: [stopped, lists, order]
+  - name: the lists are cleaned while the containers run
+    commands:
+      - for id in $(openstack server list --all-projects --host compute-2 -f value -c ID); do openstack server migrate --live-migration $id; done
+      - sleep 30
+      - openstack network agent delete $(openstack network agent list --host compute-2 -f value -c ID)
+      - openstack compute service delete $(openstack compute service list --host compute-2 -f value -c ID)
+      - sleep 60
+      - kolla-ansible stop -i multinode --yes-i-really-really-mean-it --limit compute-2
+      - sed -i '/^compute-2/d' multinode
+    open: [lists, order]
+
+learn_more:
+  - { title: "Removing or replacing a compute node in a Kolla-Ansible deployment", url: "https://academy.ozarland.com/deploy/operations/removing-or-replacing-a-compute-node/" }
+  - { title: "Adding and removing hosts, in Kolla-Ansible", url: "https://docs.openstack.org/kolla-ansible/2026.1/user/adding-and-removing-hosts.html" }

@@ -39,14 +39,30 @@ function view(host: Host, kind: Kind, now: number) {
   };
 }
 
+/** Between two reports of an agent (`report_interval`). */
+const REPORT = 30_000;
+
+/** The agents that Neutron has in its lists for a host. A report brings back the one that was deleted. */
+export function kindsOf(host: Host, now: number): Kind[] {
+  if (host.role === 'network' || host.role === 'control') return [OVS, DHCP, L3, METADATA];
+  const known = host.role === 'compute' && (host.agent_deleted_at === undefined || ovsReport(host, now) > host.agent_deleted_at + REPORT);
+  return known ? [OVS] : [];
+}
+
 export function agents({ cloud, state, caller }: Context, req: ApiRequest, id: string | undefined): ApiResponse {
   // Neutron hides what the caller may not see, instead of refusing.
   const all = caller.admin
-    ? state.hosts.flatMap((h) => (h.role === 'network' || h.role === 'control' ? [OVS, DHCP, L3, METADATA] : h.role === 'compute' ? [OVS] : []).map((k) => view(h, k, cloud.now())))
+    ? state.hosts.flatMap((h) => kindsOf(h, cloud.now()).map((k) => view(h, k, cloud.now())))
     : [];
   if (!id) return json(200, { agents: filterItems(all, req.query) });
   const found = all.find((a) => a.id === id);
   if (!found) throw new ApiError(404, 'AgentNotFound', `Agent ${id} could not be found.`);
+  if (req.method === 'DELETE') {
+    const host = state.hosts.find((h) => h.name === found.host)!;
+    if (host.role !== 'compute') throw new ApiError(501, 'NotImplemented', 'This simulated cloud only deletes the agent of a compute host.');
+    host.agent_deleted_at = cloud.now();
+    return json(204, null);
+  }
   return json(200, { agent: found });
 }
 

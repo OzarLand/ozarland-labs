@@ -865,7 +865,7 @@ export function network(cloud: Cloud, req: ApiRequest): ApiResponse {
     if (!found) throw new ApiError(404, 'HTTPNotFound', 'The resource could not be found.');
     return json(200, { extension: found });
   }
-  if (kind === 'agents' && req.method === 'GET' && !sub) return agents(c, req, id);
+  if (kind === 'agents' && (req.method === 'GET' || (req.method === 'DELETE' && id)) && !sub) return agents(c, req, id);
   if (kind === 'quotas' && id && req.method === 'GET') return quotas(c, id, sub);
 
   const collection = Object.hasOwn(COLLECTIONS, kind) ? COLLECTIONS[kind] : undefined;

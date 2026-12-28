@@ -291,6 +291,10 @@ export interface Host {
   disk: number;
   enabled: boolean;
   disabled_reason: string | null;
+  /** Nova has no record of this compute host: its service never started, or someone deleted it. */
+  unknown_to_nova?: true;
+  /** When someone deleted its network agent from the lists of Neutron. It comes back if it still reports. */
+  agent_deleted_at?: number;
   /** The administrator says that the service is down, whatever it reports. */
   forced_down: boolean;
   /** `broken`: it is off and does not come back on. */
@@ -494,4 +498,6 @@ export interface DeployedContainer {
   created_at?: number;
   /** Its last start, when that was after the start of the lab. */
   started_at: number | null;
+  /** Kolla-Ansible stopped it. */
+  stopped_at?: number;
 }

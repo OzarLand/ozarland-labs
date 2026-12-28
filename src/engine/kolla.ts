@@ -8,7 +8,7 @@
 import { md5 } from 'js-md5';
 import type { Cloud } from './cloud.ts';
 import { imageId, shortName } from './containers.ts';
-import { cardsOf, filesToLoad, folderOf, hasAgents, loadFiles, setting, textOf, tidy, writeFile } from './deployed.ts';
+import { BACKUPS, BACKUP_TEXT, cardsOf, filesToLoad, folderOf, hasAgents, loadFiles, setting, textOf, tidy, writeFile } from './deployed.ts';
 import { agentOf, agentRuns, helperRuns, hostAddress, isUp, operate, stopTime } from './hosts.ts';
 import { stableId } from './ids.ts';
 import { askContainers, askServices, firstSteps, keepImage, portAnswers, prepare } from './services.ts';
@@ -55,6 +55,7 @@ export function refuse(args: string[], deployment: Deployment): string | undefin
     return commands.length ? `This lab runs ${commands.join(' and ')}. "${command}" comes later in the path.` : `The servers of this lab are still empty, and they stay so. "${command}" comes later in the path.`;
   }
   if (command && !commands.includes(command)) return `This lab runs ${commands.join(', ')}. "${command}" is not simulated.`;
+  if (command === 'stop' && values('-t', '--tags', '--skip-tags').length) return 'This lab only stops whole servers: use "stop" without a tag.';
   const tags = values('-t', '--tags').flatMap((t) => t.split(','));
   if (!bare && (!tags.length || tags.some((t) => t !== 'nova' && t !== 'nova-cell'))) {
     return 'The hosts of this lab only know how to deploy Nova. Add "-t nova" to your command.';
@@ -177,7 +178,7 @@ const isRunning = ({ cloud, deployment, host }: Call, name: string) => {
   if (!hasAgents(deployment, host.name)) return name in deployment.hosts[host.name]!.containers;
   if (name === agentOf(host).container) return agentRuns(host, cloud.now());
   const helper = host.helpers[name];
-  return !helper || helperRuns(helper, cloud.now());
+  return helper ? helperRuns(helper, cloud.now()) : !deployment.hosts[host.name]!.containers[name]?.stopped_at;
 };
 
 const upToDate = (call: Call, name: string, kept: DeployedContainer) => {
@@ -222,6 +223,7 @@ function startAgain(call: Call): Answer {
     return failed(`Not simulated: a file that ${args.name} needs is missing in ${folderOf(args.name)}.`);
   }
   kept.started_at = cloud.now();
+  delete kept.stopped_at;
   if (hasAgents(deployment, host.name) && (args.name === agentOf(host).container || host.helpers[args.name])) {
     operate(cloud, host.name, 'unit-restart', args.name);
     // The unit gives the hand back when the new container runs.
@@ -278,10 +280,24 @@ function runOnce(call: Call): Answer {
     Object.assign(cell, cell.uuid === NO_CELL ? { database: option('database_connection') } : now);
     return printed('');
   }
+  if (args.name === 'mariabackup') return takeBackup(call);
   // `nova-manage db sync`, which writes in its log.
   if (!command && /^nova_(api|cell)_bootstrap$/.test(args.name)) return printed('');
   if (deployment.hosts[host.name]!.bare) return prepare(call);
   return absent(`The container ${args.name}`);
+}
+
+/** `kolla_mariadb_backup.sh`, of the image `mariadb-server`: names and places are the real ones. The database itself is not simulated. */
+function takeBackup({ cloud, deployment, host, args }: Call): Answer {
+  if (args.environment?.BACKUP_TYPE !== 'full') return absent('An incremental backup');
+  const now = new Date(cloud.now());
+  const two = (n: number) => String(n).padStart(2, '0');
+  const date = `${two(now.getUTCDate())}-${two(now.getUTCMonth() + 1)}-${now.getUTCFullYear()}-${Math.floor(now.getTime() / 1000)}`;
+  const name = `full-${date}/mysqlbackup-${date}.qp.xbc.xbs.gz`;
+  writeFile(deployment, host.name, `${BACKUPS}/${name}`, BACKUP_TEXT);
+  writeFile(deployment, host.name, `${BACKUPS}/last_full_file`, `/backup//${name}\n`);
+  cloud.advance(37);
+  return printed('Taking a full backup\n');
 }
 
 function container(call: Call): Answer {

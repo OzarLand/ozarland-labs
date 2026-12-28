@@ -1,8 +1,8 @@
 /** Turns the short description of a cloud (`clouds/*.yaml`) into the full state the engine plays. */
 import { fingerprint } from './compute.ts';
 import { addDhcpPorts } from './dhcp.ts';
-import { DAILY, ETC, HOME, textOf, writeFile } from './deployed.ts';
-import { FAULT_AGE, newMachine, prepareHost, settleHosts, writeBindingFailure, writeLog } from './hosts.ts';
+import { DAILY, ETC, HOME, emptyHost, newDeployment, textOf, writeFile } from './deployed.ts';
+import { FAULT_AGE, neverDeployed, newMachine, prepareHost, settleHosts, writeBindingFailure, writeLog } from './hosts.ts';
 import type { HostFault } from './hosts.ts';
 import { stableHex, stableId, stableMac } from './ids.ts';
 import { ROUTER_GATEWAY, ROUTER_INTERFACE } from './network.ts';
@@ -79,6 +79,8 @@ export interface CloudDescription {
   storage_hosts?: { name: string; fault?: HostFault }[];
   /** The host of the APIs and of the databases. The computer of the learner is then the deploy host, with `kolla-ansible`. */
   control_hosts?: { name: string; vcpus?: number; ram_mb?: number; disk_gb?: number; fault?: undefined }[];
+  /** Servers that joined the island since the last deployment: nothing is on them yet. */
+  new_servers?: { name: string; vcpus: number; ram_mb: number; disk_gb: number }[];
   /** What is already done there. By default, all of it: Kolla-Ansible has deployed the cloud. */
   deploy_host?: DeployHost;
   flavors: { name: string; id: string; vcpus: number; ram_mb: number; disk_gb: number }[];
@@ -180,7 +182,7 @@ export interface KollaStart {
 
 /** `now` is the time of the learner: what happened to a host happened a while before. */
 /** The deployment of the lab, and what went wrong with its servers since. */
-function deploymentOf({ deploy_host: d = {} }: CloudDescription, { deployment }: KollaStart): Deployment {
+function deploymentOf({ deploy_host: d = {}, new_servers = [] }: CloudDescription, { deployment }: KollaStart): Deployment {
   const result: Deployment = { ...structuredClone(deployment), strangers: d.strangers ?? [], in_service: d.in_service ?? false, new_builds: d.new_builds ?? [] };
   if (d.in_service) result.commands = d.commands ?? DAILY;
   for (const { host, file, from, to } of d.edited ?? []) {
@@ -188,6 +190,10 @@ function deploymentOf({ deploy_host: d = {} }: CloudDescription, { deployment }:
     const text = textOf(result, result.hosts[host]!.files[path]);
     if (!text?.includes(from)) throw new Error(`${path} on ${host} does not hold "${from}".`);
     writeFile(result, host, path, text.replaceAll(from, to));
+  }
+  for (const { name } of new_servers) {
+    result.hosts[name] = newDeployment([name]).hosts[name]!;
+    emptyHost(result, name);
   }
   for (const name of d.clock_stopped ?? []) result.hosts[name]!.clock = 'stopped';
   for (const [name, cards] of Object.entries(d.other_interfaces ?? {})) result.hosts[name]!.interfaces = cards;
@@ -220,6 +226,8 @@ export function buildCloud(d: CloudDescription, now = Date.now(), kolla?: KollaS
     ...(d.network_hosts ?? []).map((h) => ({ vcpus: 8, ram_mb: 16384, disk_gb: 100, disabled: undefined, ...h, role: 'network' as const })),
     ...(d.storage_hosts ?? []).map((h) => ({ vcpus: 8, ram_mb: 16384, disk_gb: 2000, disabled: undefined, ...h, role: 'storage' as const })),
     ...(d.control_hosts ?? []).map((h) => ({ vcpus: 8, ram_mb: 32768, disk_gb: 500, disabled: undefined, ...h, role: 'control' as const })),
+    // The last ones, so that the others keep their addresses.
+    ...(d.new_servers ?? []).map((h) => ({ disabled: undefined, fault: undefined, ...h, role: 'compute' as const })),
   ];
   const state: CloudState = {
     ...(kolla ? { deployment: deploymentOf(d, kolla) } : {}),
@@ -443,7 +451,8 @@ export function buildCloud(d: CloudDescription, now = Date.now(), kolla?: KollaS
     });
   }
   addDhcpPorts(state, now);
-  state.hosts.forEach((host, i) => prepareHost(state, host, now, hosts[i]!.fault));
+  for (const { name } of d.new_servers ?? []) neverDeployed(state.hosts.find((h) => h.name === name)!);
+  state.hosts.forEach((host, i) => host.unknown_to_nova || prepareHost(state, host, now, hosts[i]!.fault));
   settleHosts({ state, now: () => now });
   for (const s of d.servers ?? []) {
     const { id, created_at: at } = state.servers.find((v) => v.name === s.name)!;

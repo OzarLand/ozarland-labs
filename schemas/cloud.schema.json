@@ -66,6 +66,21 @@
         }
       }
     },
+    "new_servers": {
+      "type": "array",
+      "description": "Servers that joined the island since the last deployment: nothing is on them yet. With in_service.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "vcpus", "ram_mb", "disk_gb"],
+        "properties": {
+          "name": { "$ref": "#/definitions/name" },
+          "vcpus": { "$ref": "#/definitions/size" },
+          "ram_mb": { "$ref": "#/definitions/size" },
+          "disk_gb": { "$ref": "#/definitions/size" }
+        }
+      }
+    },
     "deploy_host": {
       "type": "object",
       "additionalProperties": false,

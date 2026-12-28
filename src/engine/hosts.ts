@@ -267,6 +267,16 @@ export const newMachine = (now: number, role: Host['role']): Machine => ({
   log: [],
 });
 
+/** A server on which no container of OpenStack ever ran. */
+export function neverDeployed(host: Host): void {
+  host.unknown_to_nova = true;
+  host.agent_deleted_at = 0;
+  host.journal = [];
+  host.log = [];
+  Object.assign(host.agent, { started_at: null, stopped_at: null, unit_active: false, last_report: 0 });
+  for (const helper of Object.values(host.helpers)) Object.assign(helper, { started_at: null, stopped_at: 0, journal: [] });
+}
+
 /** How long ago the fault of a lab happened. */
 export const FAULT_AGE = 25 * MINUTE;
 
@@ -423,11 +433,17 @@ export function operate(cloud: Cloud, name: string, action: HostAction, containe
     return;
   }
   const kept = state.deployment?.hosts[name]?.containers[container ?? agentOf(host).container];
-  if (kept && /-(re)?start$/.test(action)) kept.started_at = now;
+  if (kept && /-(re)?start$/.test(action)) {
+    kept.started_at = now;
+    delete kept.stopped_at;
+  }
+  if (kept && action === 'unit-stop') kept.stopped_at = now;
   if (container && container !== agentOf(host).container) {
     if (container === OVS_SWITCH && action !== 'unit-start' && helperRuns(host.helpers[container]!, now)) cutNetwork(state, host);
     if (action !== 'unit-stop') loadFiles(state, host, container);
-    return operateHelper(host, container, action, now);
+    // The others are there or not: their work is not simulated.
+    if (host.helpers[container]) operateHelper(host, container, action, now);
+    return;
   }
   const { agent } = host;
   const runs = agentRuns(host, now);
@@ -508,6 +524,7 @@ export function settleHosts(cloud: Pick<Cloud, 'state' | 'now'>): void {
     if (ready === null || ready > now) continue;
     if (host.agent.returning) {
       host.agent.returning = false;
+      delete host.unknown_to_nova;
       writeAgentStart(host, ready - 2 * SECOND);
       tellReserved(cloud.state, host, ready);
       for (const left of host.leftovers.filter((l) => l.reason === 'evacuated')) {

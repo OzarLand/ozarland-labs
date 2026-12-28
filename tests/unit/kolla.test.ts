@@ -253,4 +253,64 @@ describe('a cloud in service', () => {
     expect(place.containers.nova_compute).toMatchObject({ rebuilt: true, created_at: expect.any(Number) });
     expect(imageId('nova-compute')).not.toBe(imageId('nova-compute', true));
   });
+
+  /** The lists of the administrator, on the internal address of the cloud. */
+  const signedIn = () => {
+    for (const name of ['haproxy', 'keepalived', 'keystone', 'nova_api', 'neutron_server']) deployment().hosts['control-1']!.containers[name] = { params: '', loaded: {}, started_at: null };
+    writeFile(deployment(), 'control-1', '/etc/kolla/keepalived/keepalived.conf', 'virtual_ipaddress {\n    192.0.2.5 dev ens3\n}');
+    let token = '';
+    const ask = (method: string, url: string, body?: unknown) => {
+      const headers = { 'X-Auth-Token': token, 'Content-Type': 'application/json', 'OpenStack-API-Version': 'compute 2.95' };
+      return cloud.handle(method, `http://192.0.2.5:${url}`, headers, body ? JSON.stringify(body) : null);
+    };
+    token = ask('POST', '5000/v3/auth/tokens', { auth: { identity: { methods: ['password'], password: { user: { name: 'admin', password: 'lab', domain: { id: 'default' } } } }, scope: { project: { name: 'admin', domain: { id: 'default' } } } } }).headers['X-Subject-Token']!;
+    const list = (url: string, kind: string): { id: string; host: string }[] => JSON.parse(ask('GET', url).body!)[kind];
+    return {
+      services: () => list('8774/v2.1/os-services?binary=nova-compute', 'services'),
+      agents: () => list('9696/v2.0/agents', 'agents').filter((a) => a.host.startsWith('compute')),
+      remove: (url: string) => ask('DELETE', url).status,
+    };
+  };
+  const names = (items: { host: string }[]) => items.map((i) => i.host);
+
+  it('forgets a server that is empty and stopped, and not before', () => {
+    const { later } = make({});
+    const { services, agents, remove } = signedIn();
+    const idOf = (items: { id: string; host: string }[], name: string) => items.find((i) => i.host === name)!.id;
+    expect(remove(`8774/v2.1/os-services/${idOf(services(), 'compute-2')}`)).toBe(409);
+    expect(remove(`9696/v2.0/agents/${idOf(agents(), 'compute-2')}`)).toBe(204);
+    expect(names(agents())).toEqual(['compute-1']);
+    // Its agent still runs, and reports.
+    later(60);
+    expect(names(agents())).toEqual(['compute-1', 'compute-2']);
+    cloud.state.servers = cloud.state.servers.filter((s) => s.host !== 'compute-2');
+    operate(cloud, 'compute-2', 'unit-stop', 'neutron_openvswitch_agent');
+    operate(cloud, 'compute-2', 'unit-stop');
+    // The agent of Open vSwitch takes up to a minute to stop.
+    later(90);
+    expect(remove(`9696/v2.0/agents/${idOf(agents(), 'compute-2')}`)).toBe(204);
+    expect(remove(`8774/v2.1/os-services/${idOf(services(), 'compute-2')}`)).toBe(204);
+    later(600);
+    expect([names(services()), names(agents())]).toEqual([['compute-1'], ['compute-1']]);
+  });
+
+  it('learns about a new server when its services start', () => {
+    const { later } = make({ new_servers: [{ name: 'compute-3', vcpus: 8, ram_mb: 16384, disk_gb: 100 }] });
+    const { services, agents } = signedIn();
+    expect([names(services()), names(agents())]).toEqual([['compute-1', 'compute-2'], ['compute-1', 'compute-2']]);
+    writeFile(deployment(), 'compute-3', '/etc/kolla/nova-compute/config.json', CONFIG);
+    writeFile(deployment(), 'compute-3', '/etc/kolla/nova-compute/nova.conf', NOVA_CONF('192.0.2.13'));
+    deployment().hosts['compute-3']!.containers.nova_compute = { image: 'nova-compute', params: '', loaded: {}, started_at: null };
+    for (const container of ['openvswitch_vswitchd', 'nova_libvirt', 'neutron_openvswitch_agent', undefined]) operate(cloud, 'compute-3', 'unit-start', container);
+    later(120);
+    cloud.settle();
+    expect(names(services())).toContain('compute-3');
+    expect(names(agents())).toContain('compute-3');
+  });
+
+  it('only stops whole servers', () => {
+    make({});
+    expect(refuse(['stop', '-i', 'multinode', '--yes-i-really-really-mean-it', '-t', 'nova'])).toContain('only stops whole servers');
+    expect(refuse(['stop', '-i', 'multinode', '--yes-i-really-really-mean-it', '--limit', 'compute-2'])).toBeUndefined();
+  });
 });

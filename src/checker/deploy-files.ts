@@ -1,6 +1,6 @@
 /** Reads the files of the deploy host, as Kolla-Ansible will: its inventory, its settings, its passwords. */
 import { parse } from 'yaml';
-import { ETC } from '../engine/deployed.ts';
+import { BACKUP_TEXT, ETC } from '../engine/deployed.ts';
 import { hostAddress } from '../engine/hosts.ts';
 import type { CloudState } from '../engine/types.ts';
 
@@ -37,6 +37,8 @@ export interface DeployView {
   passed: string[];
   /** The settings remove some of the checks of `prechecks`. */
   checks_off: boolean;
+  /** A full backup of the database is on this computer. */
+  backup: boolean;
   /** Passwords that `prechecks` refuses because they are empty. */
   empty_passwords: number;
 }
@@ -113,6 +115,7 @@ export function deployView(state: CloudState, files: Files, home = '/home/learne
     internal_address: internalAddress(state, given.kolla_internal_vip_address),
     passed: state.deployment?.passed ?? [],
     checks_off: Object.entries(given).some(([name, v]) => name.startsWith('prechecks_enable_') && /^(false|no|off|0)$/i.test(String(v))),
+    backup: paths.some((p) => p.endsWith('.gz') && files[p] === BACKUP_TEXT),
     // The same search as the task "Checking empty passwords" of the role prechecks.
     empty_passwords: (files[`${ETC}/passwords.yml`] ?? '').split('\n').filter((l) => /^[^#].*:\s*$/.test(l) && !l.includes('ssh_key')).length,
   };

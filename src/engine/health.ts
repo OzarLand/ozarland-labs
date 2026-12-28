@@ -19,11 +19,12 @@ export function healthOf(state: CloudState, host: Host, name: string, checked: b
   const alive = !state.deployment || hasAgents(state.deployment, host.name);
   const isAgent = alive && name === agentOf(host).container;
   const helper = alive ? host.helpers[name] : undefined;
-  const running = isAgent ? agentRuns(host, now) : !helper || helperRuns(helper, now);
-  const stopped = isAgent ? host.agent.stopped_at : (helper?.stopped_at ?? null);
+  const kept = state.deployment?.hosts[host.name]?.containers[name];
+  const running = isAgent ? agentRuns(host, now) : helper ? helperRuns(helper, now) : !kept?.stopped_at;
+  const stopped = isAgent ? host.agent.stopped_at : (helper?.stopped_at ?? kept?.stopped_at ?? null);
   // Some containers restart alone; the other containers started with the host, or long ago.
   const ends = helper?.stops_at ?? 0;
-  const restarted = state.deployment?.hosts[host.name]?.containers[name]?.started_at ?? now - LONG_AGO;
+  const restarted = kept?.started_at ?? now - LONG_AGO;
   const started = isAgent ? host.agent.started_at : helper ? (now < ends ? helper.before : helper.started_at) : Math.max(host.booted_at, restarted);
   let health: Health['health'] = '';
   if (running && checked) {

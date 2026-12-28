@@ -1,10 +1,12 @@
 /** A simple picture of the cloud, with names instead of identifiers. The checks and the map of the page read it. */
-import { RESERVED, wantedForCompute } from '../engine/deployed.ts';
+import { BACKUPS, RESERVED, wantedForCompute } from '../engine/deployed.ts';
 import { RESERVED_RAM, domains, helperRuns, plugsNow, serviceUp } from '../engine/hosts.ts';
 import { deployView } from './deploy-files.ts';
 import type { DeployView, Files } from './deploy-files.ts';
 import type { CloudState, DeployedContainer, Host, Port } from '../engine/types.ts';
 import { serverStatus } from '../engine/compute.ts';
+import { kindsOf } from '../engine/agents.ts';
+import { computes } from '../engine/placement.ts';
 import { CONTAINERS } from '../engine/containers.ts';
 import { healthOf } from '../engine/health.ts';
 import { interfacesOf } from '../engine/network.ts';
@@ -79,6 +81,12 @@ export interface CloudView {
     sick: string;
     /** Containers that run the new build of their image, and those with "debug = True". */
     renewed: string[];
+    /** `nova` and `neutron`, when they have this host in their lists. */
+    in_lists: string[];
+    /** Containers that nobody stopped. */
+    running: number;
+    /** Full backups of the database on its disk. */
+    backups: number;
     debugs: string[];
     /** How many a first deployment has put there. */
     containers: number;
@@ -209,6 +217,9 @@ export function viewOf(state: CloudState, files: Files = {}, now = Date.now() + 
       kolla_reserved_ram_mb: state.deployment && h.role === 'compute' ? Number(wantedForCompute(files, h.name, RESERVED) ?? RESERVED_RAM) : 0,
       role: h.role,
       ram_mb: h.ram,
+      in_lists: [...(computes(state).includes(h) ? ['nova'] : []), ...(kindsOf(h, now).length ? ['neutron'] : [])],
+      running: Object.values(state.deployment?.hosts[h.name]?.containers ?? {}).filter((c) => !c.stopped_at).length,
+      backups: Object.keys(state.deployment?.hosts[h.name]?.files ?? {}).filter((f) => f.startsWith(BACKUPS) && f.endsWith('.gz')).length,
       bare: state.deployment?.hosts[h.name]?.bare ?? false,
       reached: state.deployment?.hosts[h.name]?.reached ?? false,
       complete: isComplete(state, h),

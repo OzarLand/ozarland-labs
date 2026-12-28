@@ -1,0 +1,114 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 32
+title: Back up the database
+summary: The note of a colleague gives one command, and it ends without an error. Is there a backup? Look, repair, and put a copy in a safe place.
+level: intermediate
+minutes: 20
+releases: ["2026.1"]
+cloud: island
+changes:
+  deploy_host:
+    files:
+      backup.txt: |
+        Before each big change, back up the database:
+
+            kolla-ansible mariadb-backup -i multinode
+
+        The files go to control-1, in the volume "mariadb_backup" of Docker:
+
+            /var/lib/docker/volumes/mariadb_backup/_data
+        Safa
+
+objectives:
+  - id: silent
+    text: "Run the command of the note. It ends without an error. What did it do?"
+    question:
+      choices:
+        - text: "Nothing: the backup is not switched on in this cloud"
+          correct: true
+          why: "`enable_mariabackup` is `false` by default, and the whole role waits for this setting. Each task says `skipping`, `changed=0`, and Ansible is satisfied: it has done all that you asked, which was nothing."
+        - text: "A full backup, on `control-1`"
+          why: "Look for it: `ssh control-1 ls /var/lib/docker/volumes/mariadb_backup/_data`. The folder does not even exist."
+        - text: "A test of the backup, without writing it"
+          why: "`mariadb-backup` has no such mode here. Read the recap: `changed=0`, and look at the tasks: `skipping`."
+      shown_by: kolla-ansible mariadb-backup -i multinode 2>/dev/null | tail -6
+      shows: changed=0
+    hints:
+      - "Keep the output: `kolla-ansible mariadb-backup -i multinode > run.txt`, then read it. It is short. How many tasks say `changed`?"
+
+  - id: exists
+    text: "A full backup is on `control-1`."
+    check: { resource: host, name: control-1, at_least: { backups: 1 } }
+    hints:
+      - "The setting is in `/etc/kolla/globals.yml`: add the line `enable_mariabackup: \"yes\"`. With `echo`, use `>>`: a single `>` would erase the file."
+      - "The database needs a user for the backup, and the server a folder: `kolla-ansible reconfigure -i multinode -t mariadb` makes them. Then run `mariadb-backup` again."
+
+  - id: copy
+    text: "A copy of it is on your computer, the deploy host."
+    check: { resource: deploy, name: deploy, where: { backup: true } }
+    hints:
+      - "Each backup is in a folder of its own. Look first: `ssh control-1 ls -R /var/lib/docker/volumes/mariadb_backup/_data`."
+      - "To copy a folder, `scp` needs `-r`: `scp -r control-1:/var/lib/docker/volumes/mariadb_backup/_data .` The last point means \"here\"."
+      - "The file `last_full_file` is not a backup. It only holds the name of the last one. The backup ends with `.gz`."
+
+  - id: quiet
+    text: "MariaDB does not restart."
+    keep: true
+    check: { resource: host, name: control-1, where: { touched: "" } }
+    hints: []
+
+  - id: enough
+    text: "`control-1` burns tonight. You have the copy of the database. What else do you need to build the same cloud again?"
+    question:
+      choices:
+        - text: "`/etc/kolla/passwords.yml`, `globals.yml`, `/etc/kolla/config` and the inventory"
+          correct: true
+          why: "They are all on the deploy host, and nowhere else as a whole. Without `passwords.yml`, the services cannot open the database that you bring back. Save these files with the database, in a place that is neither `control-1` nor this computer alone."
+        - text: "Nothing: everything is in the database"
+          why: "The database knows the VMs, the networks and the users. It does not know how the cloud was built, nor the passwords that open it."
+        - text: "The images of the containers"
+          why: "`pull` downloads them again. What nobody can download again is what you wrote, and the passwords."
+      shown_by: ls /etc/kolla multinode
+      shows: passwords.yml
+    hints:
+      - "What did you write yourself, since lab 3? `ls /etc/kolla multinode`"
+
+solution:
+  - cat backup.txt
+  - kolla-ansible mariadb-backup -i multinode > run.txt
+  - cat run.txt
+  - "ssh control-1 ls /var/lib/docker/volumes/mariadb_backup/_data || echo 'no backup'"
+  - "echo 'enable_mariabackup: \"yes\"' >> /etc/kolla/globals.yml"
+  - kolla-ansible reconfigure -i multinode -t mariadb > run.txt
+  - tail -6 run.txt
+  - kolla-ansible mariadb-backup -i multinode > run.txt
+  - tail -6 run.txt
+  - ssh control-1 ls -R /var/lib/docker/volumes/mariadb_backup/_data
+  - scp -r control-1:/var/lib/docker/volumes/mariadb_backup/_data backups
+  - ls -R backups
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: the command of the note is enough
+    commands:
+      - kolla-ansible mariadb-backup -i multinode
+    open: [silent, exists, copy, enough]
+  - name: the only copy stays on the machine that can die
+    commands:
+      - "echo 'enable_mariabackup: \"yes\"' >> /etc/kolla/globals.yml"
+      - kolla-ansible reconfigure -i multinode -t mariadb
+      - kolla-ansible mariadb-backup -i multinode
+    open: [silent, copy, enough]
+  - name: only the name of the backup is copied
+    commands:
+      - "echo 'enable_mariabackup: \"yes\"' >> /etc/kolla/globals.yml"
+      - kolla-ansible reconfigure -i multinode -t mariadb
+      - kolla-ansible mariadb-backup -i multinode
+      - scp control-1:/var/lib/docker/volumes/mariadb_backup/_data/* .
+    open: [silent, copy, enough]
+
+learn_more:
+  - { title: "Backing up and restoring the MariaDB cluster", url: "https://academy.ozarland.com/deploy/operations/mariadb-backup-and-restore-with-mariabackup/" }
+  - { title: "MariaDB backup, in Kolla-Ansible", url: "https://docs.openstack.org/kolla-ansible/2026.1/admin/mariadb-backup-and-restore.html" }

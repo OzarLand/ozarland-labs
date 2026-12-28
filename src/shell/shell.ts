@@ -15,9 +15,10 @@ import type { Destination, NetworkHost } from './network-tools.ts';
 import { filesUnder, quoted, replaceFiles } from './remote-shell.ts';
 import type { RemoteShell } from './remote-shell.ts';
 import { cloudHolds } from '../engine/services.ts';
-import { curl, sshKeygen } from './deploy-host.ts';
+import { curl, scp, sshKeygen } from './deploy-host.ts';
 import { ETC, HOME, SOURCES } from '../engine/deployed.ts';
 import { Files } from './files.ts';
+import { ls } from './ls.ts';
 import { NotSimulated, VmShell, isOpen } from './vm-shell.ts';
 
 export { HOME };
@@ -202,6 +203,7 @@ export class Shell {
       }),
       defineCommand('whoami', async () => out('learner\n')),
       defineCommand('uname', async (args) => (args.length === 1 && args[0] === '-m' ? out('x86_64\n') : fail('uname: only "uname -m" is simulated here.', 1))),
+      ls(),
       defineCommand('curl', curl),
       defineCommand('ssh-keygen', sshKeygen),
       defineCommand('hostname', async () => out('deploy\n')),
@@ -244,9 +246,10 @@ export class Shell {
         }),
         defineCommand('ping', (args) => ping(args, outside)),
         defineCommand('ssh', (args) => ssh(args, outside)),
+        ...(deploys || tools === 'active' ? [defineCommand('scp', (args, context) => scp(args, context, outside))] : []),
         defineCommand('nc', (args) => nc(args, outside)),
         defineCommand('ipmitool', (args) => ipmitool(args, machine)),
-        ...['scp', 'nova', 'neutron', 'glance', 'virsh', 'docker', 'kubectl', 'systemctl'].map(absent),
+        ...[...(deploys || tools === 'active' ? [] : ['scp']), 'nova', 'neutron', 'glance', 'virsh', 'docker', 'kubectl', 'systemctl'].map(absent),
       ],
     });
   }
