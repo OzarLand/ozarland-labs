@@ -8,7 +8,7 @@
 import { md5 } from 'js-md5';
 import type { Cloud } from './cloud.ts';
 import { stableId } from './ids.ts';
-import { RESERVED, loadFiles, runningNova, setting } from './deployed.ts';
+import { RESERVED, TIME_SERVICE, loadFiles, runningNova, setting } from './deployed.ts';
 import type { CloudState, Helper, Host, LogLine, Server } from './types.ts';
 
 /** What someone can do to a host without the API: on the host itself, or to its power. */
@@ -393,6 +393,10 @@ export function operate(cloud: Cloud, name: string, action: HostAction, containe
   const now = cloud.now();
   const { state } = cloud;
   const host = state.hosts.find((h) => h.name === name)!;
+  if (container === TIME_SERVICE) {
+    state.deployment!.hosts[name]!.clock = action === 'unit-stop' ? 'stopped' : 'running';
+    return;
+  }
   if (container && container !== agentOf(host).container) {
     if (container === OVS_SWITCH && action !== 'unit-start' && helperRuns(host.helpers[container]!, now)) cutNetwork(state, host);
     if (action !== 'unit-stop') loadFiles(state, host, container);

@@ -6,7 +6,7 @@ import { openObjectives } from '../checker/check.ts';
 import { viewOf } from '../checker/view.ts';
 import { openrc, openrcFiles } from '../client/runtime.ts';
 import type { CloudChanges, CloudDescription, KollaStart } from '../engine/build.ts';
-import { buildCloud, changeCloud } from '../engine/build.ts';
+import { buildCloud, changeCloud, filesOf } from '../engine/build.ts';
 import type { HostAction } from '../engine/hosts.ts';
 import { Cloud } from '../engine/cloud.ts';
 import type { CloudState } from '../engine/types.ts';
@@ -45,8 +45,9 @@ const lab: PageData = JSON.parse(find('#lab-data').textContent!);
 const absolute = (url: string) => new URL(url, document.baseURI).href;
 
 function newProgress(cause?: string): Progress {
-  const state = buildCloud(changeCloud(lab.cloud, lab.causes.find((c) => c.id === cause)?.changes), Date.now(), lab.kolla);
-  const files = { ...openrcFiles(new Cloud(state), HOME), ...lab.kolla?.files };
+  const cloud = changeCloud(lab.cloud, lab.causes.find((c) => c.id === cause)?.changes);
+  const state = buildCloud(cloud, Date.now(), lab.kolla);
+  const files = { ...openrcFiles(new Cloud(state), HOME), ...filesOf(cloud, lab.kolla) };
   return { state, files, history: [], hints: {}, answers: {}, finished: false, ...(cause ? { cause } : {}) };
 }
 

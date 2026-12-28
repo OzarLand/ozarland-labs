@@ -31,6 +31,10 @@ export interface DeployView {
   external_interface: string;
   /** The internal address: is it in the network of the servers, and free? */
   internal_address: 'missing' | 'outside' | 'taken' | 'free';
+  /** Commands of `kolla-ansible` that went well on all the hosts, the last time. */
+  passed: string[];
+  /** The settings remove some of the checks of `prechecks`. */
+  checks_off: boolean;
   /** Passwords that `prechecks` refuses because they are empty. */
   empty_passwords: number;
 }
@@ -76,7 +80,7 @@ function internalAddress(state: CloudState, value: unknown): DeployView['interna
   if (typeof value !== 'string' || !value) return 'missing';
   const last = /^192\.0\.2\.(\d{1,3})$/.exec(value)?.[1];
   if (last === undefined || Number(last) > 255) return 'outside';
-  return TAKEN.includes(value) || state.hosts.some((h) => hostAddress(state, h) === value) ? 'taken' : 'free';
+  return TAKEN.includes(value) || state.deployment?.strangers.includes(value) || state.hosts.some((h) => hostAddress(state, h) === value) ? 'taken' : 'free';
 }
 
 export function deployView(state: CloudState, files: Files, home = '/home/learner'): DeployView {
@@ -101,6 +105,8 @@ export function deployView(state: CloudState, files: Files, home = '/home/learne
     network_interface: value('network_interface', 'eth0'),
     external_interface: value('neutron_external_interface', 'eth1'),
     internal_address: internalAddress(state, given.kolla_internal_vip_address),
+    passed: state.deployment?.passed ?? [],
+    checks_off: Object.entries(given).some(([name, v]) => name.startsWith('prechecks_enable_') && /^(false|no|off|0)$/i.test(String(v))),
     // The same search as the task "Checking empty passwords" of the role prechecks.
     empty_passwords: (files[`${ETC}/passwords.yml`] ?? '').split('\n').filter((l) => /^[^#].*:\s*$/.test(l) && !l.includes('ssh_key')).length,
   };

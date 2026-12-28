@@ -246,6 +246,15 @@ try {
   await shot('8-configuration');
   assert.equal(await overflow(), 0);
 
+  // Docker on three servers.
+  await openLab('kolla-bootstrap', kolla);
+  await type('kolla-ansible bootstrap-servers -i multinode');
+  await page.waitForFunction(() => document.querySelectorAll('#objectives li.met').length === 1, null, { timeout: 180_000 });
+  await type('ssh compute-1 docker ps');
+  await page.waitForTimeout(1500);
+  await shot('8-bootstrap');
+  assert.equal(await overflow(), 0);
+
   // The deploy host: the real kolla-ansible brings a setting to the hosts.
   await openLab('kolla-setting', kolla);
   assert.equal(await met(), 2);

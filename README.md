@@ -38,6 +38,8 @@ after the other. These are written; the rest is on the way.
 | 2. [Install Kolla Ansible](labs/kolla-install/) | A virtual environment, the right release, its collections, the example files |
 | 3. [Write the inventory](labs/kolla-inventory/) | Which server does what, and can Ansible speak to it |
 | 4. [Choose the settings of the cloud](labs/kolla-configuration/) | Four settings of `globals.yml`, and the passwords |
+| 5. [Prepare the servers](labs/kolla-bootstrap/) | Docker on three servers with one command, and how to read what Ansible says |
+| 6. [The checks say no](labs/kolla-prechecks/) | `prechecks` refuses to go on: find why, and repair it. One of four faults |
 | 10. [Change one setting of Nova](labs/kolla-setting/) | Write one setting, bring it to the hosts, check what restarted |
 
 ## How it works
@@ -75,12 +77,14 @@ page ── terminal ── simulated bash ──┐
 ## What it does not do
 
 - `kolla-ansible` is the real one, 22.2.0, with ansible-core: its playbooks, roles and templates run in the page. The
-  hosts behind it are simulated and only know Nova, with `genconfig`, `reconfigure` and `deploy`, always with `-t nova`.
+  hosts behind it are simulated. On empty servers it can run `bootstrap-servers` and `prechecks`, in full. On a cloud, the
+  hosts only know Nova, with `genconfig`, `reconfigure` and `deploy`, always with `-t nova`.
   Of the settings that you write, only `reserved_host_memory_mb` changes how the cloud works; a run writes the others in
   the files, and that is all. `ansible`, `ansible-inventory` and `kolla-genpwd` are real too, with shorter SSH keys.
   `pip`, `python3 -m venv` and the download of the collections are imitated, and the files they leave are the real ones. The result and
   the times have not been compared with a run on real hosts.
-- New servers, before a deployment, only know `ip`, `free`, `lsblk`, `nproc` and `uptime`. Their text is rebuilt by hand.
+- New servers, before a deployment, only know `ip`, `free`, `lsblk`, `nproc`, `uptime`, `timedatectl`, two
+  units for `systemctl` and, once it is installed, an empty Docker. Their text is rebuilt by hand.
 - The VMs have no system inside. `ping`, `ssh` and `nc -z` follow the packet through the floating IP, the router, the
   state of the VM and its security groups, then stop: nobody can log in. The console text, the answer times and the
   build times are invented.

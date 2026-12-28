@@ -1,0 +1,75 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 25
+title: Prepare the servers
+summary: One command brings Docker and the rest to three servers at once. Learn to read what Ansible tells you.
+level: beginner
+minutes: 10
+releases: ["2026.1"]
+cloud: three-servers
+changes:
+  deploy_host: { inventory: ready, configuration: ready, commands: [bootstrap-servers, prechecks] }
+
+objectives:
+  - id: docker
+    text: Docker runs on the three servers.
+    check:
+      - { resource: host, name: control-1, where: { docker: true } }
+      - { resource: host, name: compute-1, where: { docker: true } }
+      - { resource: host, name: compute-2, where: { docker: true } }
+    hints:
+      - "Do not install it by hand. One command does it on all the servers of your inventory: `kolla-ansible bootstrap-servers -i multinode`."
+      - "`-i multinode` tells Ansible where the list of the servers is. If you used `--limit`, some servers were left out."
+
+  - id: recap
+    text: "Read the end of the run. What tells you that all went well?"
+    question:
+      choices:
+        - text: "`unreachable=0` and `failed=0` on every line"
+          correct: true
+          why: "Ansible reached every server, and no job failed. Look at every line: one server can fail while the others are fine."
+        - text: "`changed=0` on every line"
+          why: "`changed` counts what Ansible changed. On empty servers it must change a lot. It is on the second run that it falls."
+        - text: "`skipped=0` on every line"
+          why: "Many jobs are for other systems, or for options that you did not choose. Ansible skips them, and that is normal."
+      shown_by: kolla-ansible bootstrap-servers -i multinode 2>/dev/null | tail -6
+      shows: unreachable=0 failed=0
+    hints:
+      - "The last lines start with `PLAY RECAP`. Add `| tail` at the end of the command to see only them."
+
+  - id: names
+    text: "`compute-1` must speak to `control-1`. How does it know its address now?"
+    question:
+      choices:
+        - text: "A line of its file `/etc/hosts` says it"
+          correct: true
+          why: "Kolla-Ansible wrote the three names there, between two comments. If you add a server one day, the next run adds its line everywhere."
+        - text: Kolla-Ansible installed a DNS server
+          why: "No service of this kind runs: `docker ps` is empty. Three names in a file are enough."
+        - text: It asks the deploy host
+          why: "The deploy host can be switched off when the cloud runs. The servers do not need it."
+      shown_by: kolla-ansible bootstrap-servers -i multinode >/dev/null 2>&1; ssh compute-1 cat /etc/hosts
+      shows: 192.0.2.13 control-1
+    hints:
+      - "Look on the server itself: `ssh compute-1 cat /etc/hosts`."
+
+solution:
+  - ssh compute-1 docker ps || echo "no Docker"
+  - kolla-ansible bootstrap-servers -i multinode
+  - ssh compute-1 docker ps
+  - ssh compute-1 cat /etc/hosts
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: the checks come first
+    commands:
+      - kolla-ansible prechecks -i multinode --use-test-images
+    open: [docker, recap, names]
+  - name: only one server is prepared
+    commands:
+      - kolla-ansible bootstrap-servers -i multinode --limit control-1
+    open: [docker, recap, names]
+
+learn_more:
+  - { title: "The commands of the quick start", url: "https://docs.openstack.org/kolla-ansible/2026.1/user/quickstart.html" }

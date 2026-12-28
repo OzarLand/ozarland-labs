@@ -418,6 +418,12 @@ export type KollaTools = 'none' | 'venv' | 'active' | 'system';
 /** The deploy host, and what Kolla-Ansible put on the others. */
 export interface Deployment {
   tools: KollaTools;
+  /** The commands of `kolla-ansible` that this lab can run. */
+  commands: string[];
+  /** Those whose last complete run ended without a failure. */
+  passed: string[];
+  /** Addresses of the network of the servers that a forgotten machine has. */
+  strangers: string[];
   /** The two network interfaces of each host: the first has its address, the second has none. */
   interfaces: [string, string];
   /** The texts of the files, by their MD5: many hosts have the same ones. */
@@ -435,6 +441,14 @@ export interface DeployedHost {
   bare: boolean;
   /** Ansible has already sent something to it. */
   reached: boolean;
+  /** Docker is installed and runs. */
+  docker: boolean;
+  /** The packages of the system that a run looks for, adds or removes. */
+  packages: string[];
+  /** The service that keeps the clock right. */
+  clock: 'running' | 'stopped';
+  /** Its network interfaces, when they do not have the names of the others. */
+  interfaces?: [string, string];
   files: Record<string, string>;
   folders: string[];
   containers: Record<string, DeployedContainer>;

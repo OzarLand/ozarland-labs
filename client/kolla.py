@@ -19,6 +19,7 @@ import itertools
 import json
 import os
 import operator
+import re
 import runpy
 import shlex
 import shutil
@@ -112,6 +113,9 @@ if not hasattr(os, "register_at_fork"):
 
 def _look_here(path):
     """The module `stat` on the deploy host itself: does the learner have this file?"""
+    if path == "/etc/localtime":
+        # It has the time zone, as any computer.
+        return {"exists": True, "path": path, "isdir": False, "isreg": True, "islnk": False}
     if not os.path.exists(path):
         return {"exists": False}
     folder = os.path.isdir(path)
@@ -135,9 +139,15 @@ def _matches(name, patterns):
     return any(fnmatch.fnmatch(name, pattern) for pattern in patterns)
 
 
-def _python_here(line):
-    """A Python program of Kolla-Ansible that a role runs on the deploy host."""
+def _command_here(line):
+    """A command that a role runs on the deploy host: a Python program of Kolla-Ansible, or `grep` in one file."""
     words = shlex.split(line)
+    if line in ("pgrep nscd", "true"):
+        return {"changed": True, "rc": int(line != "true"), "stdout": "", "stdout_lines": [], "stderr": "", "stderr_lines": []}
+    if words[0] == "grep" and len(words) == 3:
+        with open(words[2]) as file:
+            found = [text.rstrip("\n") for text in file if re.search(words[1], text.rstrip("\n"))]
+        return {"changed": True, "rc": 0 if found else 1, "stdout": "\n".join(found), "stdout_lines": found, "stderr": "", "stderr_lines": []}
     if not words[1:] or not words[1].startswith(SHARE):
         raise FileNotFoundError(2, "Not simulated on this computer", line)
     _, program, *args = words
@@ -224,7 +234,7 @@ def _load_ansible():
         if host == "localhost" and module == "find":
             return _find_here(args)
         if host == "localhost" and module == "command":
-            return _python_here(args["_raw_params"])
+            return _command_here(args.get("_raw_params") or args["cmd"])
         source = args.get("src")
         answer = json.loads(
             lab_cloud.module(

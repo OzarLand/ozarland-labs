@@ -1,0 +1,153 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 26
+title: The checks say no
+summary: Before it deploys, Kolla-Ansible can look at everything. It refuses. Read why, and repair it.
+level: beginner
+minutes: 20
+releases: ["2026.1"]
+cloud: three-servers
+changes:
+  deploy_host: { inventory: ready, configuration: ready, prepared: true, commands: [prechecks] }
+
+objectives:
+  - id: checks
+    text: "`kolla-ansible prechecks` passes on the three servers, with no check switched off."
+    check: { resource: deploy, name: deploy, where: { passed: prechecks, checks_off: false } }
+    hints:
+      - "If the message speaks of `quay.io/openstack.kolla`, you forgot `--use-test-images`."
+      - "Keep the output in a file: `kolla-ansible prechecks -i multinode --use-test-images > checks.txt`. Then `grep -A12 ERROR checks.txt`. The task named there is the check that failed."
+      - "When the message says nothing useful, such as `Unknown error`, read the name of the task, then the `cmd` and `stdout` of the line `fatal` or `failed`: this is the command that Ansible ran, and its answer. You can run it yourself."
+      - "Four things to look at: the internal address (`ping -c 1 192.0.2.5`), the clocks (`ssh compute-2 timedatectl`), the passwords (`grep keystone_admin /etc/kolla/passwords.yml`), the network cards (`ssh compute-1 ip -br a`)."
+
+  - id: nothing
+    text: "What did the checks change on the servers?"
+    question:
+      choices:
+        - text: Nothing
+          correct: true
+          why: "The recap says `changed=0` for each server. So you can run the checks at any time, even on a cloud in service."
+        - text: They repaired what they could
+          why: "They only look, and say no. The repair is yours."
+        - text: They downloaded the images
+          why: "That is another command, `kolla-ansible pull`. The checks only read the names of the images."
+      shown_by: kolla-ansible prechecks -i multinode --use-test-images 2>/dev/null | tail -6
+      shows: changed=0
+    hints:
+      - "Look at the word `changed` in `PLAY RECAP`."
+
+causes:
+  - id: address
+    label: Another machine has the internal address of the cloud
+    changes:
+      deploy_host: { strangers: [192.0.2.5] }
+    explain: |
+      1. The task that failed was `Checking if kolla_internal_vip_address and kolla_external_vip_address are not pingable from
+         any node`. Its message said nothing useful, but `stdout` showed three answers to a `ping`.
+      2. `ping -c 1 192.0.2.5` answered. No machine should have this address: the cloud needs it for itself.
+      3. Someone plugged in a machine since Friday. You can ask them to change its address, or take another one for the
+         cloud: test it with `ping` first, then write it in `globals.yml`.
+
+      **The lesson:** here a `ping` that answers is bad news. With two machines at the same address, the services would speak now
+      to one, now to the other.
+    solution:
+      - kolla-ansible prechecks -i multinode --use-test-images > checks.txt || grep -A12 ERROR checks.txt
+      - ping -c 1 192.0.2.5
+      - ping -c 1 192.0.2.6 || echo "free"
+      - |-
+        sed -i 's/^kolla_internal_vip_address:.*/kolla_internal_vip_address: "192.0.2.6"/' /etc/kolla/globals.yml
+      - kolla-ansible prechecks -i multinode --use-test-images
+
+  - id: clock
+    label: Nothing keeps the clock of compute-2 right
+    changes:
+      deploy_host: { clock_stopped: [compute-2] }
+    explain: |
+      1. The task that failed was `Fail if a host NTP daemon is not running`, on `compute-2` only.
+      2. `ssh compute-2 timedatectl` said `NTP service: inactive` and `System clock synchronized: no`.
+      3. `ssh compute-2 systemctl start systemd-timesyncd`, or `timedatectl set-ntp true`, started the service again.
+
+      **The lesson:** the message offers to switch the check off. Do not. When the clock of a server drifts, Nova believes that
+      its services are dead, and the logs of two servers can no longer be compared.
+    solution:
+      - kolla-ansible prechecks -i multinode --use-test-images > checks.txt || grep -A12 ERROR checks.txt
+      - ssh compute-2 timedatectl
+      - ssh compute-2 systemctl start systemd-timesyncd
+      - ssh compute-2 timedatectl
+      - kolla-ansible prechecks -i multinode --use-test-images
+
+  - id: passwords
+    label: The passwords are empty
+    changes:
+      deploy_host: { empty_passwords: true }
+    explain: |
+      1. The task that failed was `Checking empty passwords in passwords.yml`. Its name also gave the repair: `Run kolla-genpwd`.
+      2. The arrow in `-> localhost` said where: the check looks at a file of the deploy host, not at a server.
+      3. Someone had emptied the file, to show it to a friend without its secrets. `kolla-genpwd` filled it again.
+
+      **The lesson:** nothing was deployed yet, so new passwords harm nobody. On a cloud in service, new passwords would lock
+      every service out of its database. There, bring your saved copy back.
+    solution:
+      - kolla-ansible prechecks -i multinode --use-test-images > checks.txt || grep -A12 ERROR checks.txt
+      - grep keystone_admin_password /etc/kolla/passwords.yml
+      - kolla-genpwd
+      - kolla-ansible prechecks -i multinode --use-test-images
+
+  - id: card
+    label: A network card of compute-1 has another name
+    changes:
+      deploy_host: { other_interfaces: { compute-1: [eno1, eno2] } }
+    explain: |
+      1. The task that failed was `Checking the api_interface is present`, on `compute-1` only: `interface ens3 not found`.
+      2. `ssh compute-1 ip -br a` showed `eno1` and `eno2`. Someone replaced the network card, and the system gave it other names.
+      3. `globals.yml` holds one value for all the servers, and it **wins over the inventory**. So the setting had to leave
+         `globals.yml`, and each server got its own value on its line of `multinode`:
+         `compute-1 network_interface=eno1`, and `ens3` for the two others.
+
+      **The lesson:** what is the same everywhere goes in `globals.yml`. What differs from one server to another goes in the
+      inventory. A setting that stays in both keeps the value of `globals.yml`, without a word.
+    solution:
+      - kolla-ansible prechecks -i multinode --use-test-images > checks.txt || grep -A12 ERROR checks.txt
+      - ssh compute-1 ip -br a
+      - sed -i '/^network_interface/d' /etc/kolla/globals.yml
+      - sed -i -e '0,/^control-1$/s//control-1 network_interface=ens3/' -e 's/^compute-1$/compute-1 network_interface=eno1/' -e 's/^compute-2$/compute-2 network_interface=ens3/' multinode
+      - head -12 multinode
+      - kolla-ansible prechecks -i multinode --use-test-images
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: the images for tests are not accepted
+    cause: clock
+    commands:
+      - ssh compute-2 systemctl start systemd-timesyncd
+      - kolla-ansible prechecks -i multinode
+    open: [checks, nothing]
+  - name: the check of the clock is switched off
+    cause: clock
+    commands:
+      - |-
+        echo 'prechecks_enable_host_ntp_checks: "false"' >> /etc/kolla/globals.yml
+      - kolla-ansible prechecks -i multinode --use-test-images
+    open: [checks, nothing]
+  - name: the name of the card is changed for all the servers
+    cause: card
+    commands:
+      - |-
+        sed -i 's/^network_interface:.*/network_interface: "eno1"/' /etc/kolla/globals.yml
+      - kolla-ansible prechecks -i multinode --use-test-images
+    open: [checks, nothing]
+  - name: the inventory has the new name, and globals.yml keeps the old one
+    cause: card
+    commands:
+      - sed -i 's/^compute-1$/compute-1 network_interface=eno1/' multinode
+      - kolla-ansible prechecks -i multinode --use-test-images
+    open: [checks, nothing]
+  - name: the server that fails is left out
+    cause: clock
+    commands:
+      - kolla-ansible prechecks -i multinode --use-test-images --limit control-1,compute-1
+    open: [checks, nothing]
+
+learn_more:
+  - { title: "The commands of the quick start", url: "https://docs.openstack.org/kolla-ansible/2026.1/user/quickstart.html" }

@@ -1,7 +1,7 @@
 /** The real client in Node, with the same shell, engine and archive as the page. */
 import { existsSync } from 'node:fs';
 import { loadPyodide } from 'pyodide';
-import { buildCloud } from '../../src/engine/build.ts';
+import { buildCloud, filesOf } from '../../src/engine/build.ts';
 import type { CloudDescription, KollaStart } from '../../src/engine/build.ts';
 import { editFiles } from '../../src/engine/deployed.ts';
 import { operate } from '../../src/engine/hosts.ts';
@@ -35,7 +35,7 @@ export async function startClient(description: CloudDescription) {
           state: () => cloud.state,
         },
         openrc(cloud),
-        { ...openrcFiles(cloud, HOME), ...kolla?.files },
+        { ...openrcFiles(cloud, HOME), ...filesOf(changed, kolla) },
       );
       return { cloud, shell, run: (line: string, columns = 200) => shell.run(line, columns) };
     },

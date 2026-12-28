@@ -126,6 +126,8 @@ export class Shell {
         // A VM may have finished its start since the last command.
         await host.advance(0);
         const state = host.state();
+        // A machine that nobody knows: it answers to ping, and lets nobody in.
+        if (state.deployment?.strangers.includes(address)) return protocol === 'icmp' ? 'answer' : 'refused';
         const compute = state.hosts.find((h) => find(h.name) && hostAddress(state, h) === address);
         if (!compute) return reach(state, address, protocol, port);
         if (!isUp(compute, now())) return 'lost';
@@ -141,7 +143,7 @@ export class Shell {
         const name = state.hosts.find((h) => find(h.name) && hostAddress(state, h) === address)?.name;
         if (!name) return vm(address);
         const open = () => new HostShell(name, () => machine(name)!, sleep);
-        return { login: (command) => login(name, open, command, `You are root on ${name}. "exit" brings you back.`) };
+        return { login: (command) => login(host.state().deployment?.hosts[name]?.docker ? `${name} with Docker` : name, open, command, `You are root on ${name}. "exit" brings you back.`) };
       },
     };
     const absent = (name: string) =>

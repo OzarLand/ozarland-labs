@@ -7,16 +7,17 @@
  */
 import { md5 } from 'js-md5';
 import type { Cloud } from './cloud.ts';
-import { filesToLoad, folderOf, loadFiles, setting, textOf, tidy, writeFile } from './deployed.ts';
+import { cardsOf, filesToLoad, folderOf, loadFiles, setting, textOf, tidy, writeFile } from './deployed.ts';
 import { agentOf, agentRuns, helperRuns, hostAddress, isUp, operate, stopTime } from './hosts.ts';
 import { stableId } from './ids.ts';
+import { SYSTEM, askSystem, getent, unit } from './system.ts';
 import { computes } from './placement.ts';
 import type { DeployedContainer, Deployment, Host } from './types.ts';
 
 type Args = Record<string, any>;
 export type Answer = Record<string, unknown>;
 
-interface Call {
+export interface Call {
   cloud: Cloud;
   deployment: Deployment;
   host: Host;
@@ -27,19 +28,20 @@ interface Call {
   dry: boolean;
 }
 
-const failed = (msg: string): Answer => ({ failed: true, changed: false, msg });
-const absent = (what: string) => failed(`${what} is not simulated in this lab.`);
+export const failed = (msg: string): Answer => ({ failed: true, changed: false, msg });
+export const absent = (what: string) => failed(`${what} is not simulated in this lab.`);
 
 // ---------------------------------------------------------------- the command line
 
-const COMMANDS = ['genconfig', 'reconfigure', 'deploy'];
 /** Options followed by a value. */
 const VALUED = ['-t', '--tags', '-i', '--inventory', '-l', '--limit', '-e', '--extra', '--skip-tags', '--configdir', '--passwords', '--vault-id', '--vault-password-file'];
 
 /** Why this lab cannot run a command of `kolla-ansible`, said before it starts. */
-export function refuse(args: string[], bare = false): string | undefined {
+export function refuse(args: string[], deployment: Deployment): string | undefined {
+  const { commands } = deployment;
+  const bare = Object.values(deployment.hosts).some((h) => h.bare);
   if (bare && !args.length) return 'Give a command, such as: kolla-ansible install-deps';
-  if (!args.length) return `Give a command. This lab runs ${COMMANDS.join(', ')}. For example: kolla-ansible reconfigure -i multinode -t nova`;
+  if (!args.length) return `Give a command. This lab runs ${commands.join(', ')}. For example: kolla-ansible reconfigure -i multinode -t nova`;
   if (args.some((a) => ['-h', '--help', '--version'].includes(a)) || ['help', 'install-deps'].includes(args[0]!)) return undefined;
   const values = (...names: string[]) =>
     args.flatMap((a, i) => {
@@ -47,10 +49,12 @@ export function refuse(args: string[], bare = false): string | undefined {
       return names.includes(name!) ? [value ?? args[i + 1] ?? ''] : [];
     });
   const command = args.find((a, i) => !a.startsWith('-') && !VALUED.includes(args[i - 1] ?? ''));
-  if (bare && command) return `The servers of this lab are still empty, and they stay so. "${command}" comes later in the path.`;
-  if (command && !COMMANDS.includes(command)) return `This lab runs ${COMMANDS.join(', ')}. "${command}" is not simulated.`;
+  if (bare && command && !commands.includes(command)) {
+    return commands.length ? `This lab runs ${commands.join(' and ')}. "${command}" comes later in the path.` : `The servers of this lab are still empty, and they stay so. "${command}" comes later in the path.`;
+  }
+  if (command && !commands.includes(command)) return `This lab runs ${commands.join(', ')}. "${command}" is not simulated.`;
   const tags = values('-t', '--tags').flatMap((t) => t.split(','));
-  if (!tags.length || tags.some((t) => t !== 'nova' && t !== 'nova-cell')) {
+  if (!bare && (!tags.length || tags.some((t) => t !== 'nova' && t !== 'nova-cell'))) {
     return 'The hosts of this lab only know how to deploy Nova. Add "-t nova" to your command.';
   }
   if (!values('-i', '--inventory').length) return 'Without "-i", Kolla-Ansible takes its own inventory, where this computer is the whole cloud. Here, use "-i multinode".';
@@ -59,19 +63,32 @@ export function refuse(args: string[], bare = false): string | undefined {
 
 // ---------------------------------------------------------------- facts and files
 
+/** All the machines of the labs run the same system, the deploy host too. */
+const SYSTEM_FACTS = {
+  architecture: 'x86_64',
+  distribution: 'Ubuntu',
+  distribution_major_version: '24',
+  distribution_release: 'noble',
+  distribution_version: '24.04',
+  os_family: 'Debian',
+  pkg_mgr: 'apt',
+  python: { executable: '/usr/bin/python3', version: { major: 3, minor: 12, micro: 3 } },
+  python_version: '3.12.3',
+  service_mgr: 'systemd',
+  system: 'Linux',
+};
+
+const factsOf = (known: object): Answer => ({ changed: false, ansible_facts: Object.fromEntries(Object.entries(known).map(([k, v]) => [`ansible_${k}`, v])) });
+
 function facts({ cloud, deployment, host }: Call): Answer {
   const address = hostAddress(cloud.state, host);
   const now = new Date(cloud.now());
-  const [first, second] = deployment.interfaces;
+  const [first, second] = cardsOf(deployment, host.name);
   const main = { device: first, active: true, mtu: 1500, type: 'ether', ipv4: { address, netmask: '255.255.255.0', prefix: '24', network: '192.0.2.0', broadcast: '192.0.2.255' } };
   const known = {
-    architecture: 'x86_64',
+    ...SYSTEM_FACTS,
     date_time: { epoch: String(Math.floor(now.getTime() / 1000)), iso8601: now.toISOString().slice(0, 19) + 'Z' },
     default_ipv4: { interface: first, address },
-    distribution: 'Ubuntu',
-    distribution_major_version: '24',
-    distribution_release: 'noble',
-    distribution_version: '24.04',
     env: {},
     [first]: main,
     [second]: { device: second, active: true, mtu: 1500, type: 'ether' },
@@ -80,17 +97,14 @@ function facts({ cloud, deployment, host }: Call): Answer {
     interfaces: ['lo', first, second],
     memtotal_mb: host.ram,
     nodename: host.name,
-    os_family: 'Debian',
-    pkg_mgr: 'apt',
     processor_vcpus: host.vcpus,
     processor_nproc: host.vcpus,
-    python_version: '3.12.3',
     selinux: { status: 'disabled' },
-    service_mgr: 'systemd',
-    system: 'Linux',
+    user_id: 'root',
+    user_gid: 0,
     user_uid: 0,
   };
-  return { changed: false, ansible_facts: Object.fromEntries(Object.entries(known).map(([k, v]) => [`ansible_${k}`, v])) };
+  return factsOf(known);
 }
 
 /** `text` is for `client/kolla.py`, which makes from it the checksum that Ansible asks for. */
@@ -113,6 +127,10 @@ function file({ deployment, host, args, dry }: Call): Answer {
       place.folders = place.folders.filter((p) => p !== path && !p.startsWith(`${path}/`));
     }
     return { changed: known, path, state };
+  }
+  if (state === 'link') {
+    if (!known && !dry) writeFile(deployment, host.name, path, '');
+    return { changed: !known, path, state };
   }
   if (state === 'directory') {
     if (!known && !dry) place.folders.push(path);
@@ -196,7 +214,7 @@ function startAgain(call: Call): Answer {
   return { changed: true, result: true };
 }
 
-const printed = (stdout: string): Answer => ({ changed: true, rc: 0, stdout, stderr: '', stdout_lines: stdout ? stdout.trimEnd().split('\n') : [], stderr_lines: [] });
+export const printed = (stdout: string): Answer => ({ changed: true, rc: 0, stdout, stderr: '', stdout_lines: stdout ? stdout.trimEnd().split('\n') : [], stderr_lines: [] });
 
 /** The table of `nova-manage cell_v2 list_cells --verbose`. */
 function cellTable({ cells }: Deployment): string {
@@ -263,6 +281,8 @@ function container(call: Call): Answer {
 const imageId = (image: string) => `sha256:${md5(image)}${md5(`${image} `)}`;
 
 function containerFacts(call: Call): Answer {
+  // Those of OVN, which no lab uses.
+  if (call.args.action === 'get_volumes' && call.args.name.every((n: string) => n.startsWith('ovn_'))) return { changed: false, volumes: {} };
   if (call.args.action !== 'get_containers') return absent(`The action ${call.args.action} of "kolla_container_facts"`);
   const { containers } = call.deployment.hosts[call.host.name]!;
   const found = (call.args.name as string[]).filter((n) => containers[n] && isRunning(call, n));
@@ -274,7 +294,7 @@ function containerFacts(call: Call): Answer {
 // ---------------------------------------------------------------- the rest
 
 /** Something that is there or not. The first run makes it, the next ones find it. */
-function once({ deployment, dry }: Call, what: unknown): Answer {
+export function once({ deployment, dry }: Call, what: unknown): Answer {
   const key = md5(JSON.stringify(what));
   const changed = !deployment.created.includes(key);
   if (changed && !dry) deployment.created.push(key);
@@ -309,6 +329,8 @@ function toolbox(call: Call): Answer {
 
 function command(call: Call): Answer {
   const text: string = (call.args._raw_params ?? call.args.cmd ?? '').trim();
+  const asked = askSystem(call, text);
+  if (asked) return asked;
   if (/ compute service list .*--service nova-compute$/.test(text)) {
     return printed(JSON.stringify(computes(call.cloud.state).map((h) => ({ Host: h.name }))));
   }
@@ -321,6 +343,7 @@ function command(call: Call): Answer {
 }
 
 const MODULES: Record<string, (call: Call) => Answer> = {
+  ...SYSTEM,
   setup: facts,
   ping: ({ args }) => ({ changed: false, ping: args.data ?? 'pong' }),
   stat,
@@ -333,7 +356,7 @@ const MODULES: Record<string, (call: Call) => Answer> = {
   docker_image_info: ({ args }) => ({ changed: false, images: [{ Id: imageId(args.name) }] }),
   modprobe: (call) => once(call, ['modprobe', call.host.name, call.args.name]),
   sysctl: (call) => once(call, ['sysctl', call.host.name, call.args.name, call.args.value]),
-  systemd: (call) => (call.args.masked && !call.args.state ? once(call, ['masked', call.host.name, call.args.name]) : absent('The module "systemd"')),
+  systemd: (call) => (call.args.masked && !call.args.state ? once(call, ['masked', call.host.name, call.args.name]) : unit(call)),
 };
 
 /** Runs a module of Ansible on a host. */
@@ -341,8 +364,9 @@ export function runModule(cloud: Cloud, name: string, module: string, args: Args
   cloud.settle();
   const { deployment, hosts } = cloud.state;
   // The first play also asks the deploy host who it is.
-  if (name === 'localhost' && module === 'setup') return { changed: false, ansible_facts: { ansible_hostname: 'deploy', ansible_nodename: 'deploy', ansible_fqdn: 'deploy' } };
+  if (name === 'localhost' && module === 'setup') return factsOf({ ...SYSTEM_FACTS, hostname: 'deploy', nodename: 'deploy', fqdn: 'deploy' });
   const host = hosts.find((h) => h.name === name);
+  if (name === 'localhost' && module === 'getent') return getent({ args });
   if (name === 'localhost' && module === 'ping') return { changed: false, ping: 'pong' };
   if (!deployment || !host) return { unreachable: true, msg: `Failed to connect to the host via ssh: ssh: Could not resolve hostname ${name}: Name or service not known` };
   if (!isUp(host, cloud.now())) {

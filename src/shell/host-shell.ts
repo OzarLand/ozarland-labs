@@ -38,7 +38,7 @@ export class HostShell extends RemoteShell {
           defineCommand('shutdown', (args) => restart('shutdown', args, machine())),
           defineCommand('poweroff', (args) => restart('poweroff', args, machine())),
         ],
-        elsewhere: [...(bare ? ['apt-get', 'systemctl', 'journalctl', 'df', 'lscpu'] : ['free']), 'nano', 'vi', 'vim', 'openstack', 'kolla-ansible', 'ssh', 'ping', 'nc', 'ipmitool', 'virsh', 'dmesg', 'top', 'ps', 'pgrep', 'ss', 'uname', 'dnf', 'apt'],
+        elsewhere: [...(bare ? ['apt-get', 'journalctl', 'df', 'lscpu'] : ['free']), 'nano', 'vi', 'vim', 'openstack', 'kolla-ansible', 'ssh', 'ping', 'nc', 'ipmitool', 'virsh', 'dmesg', 'top', 'ps', 'pgrep', 'ss', 'uname', 'dnf', 'apt'],
         advice: 'on a host of the cloud. Go back to your computer with "exit".',
       },
       sleep,
@@ -54,14 +54,14 @@ export class HostShell extends RemoteShell {
 
   protected override async refresh(): Promise<void> {
     const { host, now, state } = this.machine();
-    if (state.deployment?.hosts[host.name]?.bare) return;
-    const lines = host.log.filter((l) => l.at <= now);
+    const bare = state.deployment?.hosts[host.name]?.bare ?? false;
+    const lines = bare ? [] : host.log.filter((l) => l.at <= now);
     // Only what is new, so that the file stays as the learner left it.
     for (const entry of lines.slice(this.written)) await this.bash.fs.appendFile(this.log, `${logText(entry)}\n`);
     this.written = lines.length;
     const { deployment } = state;
     if (!deployment) return;
-    const files = Object.entries(deployment.hosts[host.name]!.files).filter(([path]) => path.startsWith(`${ETC}/`));
+    const files = Object.entries(deployment.hosts[host.name]!.files).filter(([path]) => bare || path.startsWith(`${ETC}/`));
     const now_there = Object.fromEntries(files.map(([path, sum]) => [path, deployment.texts[sum]!]));
     await replaceFiles(this.bash.fs, this.config, now_there);
     this.config = now_there;

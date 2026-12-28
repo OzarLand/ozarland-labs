@@ -84,6 +84,17 @@
         },
         "inventory": { "enum": ["none", "example", "ready"], "description": "~/multinode. example: as Kolla-Ansible gives it." },
         "configuration": { "enum": ["none", "example", "ready"], "description": "globals.yml and passwords.yml, in /etc/kolla." },
+        "commands": { "type": "array", "items": { "enum": ["bootstrap-servers", "prechecks"] }, "description": "What kolla-ansible can do to empty servers." },
+        "prepared": { "type": "boolean", "description": "bootstrap-servers has run: Docker is there." },
+        "clock_stopped": { "type": "array", "items": { "$ref": "#/definitions/name" }, "description": "Servers whose clock nobody keeps right." },
+        "strangers": { "type": "array", "items": { "type": "string" }, "description": "Addresses that a forgotten machine has." },
+        "other_interfaces": {
+          "type": "object",
+          "additionalProperties": { "type": "array", "items": { "$ref": "#/definitions/name" }, "minItems": 2, "maxItems": 2 },
+          "description": "Servers whose interfaces have other names."
+        },
+        "empty_passwords": { "type": "boolean", "description": "Someone removed the passwords." },
+        "globals": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Values of globals.yml, when the configuration is ready." },
         "files": { "type": "object", "description": "Other files, by their name in the home folder.", "additionalProperties": { "type": "string" } }
       }
     },

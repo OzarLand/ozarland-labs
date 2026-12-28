@@ -69,6 +69,9 @@ export interface CloudView {
     bare: boolean;
     /** Ansible has already spoken to it. */
     reached: boolean;
+    docker: boolean;
+    /** `running`: something keeps its clock right. */
+    clock: string;
     role: string;
     ram_mb: number;
   }[];
@@ -176,6 +179,8 @@ export function viewOf(state: CloudState, files: Files = {}, now = Date.now() + 
       ram_mb: h.ram,
       bare: state.deployment?.hosts[h.name]?.bare ?? false,
       reached: state.deployment?.hosts[h.name]?.reached ?? false,
+      docker: state.deployment?.hosts[h.name]?.docker ?? true,
+      clock: state.deployment?.hosts[h.name]?.clock ?? 'running',
       disturbed: Object.entries(state.deployment?.hosts[h.name]?.containers ?? {}).some(([n, c]) => n !== 'nova_compute' && c.started_at !== null),
       restarted: Object.entries(h.helpers).filter(([, c]) => c.restarted && helperRuns(c, now)).map(([n]) => n),
     })),

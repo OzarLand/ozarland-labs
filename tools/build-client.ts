@@ -22,6 +22,14 @@ const FOR_ANSIBLE = ['bcrypt', 'jinja2', 'markupsafe'];
 /** `psutil` cannot run in a browser: `client/bootstrap.py` stands in for it. `setuptools` is a build tool. */
 const LEFT_OUT = ['psutil', 'setuptools'];
 
+/** The collection `openstack.kolla`, which is not on PyPI: the branch stable/2026.1, as it was on 1 December 2026. */
+const COLLECTION = 'd391697ea4a0d3a5e421c0685e7156ddf6165646';
+const ROLES: Wheel = {
+  file: `ansible-collection-kolla-${COLLECTION}.tar.gz`,
+  url: `https://codeload.github.com/openstack/ansible-collection-kolla/tar.gz/${COLLECTION}`,
+  sha256: 'f3f3be8e96020223f509f7211f2612c910576fcefa7499c08943766d6434294b',
+};
+
 interface Wheel {
   file: string;
   url: string;
@@ -96,9 +104,10 @@ console.log(`client.zip: ${files.length} packages, ${(archive.length / 1e6).toFi
 
 const ansible = [...(await Promise.all(pinned('kolla-requirements.txt').map(onPypi))), ...inPyodide(FOR_ANSIBLE)];
 const parts = await Promise.all(ansible.map(download));
+python.FS.writeFile('/roles.tar.gz', new Uint8Array(readFileSync(await download(ROLES))));
 for (const file of parts) python.FS.writeFile(`/wheels/${path.basename(file)}`, new Uint8Array(readFileSync(file)));
 const pack = python.globals.get('pack_kolla');
-pack(python.toPy(parts.map((file) => `/wheels/${path.basename(file)}`)));
+pack(python.toPy(parts.map((file) => `/wheels/${path.basename(file)}`)), '/roles.tar.gz');
 const kolla: Uint8Array = python.FS.readFile('/kolla.zip');
 writeFileSync(path.join(OUT, 'kolla.zip'), kolla);
 console.log(`kolla.zip: ${parts.length} packages, ${(kolla.length / 1e6).toFixed(1)} MB`);

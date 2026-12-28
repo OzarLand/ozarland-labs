@@ -33,7 +33,7 @@ describe.each(labs)('$id', ({ id, cloud: start, objectives, causes, solution, wr
   const questions = objectives.flatMap((o) => (o.question ? [{ ...o, ...o.question }] : []));
   const rightAnswers = Object.fromEntries(questions.map((q) => [q.id, q.choices.findIndex((c) => c.correct)]));
   const ways = causes.length ? causes.map((c) => ({ way: c.id, cause: c.id, commands: c.solution })) : [];
-  if (solution.length || questions.length) ways.push({ way: 'its solution', cause: '', commands: solution });
+  if (solution.length || (questions.length && !causes.length)) ways.push({ way: 'its solution', cause: '', commands: solution });
 
   it.runIf(objectives.length).each(ways)('starts with every objective open ($way)', async ({ cause }) => {
     expect((await play([], cause)).open).toEqual(toReach);
