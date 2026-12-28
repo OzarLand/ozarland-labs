@@ -1,0 +1,187 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 41
+title: A week without Jo
+summary: Jo leaves for a week, with four jobs on a list. You have done each of them before. Now do them alone, in the right order, while the shop sells.
+level: advanced
+minutes: 35
+releases: ["2026.1"]
+cloud: island
+changes:
+  control_hosts:
+    - { name: control-1, fault: agent-stopped }
+  new_servers:
+    - { name: compute-3, vcpus: 16, ram_mb: 65536, disk_gb: 1000 }
+  deploy_host:
+    new_builds: [glance-api, nova-api, nova-compute, mariadb-server, neutron-openvswitch-agent, horizon]
+    past:
+      - append:
+          /etc/kolla/globals.yml: |
+            enable_mariabackup: "yes"
+        run: kolla-ansible reconfigure -i multinode -t mariadb
+    files:
+      /etc/kolla/config/neutron.conf: |
+        # Not before next month! Ilyan
+        [DEFAULT]
+        dhcp_lease_duration = 43200
+      week.txt: |
+        I am away until Monday. Four things, in this order:
+
+        1. Is the cloud well? Look before you change anything. Repair what is not.
+        2. Put a copy of the database on the deploy host. The backup is already
+           switched on.
+        3. Glance: the new build of its image is out. Only Glance, please.
+        4. compute-3 is in the rack, with Ubuntu and nothing else. Add it, and
+           start a small VM on it, with the name "stock", in demo-net.
+
+        One rule: the shop never stops.
+        You know how to do all this.
+        Jo
+
+objectives:
+  - id: healthy
+    text: "The cloud is well: every service of Nova is `up` on the three servers, and no container is sick."
+    check:
+      - { resource: host, name: control-1, where: { sick: "", service: up } }
+      - { resource: host, name: compute-1, where: { sick: "", service: up } }
+      - { resource: host, name: compute-2, where: { sick: "", service: up } }
+    hints:
+      - "The four looks of [The morning tour](../kolla-morning/). `openstack compute service list` already says something."
+      - "A container that is only stopped: read its log and the state of its unit, then start the unit."
+
+  - id: first
+    text: "Why look at the cloud before the changes?"
+    question:
+      choices:
+        - text: "If something is broken at the end, you know whether your change did it"
+          correct: true
+          why: "A cloud can be sick for a reason that has nothing to do with you. When you look first, each new fault is yours, and you know which step to undo. Here the scheduler was stopped, and no VM could start on `compute-3`: you would have searched the new server for hours."
+        - text: "Kolla-Ansible refuses to work on a sick cloud"
+          why: "It does not. It looks at its own tasks, and most of them do not need the service that is down."
+        - text: "The look repairs the small faults"
+          why: "It changes nothing. This is why you may do it at any time."
+      shown_by: openstack compute service list
+      shows: down
+    hints:
+      - "What would you believe, if the VM of the last job did not start?"
+
+  - id: copy
+    text: "A backup of the database is on the deploy host, and it is older than your first new container."
+    check:
+      - { resource: host, name: control-1, where: { backed_up_first: true } }
+      - { resource: deploy, name: deploy, where: { backup: true } }
+    hints:
+      - "[Back up the database](../kolla-backup/): one command makes it on `control-1`, and another one brings it here."
+      - "Glance or `compute-3` has already changed? Then the copy came too late. Time does not go back: use \"Start over\"."
+
+  - id: glance
+    text: "`glance_api` runs its new build, and nothing else on `control-1` has moved, apart from the container that you repaired."
+    check: { resource: host, name: control-1, where: { renewed: glance_api, touched: glance_api nova_scheduler } }
+    hints:
+      - "[Update one image](../kolla-image/): two commands, with the same tag."
+      - "`ssh control-1 docker ps` shows in `STATUS` who has started again. One container too many? A run had no tag. Use \"Start over\"."
+
+  - id: joined
+    text: "`compute-3` works, and Nova and Neutron have it in their lists."
+    check:
+      - { resource: host, name: compute-3, where: { complete: true, sick: "", service: up, in_lists: nova } }
+      - { resource: host, name: compute-3, where: { in_lists: neutron } }
+    hints:
+      - "[One more compute](../kolla-add-compute/): the inventory first, then four commands, each for this server only."
+
+  - id: vm
+    text: "The VM `stock` runs on `compute-3`."
+    check: { resource: server, name: stock, where: { status: ACTIVE, host: compute-3 } }
+    hints:
+      - "Image `cirros`, flavor `m1.tiny`, network `demo-net`. Nova chooses the server: which one has the most free memory now?"
+
+  - id: waiting
+    text: "Ilyan's file waits in `/etc/kolla/config/`. You ran `deploy --limit compute-3`, without a tag. Did his setting go somewhere?"
+    question:
+      choices:
+        - text: "Yes, to `compute-3`, where it does nothing"
+          correct: true
+          why: "`--limit` chooses the servers, not the settings: the new server gets all that waits. Here it is harmless, because the setting is for the DHCP agent, and this agent is on `control-1`. A setting that must wait should wait in another folder."
+        - text: "No: `--limit` stops it"
+          why: "Read the file on the new server: `ssh compute-3 grep dhcp_lease /etc/kolla/neutron-openvswitch-agent/neutron.conf`."
+        - text: "Yes, to the four servers"
+          why: "The other three were outside the limit. Their files are the same as before."
+      shown_by: "sed -i '/^compute-2/a compute-3' multinode; kolla-ansible bootstrap-servers -i multinode --limit compute-3 > b.txt 2>/dev/null; kolla-ansible deploy -i multinode --limit compute-3 > d.txt 2>/dev/null; for h in control-1 compute-1 compute-3; do echo \"$h: $(ssh $h grep -c dhcp_lease_duration /etc/kolla/neutron-openvswitch-agent/neutron.conf)\"; done"
+      shows: "compute-1: 0\ncompute-3: 1"
+    hints:
+      - "Look for `dhcp_lease_duration` in `/etc/kolla/neutron-openvswitch-agent/neutron.conf`, on `compute-3` and on `compute-1`."
+
+  - id: quiet
+    text: "Nothing restarts on `compute-1` and `compute-2`."
+    keep: true
+    check:
+      - { resource: host, name: compute-1, where: { touched: "" } }
+      - { resource: host, name: compute-2, where: { touched: "" } }
+    hints:
+      - "A restart cannot be undone: use \"Start over\". `-t` for a job on one service, `--limit` for a job on one server."
+
+  - id: shop
+    text: "`shop` answers all the time."
+    keep: true
+    check: { resource: server, name: shop, where: { status: ACTIVE, interrupted: false, reachable: icmp } }
+    hints: []
+
+solution:
+  - cat week.txt
+  - openstack compute service list
+  - openstack network agent list
+  - ssh control-1 docker ps -a --filter status=exited
+  - ssh control-1 tail -3 /var/log/kolla/nova/nova-scheduler.log
+  - ssh control-1 systemctl start kolla-nova_scheduler-container.service
+  - sleep 40
+  - openstack compute service list
+  - kolla-ansible mariadb-backup -i multinode > backup.log
+  - scp -r control-1:/var/lib/docker/volumes/mariadb_backup/_data backups
+  - ls -R backups
+  - kolla-ansible pull -i multinode -t glance > pull.log
+  - kolla-ansible deploy -i multinode -t glance > glance.log
+  - grep -A3 HANDLER glance.log
+  - sed -i '/^compute-2/a compute-3' multinode
+  - kolla-ansible bootstrap-servers -i multinode --limit compute-3 > boot.log
+  - kolla-ansible prechecks -i multinode --limit compute-3 --use-test-images > checks.log
+  - kolla-ansible pull -i multinode --limit compute-3 > pull.log
+  - kolla-ansible deploy -i multinode --limit compute-3 > deploy.log
+  - tail -4 deploy.log
+  - ssh compute-3 grep dhcp_lease_duration /etc/kolla/neutron-openvswitch-agent/neutron.conf
+  - sleep 40
+  - openstack server create --image cirros --flavor m1.tiny --network demo-net stock
+  - sleep 15
+  - openstack server list --long -c Name -c Host -c Status
+  - ping -c 2 203.0.113.150
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: the backup comes after the change
+    commands:
+      - ssh control-1 systemctl start kolla-nova_scheduler-container.service
+      - kolla-ansible pull -i multinode -t glance
+      - kolla-ansible deploy -i multinode -t glance
+      - kolla-ansible mariadb-backup -i multinode
+      - scp -r control-1:/var/lib/docker/volumes/mariadb_backup/_data backups
+    open: [first, copy, joined, vm, waiting]
+  - name: a run has no tag
+    commands:
+      - kolla-ansible mariadb-backup -i multinode
+      - scp -r control-1:/var/lib/docker/volumes/mariadb_backup/_data backups
+      - kolla-ansible pull -i multinode
+      - kolla-ansible deploy -i multinode
+      - sleep 60
+    open: [first, glance, joined, vm, waiting, quiet]
+  - name: nobody looked at the cloud
+    commands:
+      - sed -i '/^compute-2/a compute-3' multinode
+      - kolla-ansible bootstrap-servers -i multinode --limit compute-3
+      - kolla-ansible deploy -i multinode --limit compute-3
+      - openstack server create --image cirros --flavor m1.tiny --network demo-net stock
+      - sleep 60
+    open: [healthy, first, copy, glance, vm, waiting]
+
+learn_more:
+  - { title: "The Quick lab: the same deployment, on real machines", url: "https://academy.ozarland.com/lab/" }
+  - { title: "Operating Kolla, in Kolla-Ansible", url: "https://docs.openstack.org/kolla-ansible/2026.1/user/operating-kolla.html" }

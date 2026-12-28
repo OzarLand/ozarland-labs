@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { agents } from '../../src/engine/agents.ts';
+import { frontendAt, portOf } from '../../src/engine/frontends.ts';
 import { deployedCertificates, haproxyStarts, renewedCertificate, served } from '../../src/engine/certificates.ts';
 import { parse } from 'yaml';
 import { buildCloud, changeCloud } from '../../src/engine/build.ts';
@@ -361,4 +362,21 @@ describe('a cloud in HTTPS', () => {
   });
 
   const readKey = (text: string) => text.slice(text.indexOf('-----BEGIN PRIVATE'));
+});
+
+it('opens the ports that HAProxy has read, not those of its files', () => {
+  const d = newDeployment(['control-1']);
+  const file = (port: number) => `frontend horizon_front\n    mode http\n    bind 192.0.2.5:${port}\n`;
+  writeFile(d, 'control-1', '/old', file(80));
+  writeFile(d, 'control-1', '/new', file(8088));
+  const { containers, files } = d.hosts['control-1']!;
+  const container = { params: '', loaded: {}, started_at: null };
+  containers.haproxy = { ...container, loaded: { '/etc/haproxy/services.d/horizon.cfg': files['/old']! } };
+  expect(frontendAt({ deployment: d }, '192.0.2.5', 80)).toBeUndefined();
+  containers.keepalived = container;
+  expect([80, 8088].map((port) => frontendAt({ deployment: d }, '192.0.2.5', port))).toEqual(['horizon_front', undefined]);
+  containers.haproxy.loaded = { '/etc/haproxy/services.d/horizon.cfg': files['/new']! };
+  expect(portOf({ deployment: d }, 'horizon_front')).toBe(8088);
+  containers.haproxy.stopped_at = 1;
+  expect(portOf({ deployment: d }, 'horizon_front')).toBeUndefined();
 });

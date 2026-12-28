@@ -15,6 +15,7 @@ import type { Destination, NetworkHost } from './network-tools.ts';
 import { filesUnder, quoted, replaceFiles } from './remote-shell.ts';
 import type { RemoteShell } from './remote-shell.ts';
 import { cloudHolds } from '../engine/services.ts';
+import { frontendAt } from '../engine/frontends.ts';
 import { curl, scp, sshKeygen } from './deploy-host.ts';
 import { ETC, HOME, SOURCES } from '../engine/deployed.ts';
 import { Files } from './files.ts';
@@ -133,7 +134,7 @@ export class Shell {
         const state = host.state();
         // A machine that nobody knows: it answers to ping, and lets nobody in.
         if (state.deployment?.strangers.includes(address)) return protocol === 'icmp' ? 'answer' : 'refused';
-        if (cloudHolds(state, address)) return protocol === 'icmp' ? 'answer' : 'refused';
+        if (cloudHolds(state, address)) return protocol === 'icmp' || frontendAt(state, address, port ?? 0) ? 'answer' : 'refused';
         const compute = state.hosts.find((h) => find(h.name) && hostAddress(state, h) === address);
         if (!compute) return reach(state, address, protocol, port);
         if (!isUp(compute, now())) return 'lost';
@@ -205,7 +206,7 @@ export class Shell {
       defineCommand('whoami', async () => out('learner\n')),
       defineCommand('uname', async (args) => (args.length === 1 && args[0] === '-m' ? out('x86_64\n') : fail('uname: only "uname -m" is simulated here.', 1))),
       ls(),
-      defineCommand('curl', curl),
+      defineCommand('curl', (args, context) => curl(args, context, host.state())),
       defineCommand('ssh-keygen', sshKeygen),
       defineCommand('openssl', (args, context) => openssl(args, context, host.state())),
       defineCommand('hostname', async () => out('deploy\n')),

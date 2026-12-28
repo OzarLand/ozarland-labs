@@ -104,6 +104,21 @@
         "prepared": { "type": "boolean", "description": "bootstrap-servers has run: Docker is there." },
         "deployed": { "type": "boolean", "description": "The cloud is there: deploy has run, and nobody opened it yet." },
         "in_service": { "type": "boolean", "description": "People use it: post-deploy has run too, and the account of the administrator is loaded." },
+        "past": {
+          "type": "array",
+          "description": "What a colleague did before the learner came, on a cloud in service. The real kolla-ansible plays it when the site is built.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "write": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Files, by their full path." },
+              "append": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Text added at the end of files." },
+              "run": { "type": "string", "pattern": "^kolla-ansible " },
+              "output": { "type": "string", "description": "The file of the home folder that keeps its output." },
+              "fails": { "type": "boolean", "description": "This command ends with an error." }
+            }
+          }
+        },
         "new_builds": { "type": "array", "items": { "$ref": "#/definitions/name" }, "description": "Images with a new build in the registry, under the same tag." },
         "certificate": {
           "type": "object",

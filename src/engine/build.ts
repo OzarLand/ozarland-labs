@@ -20,6 +20,18 @@ interface RuleDescription {
 }
 
 /** The computer of the learner, in a lab with `control_hosts`. */
+/** One thing that a colleague did on the deploy host: files, then a command of `kolla-ansible`. */
+export interface PastStep {
+  write?: Record<string, string>;
+  /** Text added at the end of files that exist. */
+  append?: Record<string, string>;
+  run?: string;
+  /** Where its output is, in the home folder. */
+  output?: string;
+  /** This command ended with an error. */
+  fails?: boolean;
+}
+
 export interface DeployHost {
   /** `empty`: an Ubuntu, and nothing else. */
   servers?: 'empty' | 'deployed';
@@ -37,6 +49,8 @@ export interface DeployHost {
   deployed?: boolean;
   /** People use the cloud: `post-deploy` ran too, and the account of the administrator is loaded. */
   in_service?: boolean;
+  /** What a colleague did since, with the files by their full path. */
+  past?: PastStep[];
   /** Images with a new build in the registry, such as `glance-api`. */
   new_builds?: string[];
   /** The services answer in HTTPS, with a certificate that ends in some days. The next one is in `~/new-certificate`. */

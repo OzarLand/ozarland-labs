@@ -1,0 +1,124 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 39
+title: The change that does not arrive
+summary: Two settings, two runs without an error, and nothing has changed. Follow each setting from the deploy host to the service, and find where it stopped.
+level: advanced
+minutes: 25
+releases: ["2026.1"]
+cloud: island
+changes:
+  deploy_host:
+    past:
+      - append:
+          /etc/kolla/globals.yml: |
+            # Jo wants the dashboard on this port. Ilyan
+            horizon_port: "8088"
+        run: kolla-ansible reconfigure -i multinode -t horizon
+        output: run-dashboard.txt
+      - write:
+          /etc/kolla/config/nova-compute.conf: |
+            # Jo wants 4 GB for the compute servers themselves. Ilyan
+            [DEFAULT]
+            reserved_host_memory_mb = 4096
+        run: kolla-ansible reconfigure -i multinode -t nova
+        output: run-memory.txt
+
+objectives:
+  - id: changed
+    text: "`run-dashboard.txt` says `changed` for `horizon.cfg`, and `failed=0`. What do you know?"
+    question:
+      choices:
+        - text: "A file was written on `control-1`. Nothing says that a service has read it"
+          correct: true
+          why: "`changed` speaks of the task, and this task writes a file. HAProxy reads its files when it starts. It has not started since."
+        - text: "HAProxy uses the new port"
+          why: "Ask it: `ssh control-1 docker exec haproxy cat /etc/haproxy/services.d/horizon.cfg` shows the file that it runs with."
+        - text: "Horizon has restarted with the new port"
+          why: "Horizon does not know this port: it listens on 8080, behind HAProxy. `horizon_port` is the port of the door, and the door is HAProxy."
+      shown_by: "ssh control-1 grep bind /etc/kolla/haproxy/services.d/horizon.cfg; ssh control-1 docker exec haproxy grep bind /etc/haproxy/services.d/horizon.cfg"
+      shows: "bind 192.0.2.5:80\n"
+    hints:
+      - "Compare two files. The one that Kolla-Ansible wrote: `ssh control-1 cat /etc/kolla/haproxy/services.d/horizon.cfg`. And the one that HAProxy has read: `ssh control-1 docker exec haproxy cat /etc/haproxy/services.d/horizon.cfg`."
+
+  - id: dashboard
+    text: "The dashboard answers on port 8088 of `192.0.2.5`."
+    check: { resource: host, name: control-1, where: { dashboard_port: 8088, sick: "" } }
+    hints:
+      - "`curl -I http://192.0.2.5:8088` asks the dashboard. Who listens on the address `192.0.2.5`? HAProxy, on `control-1`."
+      - "The setting is right, and its file is on the server. HAProxy must start again to read it. The tag `horizon` does not do this. Which one does? See [labs 12](../kolla-cinder/) and 15."
+      - "`kolla-ansible reconfigure -i multinode -t loadbalancer > run.txt`. The APIs stop for some seconds, and the VMs do not notice."
+
+  - id: memory
+    text: "`nova_compute` runs with `reserved_host_memory_mb = 4096` on `compute-1` and `compute-2`, and the setting comes from the deploy host."
+    check:
+      - { resource: host, name: compute-1, where: { reserved_ram_mb: 4096, kolla_reserved_ram_mb: 4096, service: up } }
+      - { resource: host, name: compute-2, where: { reserved_ram_mb: 4096, kolla_reserved_ram_mb: 4096, service: up } }
+    hints:
+      - "Is the setting on the server? `ssh compute-1 grep reserved /etc/kolla/nova-compute/nova.conf`. No: so it stopped before, on the deploy host."
+      - "Kolla-Ansible reads only the names that it knows. `ls -R /etc/kolla/config`: is this the place that you used in [lab 10](../kolla-setting/)?"
+      - "The file belongs in the folder `nova`: `mkdir -p /etc/kolla/config/nova`, then `mv /etc/kolla/config/nova-compute.conf /etc/kolla/config/nova/`. Then `kolla-ansible reconfigure -i multinode -t nova > run.txt`, and wait half a minute."
+
+  - id: quiet
+    text: "Only what had to restart has restarted: `nova_compute` on the two compute servers, and HAProxy with ProxySQL on `control-1`."
+    keep: true
+    check:
+      - { resource: host, name: compute-1, where: { disturbed: false } }
+      - { resource: host, name: compute-2, where: { disturbed: false } }
+      - { resource: host, name: control-1, where: { touched_behind: "" } }
+    hints:
+      - "A restart cannot be undone. Use \"Start over\", and find where the change stopped before you restart anything."
+
+  - id: shop
+    text: "`shop` answers all the time."
+    keep: true
+    check: { resource: server, name: shop, where: { status: ACTIVE, interrupted: false, reachable: icmp } }
+    hints: []
+
+solution:
+  - tail -3 /etc/kolla/globals.yml
+  - ls -R /etc/kolla/config
+  - tail -6 run-dashboard.txt
+  - curl -I http://192.0.2.5:8088 || echo "nobody there"
+  - ssh control-1 grep bind /etc/kolla/haproxy/services.d/horizon.cfg
+  - ssh control-1 docker exec haproxy grep bind /etc/haproxy/services.d/horizon.cfg
+  - kolla-ansible reconfigure -i multinode -t loadbalancer > run.txt
+  - tail -6 run.txt
+  - curl -I http://192.0.2.5:8088
+  - ssh compute-1 grep reserved /etc/kolla/nova-compute/nova.conf || echo "not on the server"
+  - mkdir -p /etc/kolla/config/nova
+  - mv /etc/kolla/config/nova-compute.conf /etc/kolla/config/nova/
+  - kolla-ansible reconfigure -i multinode -t nova > run.txt
+  - grep -A3 HANDLER run.txt
+  - ssh compute-1 docker exec nova_compute grep reserved /etc/nova/nova.conf
+  - sleep 30
+  - openstack compute service list
+  - ping -c 2 203.0.113.150
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: the same commands run again
+    commands:
+      - kolla-ansible reconfigure -i multinode -t horizon
+      - kolla-ansible reconfigure -i multinode -t nova
+    open: [changed, dashboard, memory]
+  - name: HAProxy restarts, and the other file stays in its place
+    commands:
+      - kolla-ansible reconfigure -i multinode -t loadbalancer
+      - kolla-ansible reconfigure -i multinode -t nova
+    open: [changed, memory]
+  - name: the file is changed by hand on the servers
+    commands:
+      - for h in compute-1 compute-2; do ssh $h "sed -i 's/^\[DEFAULT\]/[DEFAULT]\nreserved_host_memory_mb = 4096/' /etc/kolla/nova-compute/nova.conf"; done
+      - for h in compute-1 compute-2; do ssh $h systemctl restart kolla-nova_compute-container.service; done
+      - sleep 30
+    open: [changed, dashboard, memory]
+  - name: Horizon restarts, and the door stays the same
+    commands:
+      - ssh control-1 docker restart horizon
+    open: [changed, dashboard, memory, quiet]
+
+learn_more:
+  - { title: "The configuration of the services, in Kolla-Ansible", url: "https://docs.openstack.org/kolla-ansible/2026.1/admin/advanced-configuration.html" }
+  - { title: "Reconfigure Nova: what restarts, and where", url: "https://academy.ozarland.com/day2/2026.1/operations/reconfigure-nova/" }
