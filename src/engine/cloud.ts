@@ -73,10 +73,11 @@ export class Cloud {
 
   /** A cloud that Kolla-Ansible deployed: each service has its own port, behind one address. */
   private handleAt(places: Partial<Record<Service, string>>, method: string, url: string, headers: Record<string, string>, body: string | null): ApiResponse {
-    const { origin, hostname, port, pathname, search } = new URL(url);
+    const { origin, protocol, hostname, port, pathname, search } = new URL(url);
     const service = Object.entries(places).find(([, place]) => place === origin)?.[0];
     if (!service || !isServed(this.state, service as Service)) {
-      const text = `HTTPConnectionPool(host='${hostname}', port=${port || 80}): Max retries exceeded with url: ${pathname} (Caused by NewConnectionError('Failed to establish a new connection: [Errno 111] Connection refused'))`;
+      const secure = protocol === 'https:';
+      const text = `HTTP${secure ? 'S' : ''}ConnectionPool(host='${hostname}', port=${port || (secure ? 443 : 80)}): Max retries exceeded with url: ${pathname} (Caused by NewConnectionError('Failed to establish a new connection: [Errno 111] Connection refused'))`;
       return { status: 0, headers: {}, body: text };
     }
     const answer = this.answer(method, new URL(`${CLOUD_URL}/${service}${pathname}${search}`), headers, body);

@@ -1,0 +1,102 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 36
+title: The certificate ends in five days
+summary: The cloud answers in HTTPS, and its certificate ends soon. Put the new one in place, and look at the one that is served.
+level: intermediate
+minutes: 20
+releases: ["2026.1"]
+cloud: island
+changes:
+  deploy_host:
+    certificate: { days_left: 5 }
+    globals:
+      kolla_enable_tls_internal: "yes"
+      # The authority of the island is not one that the containers know.
+      kolla_copy_ca_into_containers: "yes"
+      openstack_cacert: /etc/ssl/certs/ca-certificates.crt
+      database_enable_tls_internal: "no"
+    files:
+      new-certificate/README.txt: |
+        Here is the new certificate of the cloud, for one year.
+
+        - cloud.crt: the certificate. Everybody may see it.
+        - cloud.key: its key. Show it to nobody.
+
+        The name and the authority are the same as before.
+        Linh, for the authority of the island
+
+objectives:
+  - id: files
+    text: "The two files that Kolla-Ansible reads hold the new certificate, and its key."
+    check: { resource: deploy, name: deploy, where: { external_pem: renewed, internal_pem: renewed } }
+    hints:
+      - "The files are `haproxy.pem` and `haproxy-internal.pem`, in `/etc/kolla/certificates/`. Look at one: `cat /etc/kolla/certificates/haproxy.pem`. How many blocks does it have?"
+      - "`cat` with two names writes one after the other: `cat new-certificate/cloud.crt new-certificate/cloud.key > /etc/kolla/certificates/haproxy.pem`. Then the same for `haproxy-internal.pem`."
+
+  - id: which
+    text: "A colleague changes only `haproxy.pem`, and runs `reconfigure`. It ends well. Which certificate do the clients receive on `192.0.2.5`, port 5000?"
+    question:
+      choices:
+        - text: "The old one: the services are behind `haproxy-internal.pem`"
+          correct: true
+          why: "This cloud has one address, the internal one. HAProxy uses `haproxy-internal.pem` on it. The run was right, and it changed nothing that a client sees. This is why you look at what is served."
+        - text: "The new one: `haproxy.pem` is the file of HAProxy"
+          why: "HAProxy has two files. `haproxy.pem` is for an external address, and this cloud has none of its own. Its name misleads many people."
+        - text: "None: HAProxy refuses to start with two different certificates"
+          why: "Two different certificates are normal: a cloud with two addresses often has one for each. HAProxy stops when a file is broken, for example without its key."
+      shown_by: "ssh control-1 grep crt /etc/kolla/haproxy/services.d/keystone.cfg"
+      shows: haproxy-internal.pem
+    hints:
+      - "Ask HAProxy: each service has a file in `/etc/kolla/haproxy/services.d/` on `control-1`. Read `keystone.cfg`, and look for `crt`."
+
+  - id: served
+    text: "The cloud serves the new certificate."
+    check: { resource: host, name: control-1, where: { certificate: renewed, sick: "" } }
+    hints:
+      - "The files are on the deploy host. HAProxy runs on `control-1`. Which command brings one to the other? `kolla-ansible reconfigure -i multinode -t loadbalancer`."
+      - "The run went well, and the old date is still there? You may have used another tag. With `-t horizon` or `-t keystone`, nobody touches HAProxy."
+      - "`Timeout when waiting for 192.0.2.13:61313`, and nothing answers: HAProxy did not start. Is the key in both files, after the certificate? Put it there, and run the same command again."
+
+  - id: vms
+    text: "`shop` answers all the time."
+    keep: true
+    check: { resource: server, name: shop, where: { status: ACTIVE, interrupted: false, reachable: icmp } }
+    hints: []
+
+solution:
+  - date
+  - openssl s_client -connect 192.0.2.5:5000 </dev/null 2>/dev/null | openssl x509 -noout -enddate
+  - cat new-certificate/README.txt
+  - openssl x509 -noout -subject -enddate -in new-certificate/cloud.crt
+  - cat new-certificate/cloud.crt new-certificate/cloud.key > /etc/kolla/certificates/haproxy.pem
+  - cp /etc/kolla/certificates/haproxy.pem /etc/kolla/certificates/haproxy-internal.pem
+  - ssh control-1 grep crt /etc/kolla/haproxy/services.d/keystone.cfg
+  - kolla-ansible reconfigure -i multinode -t loadbalancer > run.txt
+  - tail -6 run.txt
+  - openssl s_client -connect 192.0.2.5:5000 </dev/null 2>/dev/null | openssl x509 -noout -enddate
+  - openstack server list
+  - ping -c 2 203.0.113.150
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: one file out of two has changed
+    commands:
+      - cat new-certificate/cloud.crt new-certificate/cloud.key > /etc/kolla/certificates/haproxy.pem
+      - kolla-ansible reconfigure -i multinode -t loadbalancer
+    open: [files, which, served]
+  - name: the run has another tag
+    commands:
+      - cat new-certificate/cloud.crt new-certificate/cloud.key | tee /etc/kolla/certificates/haproxy.pem > /etc/kolla/certificates/haproxy-internal.pem
+      - kolla-ansible reconfigure -i multinode -t horizon
+    open: [which, served]
+  - name: the key is missing
+    commands:
+      - cat new-certificate/cloud.crt | tee /etc/kolla/certificates/haproxy.pem > /etc/kolla/certificates/haproxy-internal.pem
+      - kolla-ansible reconfigure -i multinode -t loadbalancer || true
+    open: [files, which, served]
+
+learn_more:
+  - { title: "TLS on the internal and external endpoints", url: "https://academy.ozarland.com/deploy/configuration/tls-on-internal-and-external-endpoints/" }
+  - { title: "TLS, in Kolla-Ansible", url: "https://docs.openstack.org/kolla-ansible/2026.1/admin/tls.html" }

@@ -30,6 +30,7 @@ parts:
       - { number: 12, lab: kolla-cinder }
       - { number: 13, lab: kolla-image }
       - { number: 14, lab: kolla-backup }
+      - { number: 15, lab: kolla-certificate }
       - { number: 16, lab: kolla-add-compute }
       - { number: 17, lab: kolla-remove-compute }
   - title: When it breaks
