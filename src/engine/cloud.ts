@@ -10,7 +10,14 @@ import { identity } from './identity.ts';
 import { image } from './image.ts';
 import { compute, settleServers } from './compute.ts';
 import { network } from './network.ts';
-import type { CloudState } from './types.ts';
+import type { CloudState, Project, User } from './types.ts';
+
+/** Who sends the request. */
+export interface Caller {
+  user: User;
+  project: Project;
+  admin: boolean;
+}
 
 const SERVICES: Record<Service, (cloud: Cloud, req: ApiRequest) => ApiResponse> = {
   identity,
@@ -70,10 +77,14 @@ export class Cloud {
   }
 
   /** Every service but the sign-in page asks for a token. */
-  requireToken(req: ApiRequest): void {
-    const token = req.headers['x-auth-token'];
-    if (!token || !this.state.tokens.includes(token)) {
-      throw new ApiError(401, 'unauthorized', 'The request you have made requires authentication.');
-    }
+  requireToken(req: ApiRequest): Caller {
+    const token = this.state.tokens.find((t) => t.id === req.headers['x-auth-token']);
+    const user = token && this.state.users.find((u) => u.id === token.user_id);
+    if (!user) throw new ApiError(401, 'unauthorized', 'The request you have made requires authentication.');
+    return { user, project: this.projectOf(user), admin: user.admin };
+  }
+
+  projectOf(user: User): Project {
+    return this.state.projects.find((p) => p.id === user.project_id)!;
   }
 }

@@ -9,17 +9,23 @@
     "release": { "type": "string", "pattern": "^20\\d\\d\\.[12]$" },
     "project": { "$ref": "#/definitions/name" },
     "user": { "$ref": "#/definitions/name" },
+    "admin": { "type": "boolean", "description": "The learner also gets the account of the administrator." },
     "quota": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["instances", "cores", "ram", "key_pairs", "networks", "subnets"],
+      "required": ["instances", "cores", "ram", "key_pairs", "networks", "subnets", "routers", "floating_ips", "security_groups", "security_group_rules", "ports"],
       "properties": {
         "instances": { "type": "integer" },
         "cores": { "type": "integer" },
         "ram": { "type": "integer" },
         "key_pairs": { "type": "integer" },
         "networks": { "type": "integer" },
-        "subnets": { "type": "integer" }
+        "subnets": { "type": "integer" },
+        "routers": { "type": "integer" },
+        "floating_ips": { "type": "integer" },
+        "security_groups": { "type": "integer" },
+        "security_group_rules": { "type": "integer" },
+        "ports": { "type": "integer" }
       }
     },
     "hosts": {
@@ -33,7 +39,8 @@
           "name": { "$ref": "#/definitions/name" },
           "vcpus": { "$ref": "#/definitions/size" },
           "ram_mb": { "$ref": "#/definitions/size" },
-          "disk_gb": { "$ref": "#/definitions/size" }
+          "disk_gb": { "$ref": "#/definitions/size" },
+          "disabled": { "type": "string", "description": "Takes the host out of the scheduler, for this reason." }
         }
       }
     },
@@ -98,17 +105,86 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["name", "external", "networks"],
+        "required": ["name", "external", "address", "networks"],
         "properties": {
           "name": { "$ref": "#/definitions/name" },
-          "external": { "type": "string" },
-          "networks": { "type": "array", "items": { "type": "string" } }
+          "external": { "$ref": "#/definitions/name" },
+          "address": { "$ref": "#/definitions/address" },
+          "networks": { "type": "array", "items": { "$ref": "#/definitions/name" } }
+        }
+      }
+    },
+    "security_groups": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "rules"],
+        "properties": {
+          "name": { "$ref": "#/definitions/name" },
+          "description": { "type": "string" },
+          "rules": {
+            "type": "array",
+            "description": "What is let in. Everything is let out.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "protocol": { "enum": ["icmp", "tcp", "udp"] },
+                "ports": { "type": "array", "minItems": 1, "maxItems": 2, "items": { "$ref": "#/definitions/size" } },
+                "from": { "type": "string", "pattern": "^[0-9.]+/\\d+$" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "keypairs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "public_key"],
+        "properties": { "name": { "$ref": "#/definitions/name" }, "public_key": { "type": "string" } }
+      }
+    },
+    "servers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "image", "flavor", "network", "status"],
+        "properties": {
+          "name": { "$ref": "#/definitions/name" },
+          "image": { "$ref": "#/definitions/name" },
+          "flavor": { "$ref": "#/definitions/name" },
+          "network": { "$ref": "#/definitions/name" },
+          "address": { "$ref": "#/definitions/address" },
+          "status": { "enum": ["ACTIVE", "SHUTOFF", "ERROR"] },
+          "fault": { "type": "string" },
+          "host": { "$ref": "#/definitions/name" },
+          "key": { "$ref": "#/definitions/name" },
+          "security_groups": { "type": "array", "items": { "$ref": "#/definitions/name" } }
+        }
+      }
+    },
+    "floating_ips": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["address", "network"],
+        "properties": {
+          "address": { "$ref": "#/definitions/address" },
+          "network": { "$ref": "#/definitions/name" },
+          "server": { "$ref": "#/definitions/name" }
         }
       }
     }
   },
   "definitions": {
     "name": { "type": "string", "pattern": "^[A-Za-z0-9._-]+$" },
+    "address": { "type": "string", "pattern": "^\\d+(\\.\\d+){3}$" },
     "size": { "type": "integer", "minimum": 1 }
   }
 }

@@ -1,6 +1,16 @@
 /** Turns the short description of a cloud (`clouds/*.yaml`) into the full state the engine plays. */
-import { stableHex, stableId } from './ids.ts';
-import type { CloudState, SecurityGroupRule } from './types.ts';
+import { fingerprint } from './compute.ts';
+import { stableHex, stableId, stableMac } from './ids.ts';
+import { ROUTER_GATEWAY, ROUTER_INTERFACE } from './network.ts';
+import type { CloudState, Port, SecurityGroupRule, Server } from './types.ts';
+
+interface RuleDescription {
+  /** Without a protocol, everything is let in. */
+  protocol?: 'icmp' | 'tcp' | 'udp';
+  /** One port, or two: the first and the last. */
+  ports?: [number, number?];
+  from?: string;
+}
 
 /** What a file of `clouds/` holds. Its shape is checked by `schemas/cloud.schema.json`. */
 export interface CloudDescription {
@@ -8,8 +18,10 @@ export interface CloudDescription {
   release: string;
   project: string;
   user: string;
+  /** The learner also gets the account of the administrator. */
+  admin?: boolean;
   quota: CloudState['quota'];
-  hosts: { name: string; vcpus: number; ram_mb: number; disk_gb: number }[];
+  hosts: { name: string; vcpus: number; ram_mb: number; disk_gb: number; disabled?: string }[];
   flavors: { name: string; id: string; vcpus: number; ram_mb: number; disk_gb: number }[];
   images: {
     name: string;
@@ -21,36 +33,71 @@ export interface CloudDescription {
     login?: string;
   }[];
   networks: { name: string; external?: boolean; subnet: { name: string; cidr: string; dns?: string[] } }[];
-  routers?: { name: string; external: string; networks: string[] }[];
+  /** `address` is the one the router takes on the external network. */
+  routers?: { name: string; external: string; address: string; networks: string[] }[];
+  /** The group `default` always exists, as in any project. */
+  security_groups?: { name: string; description?: string; rules: RuleDescription[] }[];
+  keypairs?: { name: string; public_key: string }[];
+  servers?: {
+    name: string;
+    image: string;
+    flavor: string;
+    status: 'ACTIVE' | 'SHUTOFF' | 'ERROR';
+    /** Reason of the error. */
+    fault?: string;
+    host?: string;
+    network: string;
+    address?: string;
+    key?: string;
+    security_groups?: string[];
+  }[];
+  floating_ips?: { address: string; network: string; server?: string }[];
+}
+
+/** Some fields of a description, down to some fields of the items of its lists. */
+export type CloudChanges = {
+  [K in keyof CloudDescription]?: NonNullable<CloudDescription[K]> extends (infer T)[] ? Partial<T>[] : CloudDescription[K];
+};
+
+/** In a list, an item is recognised by its name, or by its address when it has none. An unknown one is added. */
+export function changeCloud(base: CloudDescription, changes: CloudChanges = {}): CloudDescription {
+  const result: Record<string, unknown> = { ...base };
+  const key = (item: any) => item.name ?? item.address;
+  for (const [field, value] of Object.entries(changes)) {
+    if (!Array.isArray(value)) {
+      result[field] = value;
+      continue;
+    }
+    const items = [...((result[field] as object[] | undefined) ?? [])];
+    for (const change of value) {
+      const at = items.findIndex((item) => key(item) === key(change));
+      if (at < 0) items.push(change);
+      else items[at] = { ...items[at], ...change };
+    }
+    result[field] = items;
+  }
+  return result as unknown as CloudDescription;
 }
 
 const MIB = 1024 ** 2;
+const CREATED_AT = '2026-04-01T08:00:00Z';
 
-/** Password of the fictional user. It opens nothing but the simulation. */
+/** Passwords of the fictional users. They open nothing but the simulation. */
 export const LAB_PASSWORD = 'lab';
 
 export function buildCloud(d: CloudDescription): CloudState {
-  const created_at = '2026-04-01T08:00:00Z';
+  const created_at = CREATED_AT;
   const project = { id: stableHex(`project ${d.project}`), name: d.project };
-  const admin = stableHex('project admin');
-  const owner = (external?: boolean) => (external ? admin : project.id);
+  const admins = { id: stableHex('project admin'), name: 'admin' };
+  const user = { id: stableHex(`user ${d.user}`), name: d.user, password: LAB_PASSWORD, project_id: project.id, admin: false };
+  const administrator = { id: stableHex('user admin'), name: 'admin', password: LAB_PASSWORD, project_id: admins.id, admin: true };
+  const owner = (external?: boolean) => (external ? admins.id : project.id);
   const subnetId = (network: string) => stableId(`subnet of ${network}`);
   const networkId = (network: string) => stableId(`network ${network}`);
-  const groupId = stableId('security group default');
-  const rule = (direction: 'ingress' | 'egress', ethertype: 'IPv4' | 'IPv6'): SecurityGroupRule => ({
-    id: stableId(`rule ${direction} ${ethertype}`),
-    direction,
-    ethertype,
-    protocol: null,
-    port_range_min: null,
-    port_range_max: null,
-    remote_ip_prefix: null,
-    remote_group_id: direction === 'ingress' ? groupId : null,
-  });
-  return {
+  const state: CloudState = {
     release: d.release,
-    project,
-    user: { id: stableHex(`user ${d.user}`), name: d.user, password: LAB_PASSWORD },
+    projects: [project, admins],
+    users: d.admin ? [user, administrator] : [user],
     quota: { ...d.quota },
     clock_shift: 0,
     tokens: [],
@@ -92,24 +139,176 @@ export function buildCloud(d: CloudDescription): CloudState {
     routers: (d.routers ?? []).map((r) => ({
       id: stableId(`router ${r.name}`),
       name: r.name,
+      description: '',
+      admin_state_up: true,
       external_network_id: networkId(r.external),
-      subnet_ids: r.networks.map(subnetId),
       project_id: project.id,
       created_at,
     })),
     ports: [],
-    security_groups: [
-      {
-        id: groupId,
-        name: 'default',
-        description: 'Default security group',
-        project_id: project.id,
-        created_at,
-        rules: [rule('egress', 'IPv4'), rule('egress', 'IPv6'), rule('ingress', 'IPv4'), rule('ingress', 'IPv6')],
-      },
-    ],
-    keypairs: [],
+    floating_ips: [],
+    security_groups: [defaultGroup(project.id), defaultGroup(admins.id)],
+    keypairs: (d.keypairs ?? []).map((k) => ({
+      ...k,
+      fingerprint: fingerprint(k.public_key),
+      type: 'ssh',
+      user_id: user.id,
+      created_at,
+    })),
     servers: [],
-    hosts: d.hosts.map((h) => ({ name: h.name, vcpus: h.vcpus, ram: h.ram_mb, disk: h.disk_gb, enabled: true })),
+    hosts: d.hosts.map((h) => ({
+      name: h.name,
+      vcpus: h.vcpus,
+      ram: h.ram_mb,
+      disk: h.disk_gb,
+      enabled: h.disabled === undefined,
+      disabled_reason: h.disabled ?? null,
+    })),
   };
+
+  for (const g of d.security_groups ?? []) {
+    state.security_groups.push({
+      id: stableId(`security group ${g.name}`),
+      name: g.name,
+      description: g.description ?? '',
+      project_id: project.id,
+      created_at,
+      rules: [
+        rule(`${g.name} out 4`, { direction: 'egress' }),
+        rule(`${g.name} out 6`, { direction: 'egress', ethertype: 'IPv6' }),
+        ...g.rules.map((r) =>
+          rule(`${g.name} ${JSON.stringify(r)}`, {
+            protocol: r.protocol ?? null,
+            port_range_min: r.ports?.[0] ?? null,
+            port_range_max: r.ports?.[1] ?? r.ports?.[0] ?? null,
+            remote_ip_prefix: r.from ?? '0.0.0.0/0',
+          }),
+        ),
+      ],
+    });
+  }
+
+  const addPort = (seed: string, network: string, ip_address: string, over: Partial<Port>) => {
+    const id = stableId(`port ${seed}`);
+    state.ports.push({
+      id,
+      name: '',
+      network_id: networkId(network),
+      mac_address: stableMac(seed),
+      fixed_ips: [{ subnet_id: subnetId(network), ip_address }],
+      device_id: '',
+      device_owner: '',
+      status: 'ACTIVE',
+      security_group_ids: [],
+      project_id: project.id,
+      created_at,
+      ...over,
+    });
+  };
+  for (const r of d.routers ?? []) {
+    const device_id = stableId(`router ${r.name}`);
+    addPort(`${r.name} out`, r.external, r.address, { device_id, device_owner: ROUTER_GATEWAY, project_id: '' });
+    for (const name of r.networks) {
+      const { gateway_ip } = state.subnets.find((s) => s.id === subnetId(name))!;
+      addPort(`${r.name} ${name}`, name, gateway_ip!, { device_id, device_owner: ROUTER_INTERFACE });
+    }
+  }
+
+  const at = Date.parse(created_at);
+  for (const s of d.servers ?? []) {
+    const id = stableId(`server ${s.name}`);
+    const groups = s.security_groups ?? ['default'];
+    const failed = s.status === 'ERROR';
+    const server: Server = {
+      id,
+      name: s.name,
+      project_id: project.id,
+      user_id: user.id,
+      image_id: stableId(`image ${s.image}`),
+      flavor_id: d.flavors.find((f) => f.name === s.flavor)!.id,
+      key_name: s.key ?? null,
+      security_groups: groups,
+      network_ids: [networkId(s.network)],
+      vm_state: { ACTIVE: 'active', SHUTOFF: 'stopped', ERROR: 'error' }[s.status] as Server['vm_state'],
+      task: null,
+      host: failed ? null : (s.host ?? d.hosts[0]!.name),
+      fault: failed ? { code: 500, message: s.fault ?? '', created: created_at } : null,
+      created_at: at,
+      updated_at: at,
+      launched_at: failed ? null : at,
+      metadata: {},
+      actions: [
+        {
+          request_id: `req-${stableId(`request ${s.name}`)}`,
+          action: 'create',
+          start_time: at,
+          updated_at: at,
+          message: failed ? 'Error' : null,
+        },
+      ],
+    };
+    if (s.status === 'SHUTOFF') {
+      server.actions.push({
+        request_id: `req-${stableId(`stop ${s.name}`)}`,
+        action: 'stop',
+        start_time: at + 3_600_000,
+        updated_at: at + 3_604_000,
+        message: null,
+      });
+      server.updated_at = at + 3_604_000;
+    }
+    state.servers.push(server);
+    if (failed) continue;
+    addPort(s.name, s.network, s.address!, {
+      device_id: id,
+      device_owner: 'compute:nova',
+      status: s.status === 'ACTIVE' ? 'ACTIVE' : 'DOWN',
+      security_group_ids: state.security_groups
+        .filter((g) => g.project_id === project.id && groups.includes(g.name))
+        .map((g) => g.id),
+    });
+  }
+
+  for (const f of d.floating_ips ?? []) {
+    const port = f.server ? state.ports.find((p) => p.id === stableId(`port ${f.server}`))! : null;
+    const router = d.routers?.find((r) => r.external === f.network && r.networks.some((n) => networkId(n) === port?.network_id));
+    state.floating_ips.push({
+      id: stableId(`floating ip ${f.address}`),
+      address: f.address,
+      network_id: networkId(f.network),
+      port_id: port?.id ?? null,
+      fixed_ip: port?.fixed_ips[0]?.ip_address ?? null,
+      router_id: port && router ? stableId(`router ${router.name}`) : null,
+      description: '',
+      project_id: project.id,
+      created_at,
+    });
+  }
+  return state;
+}
+
+function rule(seed: string, over: Partial<SecurityGroupRule>): SecurityGroupRule {
+  return {
+    id: stableId(`rule ${seed}`),
+    direction: 'ingress',
+    ethertype: 'IPv4',
+    protocol: null,
+    port_range_min: null,
+    port_range_max: null,
+    remote_ip_prefix: null,
+    remote_group_id: null,
+    description: '',
+    created_at: CREATED_AT,
+    ...over,
+  };
+}
+
+/** Lets everything out, and lets in only the VMs of the same group. */
+function defaultGroup(project_id: string) {
+  const id = stableId(`security group default ${project_id}`);
+  const rules = (['IPv4', 'IPv6'] as const).flatMap((ethertype) => [
+    rule(`${id} out ${ethertype}`, { direction: 'egress', ethertype }),
+    rule(`${id} in ${ethertype}`, { ethertype, remote_group_id: id }),
+  ]);
+  return { id, name: 'default', description: 'Default security group', project_id, created_at: CREATED_AT, rules };
 }

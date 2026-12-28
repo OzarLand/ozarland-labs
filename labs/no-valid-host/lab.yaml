@@ -1,0 +1,132 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 6
+title: No valid host was found
+summary: The cloud refuses to start a VM and gives a short reason. Find what it means here, then repair.
+level: intermediate
+minutes: 20
+releases: ["2026.1"]
+cloud: small-cloud
+changes:
+  title: The shop's cloud
+  admin: true
+  servers:
+    - { name: shop, image: ubuntu-24.04, flavor: m1.small, network: private, address: 10.0.0.11, host: compute-1, status: ACTIVE }
+    - { name: db, image: ubuntu-24.04, flavor: m1.medium, network: private, address: 10.0.0.20, host: compute-1, status: ACTIVE }
+    - { name: report, image: ubuntu-24.04, flavor: m1.large, network: private, status: ERROR, fault: "No valid host was found. " }
+
+objectives:
+  - id: report
+    text: "A VM named `report` is `ACTIVE`, with at least 8 GB of memory."
+    check:
+      resource: server
+      name: report
+      where: { status: ACTIVE, networks: private }
+      at_least: { ram_mb: 8192 }
+    hints:
+      - "Read the reason first: `openstack server show report -c status -c flavor -c fault`. The cloud looked for a compute host for this flavor, and none was suitable."
+      - "The compute hosts belong to the administrator. `source admin-openrc` gives you that account, `source openrc` brings yours back. Are the hosts in service? `openstack compute service list`"
+      - "Is there room? `openstack --os-compute-api-version 2.87 hypervisor list --long` shows the memory of each host, and what is used. `openstack server list --all-projects --long` shows who uses it. Compare with the flavor of `report`: `openstack flavor list`."
+      - "Repairing the cause does not repair the VM. Back in your account, delete `report` and create it again: `openstack server create --image ubuntu-24.04 --flavor m1.large --network private --wait report`"
+
+  - id: keep-shop
+    text: "`shop` still runs."
+    keep: true
+    check: { resource: server, name: shop, where: { status: ACTIVE } }
+    hints: []
+
+  - id: keep-db
+    text: "`db` still runs."
+    keep: true
+    check: { resource: server, name: db, where: { status: ACTIVE } }
+    hints: []
+
+causes:
+  - id: flavor
+    label: The flavor is bigger than any host
+    changes:
+      servers:
+        - { name: report, flavor: m1.xlarge }
+    explain: |
+      1. `openstack server show report -c flavor` says `m1.xlarge`: 16384 MB of memory.
+      2. `openstack --os-compute-api-version 2.87 hypervisor list --long`, as the administrator, shows hosts of 16384 MB.
+         It looks just enough, but the column `Memory MB Used` is never zero, even on an empty host: Nova keeps some
+         memory for the host itself. A VM as big as the host never fits.
+
+      **The lesson:** "no valid host" does not mean that the cloud is full. It means that no **single** host can take
+      **this** VM. A VM cannot be cut in two.
+    solution:
+      - openstack server delete --wait report
+      - openstack server create --image ubuntu-24.04 --flavor m1.large --network private --wait report
+
+  - id: disabled
+    label: The compute hosts are out of service
+    changes:
+      hosts:
+        - { name: compute-1, disabled: "Kernel update on Friday. Finished." }
+        - { name: compute-2, disabled: "Kernel update on Friday. Finished." }
+    explain: |
+      1. The flavor of `report` is reasonable and the hosts have room.
+      2. `openstack compute service list --long`, as the administrator, shows both hosts as `disabled`, with a reason: a
+         kernel update that is finished. Someone forgot to put them back in service.
+
+      `disabled` and `down` are two different things. `State` says if the service is alive. `Status` says if new VMs may go
+      there. That is why `shop` and `db` never stopped.
+
+      **The lesson:** read the reason before you enable a host again. If it says "disk failing", leave it disabled.
+    solution:
+      - source admin-openrc
+      - openstack compute service list --long
+      - openstack compute service set --enable compute-1 nova-compute
+      - openstack compute service set --enable compute-2 nova-compute
+      - source openrc
+      - openstack server delete --wait report
+      - openstack server create --image ubuntu-24.04 --flavor m1.large --network private --wait report
+
+  - id: full
+    label: Forgotten VMs fill the hosts
+    changes:
+      servers:
+        - { name: test-old-1, image: ubuntu-24.04, flavor: m1.medium, network: private, address: 10.0.0.31, host: compute-1, status: ACTIVE }
+        - { name: test-old-2, image: ubuntu-24.04, flavor: m1.large, network: private, address: 10.0.0.32, host: compute-2, status: SHUTOFF }
+    explain: |
+      1. Both hosts are in service, but `openstack --os-compute-api-version 2.87 hypervisor list --long` shows little
+         memory left on each: less than the 8192 MB that `report` needs.
+      2. `openstack server list --all-projects --long` shows who uses it. Two VMs are called `test-old`.
+
+      One of them is stopped. **A stopped VM keeps its place**: Nova counts its memory as used, because it may start again
+      at any time.
+
+      **The lesson:** a cloud fills up with things that nobody remembers. On a real one, ask the owner before you delete.
+      The name of a VM is a clue, not a permission.
+    solution:
+      - openstack server delete --wait test-old-1 test-old-2
+      - openstack server delete --wait report
+      - openstack server create --image ubuntu-24.04 --flavor m1.large --network private --wait report
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: the VM is created again without a repair
+    cause: disabled
+    commands:
+      - openstack server delete --wait report
+      - openstack server create --image ubuntu-24.04 --flavor m1.large --network private --wait report || true
+    open: [report]
+  - name: the VM is too small for the need
+    cause: flavor
+    commands:
+      - openstack server delete --wait report
+      - openstack server create --image ubuntu-24.04 --flavor m1.medium --network private --wait report
+    open: [report]
+  - name: the room is taken from the shop
+    cause: full
+    commands:
+      - openstack server delete --wait db report
+      - openstack server create --image ubuntu-24.04 --flavor m1.large --network private --wait report
+    open: [keep-db]
+
+learn_more:
+  - { title: "No valid host was found, although capacity exists", url: "https://academy.ozarland.com/runbooks/scheduling/no-valid-host-with-free-capacity/" }
+  - { title: "A compute service is disabled or forced down", url: "https://academy.ozarland.com/runbooks/scheduling/compute-service-disabled-or-forced-down/" }
+  - { title: "The scheduling error messages, one by one", url: "https://academy.ozarland.com/runbooks/logs/error-messages-scheduling/" }

@@ -64,6 +64,9 @@ requests.Session.get_adapter = lambda self, url, _adapter=LabAdapter(): _adapter
 sys.argv = ["openstack"]  # the client takes its own name from here
 from openstackclient import shell  # noqa: E402
 
+from openstackclient.common.clientmanager import ClientManager  # noqa: E402
+from osc_lib.clientmanager import ClientCache  # noqa: E402
+
 BASE_ENV = dict(os.environ)
 
 
@@ -106,9 +109,19 @@ def _write_files(home, wanted):
         target.write_text(text)
 
 
+def _forget_connections():
+    """The client keeps its connections, so its account, until its process ends. Here each command is a new one."""
+    for owner in ClientManager.__mro__:
+        for name, value in vars(owner).items():
+            # The volume client can only be made once in a process. This cloud has no volumes: it can stay.
+            if isinstance(value, ClientCache) and name != "volume":
+                value._handle = None
+
+
 def run(request):
     """Runs one command line. The learner's files come in with it and go out with its result."""
     request = json.loads(request)
+    _forget_connections()
     os.environ.clear()
     os.environ.update(BASE_ENV)
     os.environ.update(request["env"])

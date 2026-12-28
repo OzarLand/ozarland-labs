@@ -58,7 +58,7 @@ jobs:
       - name: Build the site
         run: npm run build
 
-      - name: Play the first lab in Chrome, on a computer screen and on a phone screen
+      - name: Play labs in Chrome, on a computer screen and on a phone screen
         run: |
           npm run test:browser -- desktop
           npm run test:browser -- phone

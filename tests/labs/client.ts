@@ -4,8 +4,8 @@ import { loadPyodide } from 'pyodide';
 import { buildCloud } from '../../src/engine/build.ts';
 import type { CloudDescription } from '../../src/engine/build.ts';
 import { Cloud } from '../../src/engine/cloud.ts';
-import { OpenStackClient, openrc } from '../../src/client/runtime.ts';
-import { Shell } from '../../src/shell/shell.ts';
+import { OpenStackClient, openrc, openrcFiles } from '../../src/client/runtime.ts';
+import { HOME, Shell } from '../../src/shell/shell.ts';
 
 const file = (path: string) => new URL(`../../${path}`, import.meta.url);
 
@@ -21,12 +21,13 @@ export async function startClient(description: CloudDescription) {
   );
   return {
     /** A new cloud and a new shell, as when the learner starts over. */
-    fresh() {
-      const cloud = new Cloud(buildCloud(description));
+    fresh(changed = description) {
+      const cloud = new Cloud(buildCloud(changed));
       client.cloud = cloud;
       const shell = new Shell(
-        { runClient: async (request) => client.run(request), advance: async (s) => cloud.advance(s) },
+        { runClient: async (request) => client.run(request), advance: async (s) => cloud.advance(s), state: () => cloud.state },
         openrc(cloud),
+        openrcFiles(cloud, HOME),
       );
       return { cloud, shell, run: (line: string, columns = 200) => shell.run(line, columns) };
     },

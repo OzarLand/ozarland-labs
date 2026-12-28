@@ -1,0 +1,95 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 1
+title: Look around a cloud
+summary: Five questions about a cloud you have never seen. You only read; nothing you do here can break it.
+level: beginner
+minutes: 10
+releases: ["2026.1"]
+cloud: small-cloud
+changes:
+  title: The shop's cloud
+  keypairs:
+    - { name: team, public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f team" }
+  security_groups:
+    - name: web
+      description: Web servers
+      rules:
+        - { protocol: icmp }
+        - { protocol: tcp, ports: [22] }
+        - { protocol: tcp, ports: [443] }
+  servers:
+    - { name: web-1, image: ubuntu-24.04, flavor: m1.small, network: private, address: 10.0.0.11, host: compute-1, status: ACTIVE, key: team, security_groups: [web] }
+    - { name: web-2, image: ubuntu-24.04, flavor: m1.small, network: private, address: 10.0.0.12, host: compute-2, status: ACTIVE, key: team, security_groups: [web] }
+    - { name: db, image: ubuntu-24.04, flavor: m1.medium, network: private, address: 10.0.0.20, host: compute-1, status: ACTIVE, key: team }
+    - { name: old-tests, image: cirros, flavor: m1.tiny, network: private, address: 10.0.0.30, host: compute-2, status: SHUTOFF }
+  floating_ips:
+    - { address: 203.0.113.21, network: public, server: web-1 }
+
+objectives:
+  - id: stopped
+    text: One of the VMs is stopped. Which one?
+    question:
+      shown_by: openstack server list --status SHUTOFF -f value -c Name
+      choices:
+        - { text: web-2, why: "`web-2` is `ACTIVE`: it is running." }
+        - { text: db, why: "`db` is `ACTIVE`: it is running." }
+        - { text: old-tests, correct: true, why: "Its status is `SHUTOFF`: it is stopped, but it still exists. It keeps its disk, its address and its place in the quota." }
+    hints:
+      - "`openstack server list` shows every VM of your project, with its status."
+      - "A VM that runs is `ACTIVE`. A VM that is stopped is `SHUTOFF`."
+
+  - id: flavor
+    text: "How much memory does the VM `db` have?"
+    question:
+      shown_by: openstack flavor show m1.medium -f value -c ram
+      shows: "4096"
+      choices:
+        - { text: 2 GB, why: "That is the memory of the flavor `m1.small`. Look at the flavor of `db`." }
+        - { text: 4 GB, correct: true, why: "The flavor of `db` is `m1.medium`, which gives 4096 MB of memory. The size of a VM is always the size of its flavor." }
+        - { text: 8 GB, why: "That is the memory of the flavor `m1.large`. Look at the flavor of `db`." }
+    hints:
+      - "The column `Flavor` of `openstack server list` names the size of each VM."
+      - "`openstack flavor list` says what each size means. The column `RAM` is in megabytes."
+
+  - id: outside
+    text: Which VM can be reached from outside the cloud?
+    question:
+      shown_by: openstack server list -f value -c Name -c Networks | grep 203.0.113
+      choices:
+        - { text: web-1, correct: true, why: "`web-1` has two addresses. `10.0.0.11` only exists inside the cloud. `203.0.113.21` is a floating IP: an address of the outside network that points to this VM." }
+        - { text: web-2, why: "`web-2` only has an address in `10.0.0.0/24`. That range exists inside the cloud only." }
+        - { text: db, why: "`db` only has an address in `10.0.0.0/24`. That range exists inside the cloud only. For a database, that is good news." }
+    hints:
+      - "Compare the addresses in `openstack server list`, column `Networks`. One VM has two."
+      - "`openstack floating ip list` shows the addresses that open a way in from outside."
+
+  - id: ports-open
+    text: "Which of these ports does the security group `web` let in?"
+    question:
+      shown_by: openstack security group rule list web -f value -c "Port Range"
+      shows: "443:443"
+      choices:
+        - { text: "80, for http", why: "No rule of the group `web` names the port 80. What no rule lets in is refused." }
+        - { text: "443, for https", correct: true, why: "A rule lets in the port 443 from `0.0.0.0/0`, which means from anywhere. What no rule lets in is refused." }
+        - { text: "3306, for a database", why: "No rule of the group `web` names the port 3306. What no rule lets in is refused." }
+    hints:
+      - "A security group is the list of what may enter a VM. `openstack security group rule list web` shows its rules."
+      - "Read the lines whose direction is `ingress`: they are about what comes in. The column `Port Range` gives the first and the last port."
+
+  - id: quota
+    text: How many more VMs can this project create?
+    question:
+      shown_by: openstack limits show --absolute -f value | grep -i instances
+      shows: "total_instances_used 4"
+      choices:
+        - { text: "4", why: "4 is the number of VMs the project already has. Subtract it from the limit." }
+        - { text: "6", correct: true, why: "The limit is 10 VMs and the project has 4. The stopped one counts too. Memory and processors have their own limits: big VMs can reach those first." }
+        - { text: "10", why: "10 is the limit. The VMs the project already has are part of it." }
+    hints:
+      - "What a project may use is its quota. `openstack limits show --absolute` gives the limits and what is used."
+      - "Take `max_total_instances` and `total_instances_used`. A VM is called an instance there."
+
+learn_more:
+  - { title: "What a VM creation goes through", url: "https://academy.ozarland.com/runbooks/diagnostics/what-a-vm-creation-traverses-and-tracing-by-request-id/" }

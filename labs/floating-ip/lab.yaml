@@ -1,0 +1,77 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 4
+title: Reach a VM from outside
+summary: Give a VM a public address, then let in only what you need.
+level: beginner
+minutes: 15
+releases: ["2026.1"]
+cloud: small-cloud
+changes:
+  servers:
+    - { name: web, image: cirros, flavor: m1.small, network: private, address: 10.0.0.14, host: compute-1, status: ACTIVE }
+
+objectives:
+  - id: address
+    text: "The VM `web` has a floating IP."
+    check: { resource: server, name: web, where: { networks: private, has_floating_ip: true } }
+    hints:
+      - "First take an address from the external network: `openstack floating ip create public`. It belongs to your project, and points to nothing yet."
+      - "Then point it to the VM: `openstack server add floating ip web`, followed by the address you received."
+
+  - id: ping
+    text: "`web` answers to `ping` from your computer."
+    check: { resource: server, name: web, where: { reachable: icmp } }
+    hints:
+      - "Try `ping` with the floating IP. No answer? The address is right, but the security group of the VM lets nothing in from outside."
+      - "Look at what is let in: `openstack security group rule list default`. The only `ingress` rules are for the VMs of the same group."
+      - "`ping` uses the protocol `icmp`: `openstack security group rule create --protocol icmp default`."
+
+  - id: ssh
+    text: "The port 22 of `web` answers, for `ssh`."
+    check: { resource: server, name: web, where: { reachable: tcp/22 } }
+    hints:
+      - "`ssh` uses the protocol `tcp` and the port 22. One more rule is needed."
+      - "`openstack security group rule create --protocol tcp --dst-port 22 default`"
+
+solution:
+  - openstack floating ip create public
+  - openstack server add floating ip web $(openstack floating ip list -f value -c "Floating IP Address")
+  - openstack security group rule create --protocol icmp default
+  - openstack security group rule create --protocol tcp --dst-port 22 default
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: the address is reserved but points to nothing
+    commands:
+      - openstack floating ip create public
+      - openstack security group rule create --protocol icmp default
+      - openstack security group rule create --protocol tcp --dst-port 22 default
+    open: [address, ping, ssh]
+  - name: the rules are in a group that the VM does not use
+    commands:
+      - openstack floating ip create public
+      - openstack server add floating ip web $(openstack floating ip list -f value -c "Floating IP Address")
+      - openstack security group create ssh
+      - openstack security group rule create --protocol icmp ssh
+      - openstack security group rule create --protocol tcp --dst-port 22 ssh
+    open: [ping, ssh]
+  - name: the rules let in another address only
+    commands:
+      - openstack floating ip create public
+      - openstack server add floating ip web $(openstack floating ip list -f value -c "Floating IP Address")
+      - openstack security group rule create --protocol icmp --remote-ip 10.0.0.0/24 default
+      - openstack security group rule create --protocol tcp --dst-port 22 --remote-ip 10.0.0.0/24 default
+    open: [ping, ssh]
+  - name: the rules are for what goes out
+    commands:
+      - openstack floating ip create public
+      - openstack server add floating ip web $(openstack floating ip list -f value -c "Floating IP Address")
+      - openstack security group rule create --egress --protocol icmp default
+      - openstack security group rule create --egress --protocol tcp --dst-port 22 default
+    open: [ping, ssh]
+
+learn_more:
+  - { title: "A VM that nobody can reach from outside", url: "https://academy.ozarland.com/runbooks/networking/instance-unreachable-from-outside/" }
+  - { title: "Security group rules that are not applied", url: "https://academy.ozarland.com/runbooks/networking/security-group-rules-not-applied/" }

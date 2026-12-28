@@ -51,7 +51,11 @@ const common = {
 };
 const app = await build({
   ...common,
-  entryPoints: { 'assets/lab': from('src/web/main.ts'), 'assets/worker': from('src/web/worker.ts') },
+  entryPoints: {
+    'assets/home': from('src/web/home.ts'),
+    'assets/lab': from('src/web/main.ts'),
+    'assets/worker': from('src/web/worker.ts'),
+  },
   entryNames: '[dir]/[name]-[hash]',
   conditions: ['browser'],
   alias: { 'node:zlib': from('src/web/no-zlib.ts') },
@@ -82,16 +86,17 @@ write(
     body: homeBody(labs),
     bodyClass: 'page-home',
     styles: [style],
-    scripts: [],
+    scripts: [built(app.metafile, 'home')],
   }),
 );
 const commands = JSON.parse(readFileSync(from('.cache/client/commands.json'), 'utf8'));
-for (const lab of labs) {
+for (const [i, lab] of labs.entries()) {
   const data = {
     id: lab.id,
     version: lab.version,
     cloud: lab.cloud,
     objectives: lab.objectives,
+    causes: lab.causes.map(({ id, label, changes }) => ({ id, label, changes })),
     commands,
     urls: {
       worker: `../../${built(app.metafile, 'worker')}`,
@@ -106,7 +111,7 @@ for (const lab of labs) {
       root: '../../',
       title: `${lab.title} · OzarLand labs`,
       description: lab.summary,
-      body: labBody({ ...lab, megabytes, data }),
+      body: labBody({ ...lab, next: labs[i + 1], megabytes, data }),
       bodyClass: 'page-lab',
       styles: [built(styles.metafile, 'xterm'), style],
       scripts: [built(app.metafile, 'lab')],

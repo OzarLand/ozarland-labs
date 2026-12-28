@@ -1,6 +1,7 @@
 # A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
 format: 1
-version: 1
+version: 2
+order: 2
 title: Create your first VM
 summary: Give the cloud your SSH key, start a virtual machine, and read what the cloud did for you.
 level: beginner

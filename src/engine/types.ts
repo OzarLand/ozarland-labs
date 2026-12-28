@@ -49,11 +49,25 @@ export interface Subnet {
   description: string;
 }
 
+/** Its gateway and its interfaces are ports, whose `device_id` is the router. */
 export interface Router {
   id: string;
   name: string;
+  description: string;
+  admin_state_up: boolean;
   external_network_id: string | null;
-  subnet_ids: string[];
+  project_id: string;
+  created_at: string;
+}
+
+export interface FloatingIp {
+  id: string;
+  address: string;
+  network_id: string;
+  port_id: string | null;
+  fixed_ip: string | null;
+  router_id: string | null;
+  description: string;
   project_id: string;
   created_at: string;
 }
@@ -81,6 +95,8 @@ export interface SecurityGroupRule {
   port_range_max: number | null;
   remote_ip_prefix: string | null;
   remote_group_id: string | null;
+  description: string;
+  created_at: string;
 }
 
 export interface SecurityGroup {
@@ -97,6 +113,7 @@ export interface Keypair {
   public_key: string;
   fingerprint: string;
   type: 'ssh';
+  user_id: string;
   created_at: string;
 }
 
@@ -122,6 +139,8 @@ export interface Action {
 export interface Server {
   id: string;
   name: string;
+  project_id: string;
+  user_id: string;
   image_id: string;
   flavor_id: string;
   key_name: string | null;
@@ -145,22 +164,51 @@ export interface Host {
   ram: number;
   disk: number;
   enabled: boolean;
+  disabled_reason: string | null;
+}
+
+export interface Project {
+  id: string;
+  name: string;
+}
+
+export interface User {
+  id: string;
+  name: string;
+  password: string;
+  project_id: string;
+  admin: boolean;
 }
 
 export interface CloudState {
   release: string;
-  project: { id: string; name: string };
-  user: { id: string; name: string; password: string };
-  quota: { instances: number; cores: number; ram: number; key_pairs: number; networks: number; subnets: number };
+  /** The first project and the first user are the learner's. */
+  projects: Project[];
+  users: User[];
+  /** The same for every project. */
+  quota: {
+    instances: number;
+    cores: number;
+    ram: number;
+    key_pairs: number;
+    networks: number;
+    subnets: number;
+    routers: number;
+    floating_ips: number;
+    security_groups: number;
+    security_group_rules: number;
+    ports: number;
+  };
   /** Simulated time = real time + this shift. `--wait` moves it forward. */
   clock_shift: number;
-  tokens: string[];
+  tokens: { id: string; user_id: string }[];
   images: Image[];
   flavors: Flavor[];
   networks: Network[];
   subnets: Subnet[];
   routers: Router[];
   ports: Port[];
+  floating_ips: FloatingIp[];
   security_groups: SecurityGroup[];
   keypairs: Keypair[];
   servers: Server[];

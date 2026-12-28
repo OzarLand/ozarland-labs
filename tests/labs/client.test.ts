@@ -3,7 +3,8 @@ import { expect, it } from 'vitest';
 import { readLabs } from '../../tools/content.ts';
 import { startClient } from './client.ts';
 
-const client = await startClient(readLabs()[0]!.cloud);
+const cloudOf = (lab: string) => readLabs().find((l) => l.id === lab)!.cloud;
+const client = await startClient(cloudOf('first-vm'));
 
 it('says which client it is', async () => {
   expect((await client.fresh().run('openstack --version')).stdout).toBe('openstack 9.0.0\n');
@@ -48,9 +49,31 @@ it('passes on the refusals of the cloud', async () => {
 
 it('says so when it reaches the edge of the simulation', async () => {
   const { run } = client.fresh();
-  expect((await run('openstack security group create web')).stderr).toContain('This simulated cloud does not answer');
-  expect((await run('ssh cirros@10.0.0.5')).stderr).toContain('not simulated');
+  expect((await run('openstack server suspend vm')).stderr).toContain('No Server found');
+  expect((await run('openstack address scope create x')).stderr).toContain('This simulated cloud does not answer');
+  expect((await run('scp a b')).stderr).toContain('not simulated');
   expect((await run('openstack')).stderr).toContain('one command at a time');
+});
+
+it('changes account with source, from one command to the next', async () => {
+  const { run } = client.fresh(cloudOf('playground'));
+  expect((await run('openstack compute service list')).stderr).toContain("Policy doesn't allow");
+  await run('source admin-openrc');
+  expect((await run('openstack compute service list -f value -c Host')).stdout).toBe('compute-1\ncompute-2\n');
+  const room = await run('openstack --os-compute-api-version 2.87 hypervisor show compute-1 -f value -c free_ram_mb');
+  expect(room).toMatchObject({ stdout: '15872\n', stderr: '' });
+  await run('source openrc');
+  expect((await run('openstack compute service list')).code).toBe(1);
+});
+
+it('tests the network from outside: ping, ssh and nc', async () => {
+  const { run } = client.fresh(cloudOf('look-around'));
+  expect(await run('ping -c 1 203.0.113.21')).toMatchObject({ code: 0 });
+  expect((await run('ping -c1 10.0.0.11')).stdout).toContain('1 packets transmitted, 0 received, 100% packet loss');
+  expect((await run('ssh -i key.pem ubuntu@203.0.113.21')).stdout).toContain('Port 22 of 203.0.113.21 answers');
+  expect((await run('ssh ubuntu@web-1')).stderr).toContain('Could not resolve hostname web-1');
+  expect((await run('nc -zv 203.0.113.21 443')).stderr).toContain('Connection refused');
+  expect((await run('nc -zv -w 3 203.0.113.21 80')).stderr).toContain('timed out');
 });
 
 it('survives a typing mistake', async () => {

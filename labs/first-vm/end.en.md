@@ -18,4 +18,4 @@ openstack console log show vm-demo
 into the network `public`, and read what the cloud answers. The same refusals exist on a real cloud.
 
 **What is different on a real cloud.** The VM would really run, and you would log in with `ssh`. Here there is no system
-inside it, so `ssh` and `ping` do not work. Build times and the text of the console are invented.
+inside it, and its address only exists inside the cloud. Build times and the text of the console are invented.

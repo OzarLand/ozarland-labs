@@ -11,15 +11,22 @@ quota:
   key_pairs: 100
   networks: 100
   subnets: 100
+  routers: 10
+  floating_ips: 50
+  security_groups: 10
+  security_group_rules: 100
+  ports: 500
 
 hosts:
-  - { name: compute-1, vcpus: 8, ram_mb: 16384, disk_gb: 100 }
-  - { name: compute-2, vcpus: 8, ram_mb: 16384, disk_gb: 100 }
+  - { name: compute-1, vcpus: 8, ram_mb: 16384, disk_gb: 500 }
+  - { name: compute-2, vcpus: 8, ram_mb: 16384, disk_gb: 500 }
 
 flavors:
   - { id: "1", name: m1.tiny, vcpus: 1, ram_mb: 512, disk_gb: 1 }
   - { id: "2", name: m1.small, vcpus: 1, ram_mb: 2048, disk_gb: 20 }
   - { id: "3", name: m1.medium, vcpus: 2, ram_mb: 4096, disk_gb: 40 }
+  - { id: "4", name: m1.large, vcpus: 4, ram_mb: 8192, disk_gb: 80 }
+  - { id: "5", name: m1.xlarge, vcpus: 8, ram_mb: 16384, disk_gb: 160 }
 
 images:
   - name: cirros
@@ -42,4 +49,4 @@ networks:
     subnet: { name: public-subnet, cidr: 203.0.113.0/24 }
 
 routers:
-  - { name: router1, external: public, networks: [private] }
+  - { name: router1, external: public, address: 203.0.113.10, networks: [private] }

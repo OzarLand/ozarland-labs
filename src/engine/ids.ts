@@ -21,3 +21,7 @@ export function newMac(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(3));
   return ['fa:16:3e', ...Array.from(bytes, (b) => b.toString(16).padStart(2, '0'))].join(':');
 }
+
+export function stableMac(text: string): string {
+  return ['fa:16:3e', ...md5(text).match(/../g)!.slice(0, 3)].join(':');
+}
