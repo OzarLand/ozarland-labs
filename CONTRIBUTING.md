@@ -60,7 +60,8 @@ count a VM that is no longer there.
 `control_hosts` adds the control host, and makes the terminal a deploy host: `/etc/kolla`, the inventory `multinode` and
 the real `kolla-ansible`. The build deploys Nova once on the hosts of the lab, and the learner starts from there.
 
-`deploy_host` says how far this work has gone. With `servers: empty`, the hosts are new and there is no cloud yet.
+`deploy_host` says how far this work has gone. With `servers: empty`, the hosts are new and there is no cloud yet;
+`commands` lists what `kolla-ansible` can do to them, and `prepared` means that `bootstrap-servers` ran.
 `kolla_ansible: venv` lets the learner install it, `active` finds it installed; `inventory` and `configuration` are absent,
 the examples, or ready. `clouds/three-servers.yaml` is the start of the path about Kolla-Ansible.
 
@@ -106,7 +107,8 @@ cd client
 uv pip compile requirements.in --python-version 3.14 --exclude-newer 2026-04-15 --generate-hashes -o requirements.txt
 ```
 
-`kolla-requirements.txt` pins Ansible and Kolla-Ansible. `client/pack.py` keeps only the collections that the roles of
-Nova use; a role that needs another one says so when it runs.
+`kolla-requirements.txt` pins Ansible and Kolla-Ansible. `client/pack.py` keeps only the parts of the collections that
+the roles in use need; a role that needs another one says so when it runs. `openstack.kolla` is not on PyPI:
+`tools/build-client.ts` pins it to a commit.
 
 `cryptography`, `cffi`, `msgpack`, `pyyaml` and `wrapt` contain compiled code: they come from Pyodide, in its version.

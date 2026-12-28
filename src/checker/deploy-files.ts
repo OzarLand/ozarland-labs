@@ -25,12 +25,18 @@ export interface DeployView {
   storage: string;
   /** Hosts of the inventory that do not exist. */
   strangers: number;
+  /** Kolla-Ansible can read `globals.yml`. A space missing after a colon is enough to stop it. */
+  readable: boolean;
   /** `globals.yml` with the default values of Kolla-Ansible. */
   base_distro: string;
   network_interface: string;
   external_interface: string;
   /** The internal address: is it in the network of the servers, and free? */
   internal_address: 'missing' | 'outside' | 'taken' | 'free';
+  /** Commands of `kolla-ansible` that went well on all the hosts, the last time. */
+  passed: string[];
+  /** The settings remove some of the checks of `prechecks`. */
+  checks_off: boolean;
   /** Passwords that `prechecks` refuses because they are empty. */
   empty_passwords: number;
 }
@@ -59,13 +65,15 @@ export function groupsOf(inventory: string): Record<string, string[]> {
   return groups;
 }
 
-function settings(text: string): Record<string, unknown> {
+/** Nothing when the file cannot be read. */
+function settings(text: string): Record<string, unknown> | undefined {
   try {
     // Ansible keeps the last one of two lines with the same name.
     const read: unknown = parse(text, { uniqueKeys: false });
-    return read && typeof read === 'object' ? (read as Record<string, unknown>) : {};
+    if (read === null) return {};
+    return typeof read === 'object' ? (read as Record<string, unknown>) : undefined;
   } catch {
-    return {};
+    return undefined;
   }
 }
 
@@ -76,7 +84,7 @@ function internalAddress(state: CloudState, value: unknown): DeployView['interna
   if (typeof value !== 'string' || !value) return 'missing';
   const last = /^192\.0\.2\.(\d{1,3})$/.exec(value)?.[1];
   if (last === undefined || Number(last) > 255) return 'outside';
-  return TAKEN.includes(value) || state.hosts.some((h) => hostAddress(state, h) === value) ? 'taken' : 'free';
+  return TAKEN.includes(value) || state.deployment?.strangers.includes(value) || state.hosts.some((h) => hostAddress(state, h) === value) ? 'taken' : 'free';
 }
 
 export function deployView(state: CloudState, files: Files, home = '/home/learner'): DeployView {
@@ -84,7 +92,8 @@ export function deployView(state: CloudState, files: Files, home = '/home/learne
   const inventory = files[`${home}/${INVENTORY}`];
   const groups = groupsOf(inventory ?? '');
   const members = (group: string) => [...new Set(groups[group] ?? [])].sort();
-  const given = settings(files[`${ETC}/globals.yml`] ?? '');
+  const read = settings(files[`${ETC}/globals.yml`] ?? '');
+  const given = read ?? {};
   const value = (name: string, usual: string) => String(given[name] ?? usual);
   const known = [...state.hosts.map((h) => h.name), 'localhost'];
   return {
@@ -96,11 +105,14 @@ export function deployView(state: CloudState, files: Files, home = '/home/learne
     inventory: inventory !== undefined,
     ...(Object.fromEntries(GROUPS.map((g) => [g, members(g).join(' ')])) as Record<(typeof GROUPS)[number], string>),
     strangers: new Set(Object.values(groups).flat().filter((h) => !known.includes(h))).size,
+    readable: read !== undefined,
     // The default values are those of `ansible/group_vars/all` in Kolla-Ansible 22.2.0.
     base_distro: value('kolla_base_distro', 'rocky'),
     network_interface: value('network_interface', 'eth0'),
     external_interface: value('neutron_external_interface', 'eth1'),
     internal_address: internalAddress(state, given.kolla_internal_vip_address),
+    passed: state.deployment?.passed ?? [],
+    checks_off: Object.entries(given).some(([name, v]) => name.startsWith('prechecks_enable_') && /^(false|no|off|0)$/i.test(String(v))),
     // The same search as the task "Checking empty passwords" of the role prechecks.
     empty_passwords: (files[`${ETC}/passwords.yml`] ?? '').split('\n').filter((l) => /^[^#].*:\s*$/.test(l) && !l.includes('ssh_key')).length,
   };

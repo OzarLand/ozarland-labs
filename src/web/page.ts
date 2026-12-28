@@ -215,7 +215,8 @@ const commands = (lines: string[]) => `<pre><code>${lines.map(escape).join('\n')
 /** The objectives, then the help in the order a learner should ask for it: hints, reading, solution. */
 function exercise(lab: LabPage): string {
   const links = lab.learn_more.map((l) => `<li><a href="${escape(l.url)}" target="_blank" rel="noopener">${escape(l.title)}</a></li>`);
-  const reading = links.length ? `<details><summary>Read about it in the Academy</summary>\n<ul>${links.join('')}</ul>\n</details>` : '';
+  const academy = lab.learn_more.every((l) => l.url.startsWith('https://academy.ozarland.com/'));
+  const reading = links.length ? `<details><summary>${academy ? 'Read about it in the Academy' : 'Read more about it'}</summary>\n<ul>${links.join('')}</ul>\n</details>` : '';
   // With several causes, the script shows the part of the one that is hidden in this cloud.
   const solutions = lab.causes.length
     ? lab.causes.map((c) => `<div data-cause="${c.id}" hidden>${commands(c.solution)}</div>`).join('\n')

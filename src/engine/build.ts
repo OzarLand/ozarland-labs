@@ -1,6 +1,7 @@
 /** Turns the short description of a cloud (`clouds/*.yaml`) into the full state the engine plays. */
 import { fingerprint } from './compute.ts';
 import { addDhcpPorts } from './dhcp.ts';
+import { ETC } from './deployed.ts';
 import { FAULT_AGE, newMachine, prepareHost, settleHosts, writeBindingFailure, writeLog } from './hosts.ts';
 import type { HostFault } from './hosts.ts';
 import { stableHex, stableId, stableMac } from './ids.ts';
@@ -27,6 +28,20 @@ export interface DeployHost {
   /** `example`: as Kolla-Ansible gives it. `ready`: with the servers of the lab. */
   inventory?: 'none' | 'example' | 'ready';
   configuration?: 'none' | 'example' | 'ready';
+  /** The commands of `kolla-ansible` that empty servers can take, besides `install-deps`. */
+  commands?: string[];
+  /** Docker is already there: `bootstrap-servers` ran. */
+  prepared?: boolean;
+  /** Servers whose clock nobody keeps right. */
+  clock_stopped?: string[];
+  /** Addresses that a forgotten machine has. */
+  strangers?: string[];
+  /** Servers whose interfaces have other names. */
+  other_interfaces?: Record<string, [string, string]>;
+  /** Someone removed the passwords. */
+  empty_passwords?: boolean;
+  /** Lines to put in place of those with the same name in `globals.yml`. */
+  globals?: Record<string, string>;
   /** Other files, by their name in the home folder. */
   files?: Record<string, string>;
 }
@@ -154,6 +169,22 @@ export interface KollaStart {
 }
 
 /** `now` is the time of the learner: what happened to a host happened a while before. */
+/** The deployment of the lab, and what went wrong with its servers since. */
+function deploymentOf({ deploy_host: d = {} }: CloudDescription, { deployment }: KollaStart): Deployment {
+  const result: Deployment = { ...structuredClone(deployment), strangers: d.strangers ?? [] };
+  for (const name of d.clock_stopped ?? []) result.hosts[name]!.clock = 'stopped';
+  for (const [name, cards] of Object.entries(d.other_interfaces ?? {})) result.hosts[name]!.interfaces = cards;
+  return result;
+}
+
+/** The files of the deploy host. The passwords of a line go away when the lab says so; the keys, on several lines, stay. */
+export function filesOf({ deploy_host }: CloudDescription, kolla?: KollaStart): Record<string, string> {
+  const path = `${ETC}/passwords.yml`;
+  const files = { ...kolla?.files };
+  if (deploy_host?.empty_passwords) files[path] = files[path]!.replace(/^(\w+: *)\S.*$/gm, (_, name: string) => name.trimEnd());
+  return files;
+}
+
 export function buildCloud(d: CloudDescription, now = Date.now(), kolla?: KollaStart): CloudState {
   const created_at = CREATED_AT;
   const project = { id: stableHex(`project ${d.project}`), name: d.project };
@@ -170,7 +201,7 @@ export function buildCloud(d: CloudDescription, now = Date.now(), kolla?: KollaS
     ...(d.control_hosts ?? []).map((h) => ({ vcpus: 8, ram_mb: 32768, disk_gb: 500, disabled: undefined, ...h, role: 'control' as const })),
   ];
   const state: CloudState = {
-    ...(kolla ? { deployment: structuredClone(kolla.deployment) } : {}),
+    ...(kolla ? { deployment: deploymentOf(d, kolla) } : {}),
     release: d.release,
     projects: [project, admins],
     users: d.admin ? [user, administrator] : [user],

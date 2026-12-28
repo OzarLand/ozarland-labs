@@ -208,7 +208,8 @@ function licences(): string {
     'files as their authors published them; only the parts that no lab uses are left out, such as tests and other',
     'collections. The complete sources are at https://pypi.org/project/ansible-core/ and',
     'https://pypi.org/project/ansible/. What prepares the archive is client/pack.py, in',
-    'https://github.com/OzarLand/ozarland-labs.',
+    'https://github.com/OzarLand/ozarland-labs. The collection openstack.kolla comes from',
+    'https://github.com/openstack/ansible-collection-kolla, whose licence is the same.',
     '',
     ...pinned('client/kolla-requirements.txt'),
   ].join('\n');

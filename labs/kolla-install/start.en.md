@@ -16,7 +16,7 @@ Then three steps are yours:
 
 1. **Install Kolla-Ansible with `pip`**, the program that installs Python software. Its address is
    `git+https://opendev.org/openstack/kolla-ansible`, followed by `@stable/` and a release. Each release of Kolla-Ansible
-   deploys **one** release of OpenStack. Which one does Jo want?
+   deploys **one** release of OpenStack. Which one does Jo want? Read `request.txt`.
 2. **Bring what it needs.** Ansible keeps some of its instructions in *collections*, which come apart. The command is
    `kolla-ansible install-deps`.
 3. **Copy the example files.** Your choices for the cloud will be in `/etc/kolla`, a folder that does not exist yet. The

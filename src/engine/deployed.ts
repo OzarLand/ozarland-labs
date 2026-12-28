@@ -8,15 +8,32 @@ export const SOURCES = `${ETC}/config`;
 /** Where Kolla-Ansible keeps the files of a container on its host. */
 export const folderOf = (container: string) => `${ETC}/${container.replaceAll('_', '-')}`;
 
-export const newDeployment = (hosts: string[], over: Partial<Pick<Deployment, 'tools' | 'interfaces'>> = {}): Deployment => ({
+export const newDeployment = (hosts: string[], over: Partial<Pick<Deployment, 'tools' | 'interfaces' | 'commands'>> = {}): Deployment => ({
   tools: 'system',
+  commands: ['genconfig', 'reconfigure', 'deploy'],
+  passed: [],
+  strangers: [],
   interfaces: ['eth0', 'eth1'],
   ...over,
   texts: {},
-  hosts: Object.fromEntries(hosts.map((name) => [name, { bare: false, reached: false, files: {}, folders: [], containers: {} }])),
+  hosts: Object.fromEntries(hosts.map((name) => [name, { bare: false, reached: false, docker: true, packages: [], clock: 'running', files: {}, folders: [], containers: {} }])),
   created: [],
   cells: [],
 });
+
+/** A server where nothing was done yet: an Ubuntu 24.04. */
+export function emptyHost(d: Deployment, name: string): void {
+  Object.assign(d.hosts[name]!, { bare: true, docker: false, packages: ['ufw', 'tzdata', 'git', 'open-iscsi'] });
+  writeFile(d, name, '/etc/hosts', `127.0.0.1 localhost\n127.0.1.1 ${name}\n\n# The following lines are desirable for IPv6 capable hosts\n::1     ip6-localhost ip6-loopback\n`);
+  writeFile(d, name, '/etc/localtime', 'UTC\n');
+  // It keeps `pip` away from the packages of the system.
+  writeFile(d, name, '/usr/lib/python3.12/EXTERNALLY-MANAGED', '[externally-managed]\n');
+}
+
+export const TIME_SERVICE = 'systemd-timesyncd';
+
+/** The two network interfaces of a host. */
+export const cardsOf = (d: Deployment, host: string): [string, string] => d.hosts[host]?.interfaces ?? d.interfaces;
 
 export const textOf = (d: Deployment, sum: string | undefined): string | undefined => (sum === undefined ? undefined : d.texts[sum]);
 

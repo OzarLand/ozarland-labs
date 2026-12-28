@@ -17,8 +17,8 @@ parts:
       - { number: 2, lab: kolla-install }
       - { number: 3, lab: kolla-inventory }
       - { number: 4, lab: kolla-configuration }
-      - { number: 5, title: Prepare the servers }
-      - { number: 6, title: The checks say no }
+      - { number: 5, lab: kolla-bootstrap }
+      - { number: 6, lab: kolla-prechecks }
       - { number: 7, title: Deploy the cloud }
       - { number: 8, title: Open the cloud }
   - title: Every day

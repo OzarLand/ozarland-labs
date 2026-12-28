@@ -39,6 +39,13 @@ objectives:
       - "Do not write them by hand: there are more than a hundred. A command came with Kolla-Ansible for that."
       - "`kolla-genpwd` fills the empty ones in `/etc/kolla/passwords.yml`, and leaves the others alone."
 
+  - id: readable
+    keep: true
+    text: "`globals.yml` can still be read: one space after each colon, and nothing before the name of a setting."
+    check: { resource: deploy, name: deploy, where: { readable: true } }
+    hints:
+      - "Kolla-Ansible refuses the whole file for one bad line, so the other objectives open again. Compare your lines with this one: `network_interface: \"ens3\"`."
+
 solution:
   - cat request.txt
   - ssh compute-1 ip -br a
@@ -57,6 +64,18 @@ solution:
 
 # Attempts that must not pass, with the objectives they leave open. The tests play them.
 wrong_attempts:
+  - name: a space is missing after a colon
+    commands:
+      - |-
+        echo 'kolla_base_distro: "ubuntu"' >> /etc/kolla/globals.yml
+      - |-
+        echo 'kolla_internal_vip_address:"192.0.2.5"' >> /etc/kolla/globals.yml
+      - |-
+        echo 'network_interface: "ens3"' >> /etc/kolla/globals.yml
+      - |-
+        echo 'neutron_external_interface: "ens4"' >> /etc/kolla/globals.yml
+      - kolla-genpwd
+    open: [system, interfaces, address, readable]
   - name: the default system stays
     commands:
       - |-

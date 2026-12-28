@@ -90,7 +90,7 @@ export class OpenStackClient {
       },
       advance: (seconds: number) => this.cloud.advance(seconds),
       show: (text: string) => show?.(text),
-      refuse: (args: string) => refuse(JSON.parse(args), isEmpty(this.cloud)),
+      refuse: (args: string) => refuse(JSON.parse(args), this.cloud.state.deployment!),
       module: (host: string, name: string, args: string, content: string | null | undefined, dry: boolean) =>
         JSON.stringify(runModule(this.cloud, host, name, JSON.parse(args), content ?? undefined, dry)),
     });
@@ -102,11 +102,21 @@ export class OpenStackClient {
     this.call = python.globals.get('run');
   }
 
+  /** Which commands went well on all the hosts, the last time. A part of a run proves nothing. */
+  private remember(args: string[], code: number): void {
+    const { deployment } = this.cloud.state;
+    const command = deployment?.commands.find((c) => args.includes(c));
+    if (!deployment || !command || args.some((a) => /^(-t|--tags|--skip-tags|-l|--limit|--check|-h|--help)(=|$)/.test(a))) return;
+    deployment.passed = [...deployment.passed.filter((c) => c !== command), ...(code === 0 ? [command] : [])];
+  }
+
   run(request: RunRequest): RunResult {
     if (request.program === 'openstack' && request.args.length === 0) {
       const stderr = 'This terminal runs one command at a time. Write it in full, for example: openstack server list\n';
       return { stdout: '', stderr, code: 2, files: request.files };
     }
-    return JSON.parse(this.call(JSON.stringify(request)));
+    const result: RunResult = JSON.parse(this.call(JSON.stringify(request)));
+    if (request.program === 'kolla-ansible') this.remember(request.args, result.code);
+    return result;
   }
 }

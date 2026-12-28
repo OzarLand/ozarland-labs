@@ -1,7 +1,9 @@
 /** What a new server says about itself: an Ubuntu 24.04, and nothing of OpenStack. The outputs are rebuilt by hand. */
 import { defineCommand } from 'just-bash';
+import { TIME_SERVICE, cardsOf } from '../engine/deployed.ts';
 import { hostAddress } from '../engine/hosts.ts';
 import { stableHex } from '../engine/ids.ts';
+import { DOCKER_VERSION, clockStatus } from '../engine/system.ts';
 import { fail, out } from './network-tools.ts';
 import type { ToolResult } from './network-tools.ts';
 import type { Machine } from './host-tools.ts';
@@ -28,7 +30,7 @@ function ip(args: string[], { host, state }: Machine): ToolResult {
   const words = rest.filter((w) => !/^(s|sh|show|ls|list|dev)$/.test(w));
   const links = /^l(ink)?$/.test(object);
   if (!(links || /^a(d(dr?(ess)?)?)?$/.test(object)) || words.length > 1) return absent(`ip ${args.join(' ')}`);
-  const [first, second] = state.deployment!.interfaces;
+  const [first, second] = cardsOf(state.deployment!, host.name);
   const address = hostAddress(state, host);
   const known = [
     { name: 'lo', mac: '00:00:00:00:00:00', address: '127.0.0.1/8', state: 'UNKNOWN' },
@@ -85,8 +87,59 @@ sda      8:0    0 ${`${host.disk}G`.padStart(5)}  0 disk
 `);
 }
 
-/** No `docker` among them: the shell itself says that it does not know it. */
+const placeOf = ({ host, state }: Machine) => state.deployment!.hosts[host.name]!;
+
+/** Docker, once `bootstrap-servers` has installed it: nothing runs in it yet. */
+function docker(args: string[]): ToolResult {
+  const line = args.join(' ');
+  if (line === '--version' || line === '-v') return out(`${DOCKER_VERSION}\n`);
+  if (/^(container )?(ps|ls)( (-a|--all))?$/.test(line)) return out('CONTAINER ID   IMAGE     COMMAND   CREATED   STATUS    PORTS     NAMES\n');
+  if (/^(images|image ls)$/.test(line)) return out('REPOSITORY   TAG       IMAGE ID   CREATED   SIZE\n');
+  return absent(`docker ${line}`);
+}
+
+const UNITS: Record<string, string> = { docker: 'Docker Application Container Engine', [TIME_SERVICE]: 'Network Time Synchronization' };
+
+/** Two units: Docker, and the one that keeps the clock right. */
+async function systemctl(args: string[], m: Machine): Promise<ToolResult> {
+  const [command = '', ...names] = args.filter((a) => !['--no-pager', '--now', '-l'].includes(a));
+  const unit = (names[0] ?? '').replace(/\.service$/, '');
+  const starts = ['start', 'restart'].includes(command) || (command === 'enable' && args.includes('--now'));
+  if (names.length !== 1 || !(unit in UNITS) || !(starts || ['status', 'is-active', 'is-enabled'].includes(command))) return absent(`systemctl ${args.join(' ')}`);
+  const clock = unit === TIME_SERVICE;
+  if (!clock && !placeOf(m).docker) return fail(`Unit ${unit}.service could not be found.`, command === 'status' ? 4 : 5);
+  if (starts) {
+    if (clock) await m.act('unit-start', TIME_SERVICE);
+    return out('');
+  }
+  const active = !clock || placeOf(m).clock === 'running';
+  if (command === 'is-enabled') return out('enabled\n');
+  const code = active ? 0 : 3;
+  if (command === 'is-active') return { ...out(active ? 'active\n' : 'inactive\n'), exitCode: code };
+  return {
+    ...out(`${active ? '●' : '○'} ${unit}.service - ${UNITS[unit]}
+     Loaded: loaded (/usr/lib/systemd/system/${unit}.service; enabled; preset: enabled)
+     Active: ${active ? 'active (running)' : 'inactive (dead)'}
+`),
+    exitCode: code,
+  };
+}
+
+/** The clock of the machine, and the switch that keeps it right. */
+async function timedatectl(args: string[], m: Machine): Promise<ToolResult> {
+  const line = args.join(' ');
+  if (!line || line === 'status') return out(clockStatus(m.now, placeOf(m).clock === 'running'));
+  const [, value = ''] = /^set-ntp (\S+)$/.exec(line) ?? [];
+  if (!/^(true|yes|1|on|false|no|0|off)$/.test(value)) return absent(`timedatectl ${line}`);
+  await m.act(/^(true|yes|1|on)$/.test(value) ? 'unit-start' : 'unit-stop', TIME_SERVICE);
+  return out('');
+}
+
+/** Before it is installed, `docker` is not among them: the shell itself says that it does not know it. */
 export const bareCommands = (machine: () => Machine) => [
+  ...(placeOf(machine()).docker ? [defineCommand('docker', async (args) => docker(args))] : []),
+  defineCommand('systemctl', (args) => systemctl(args, machine())),
+  defineCommand('timedatectl', (args) => timedatectl(args, machine())),
   defineCommand('ip', async (args) => ip(args, machine())),
   defineCommand('free', async (args) => free(args, machine())),
   defineCommand('lsblk', async (args) => lsblk(args, machine())),

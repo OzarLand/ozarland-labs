@@ -1,7 +1,8 @@
 Ansible works on many servers, so it needs a list of them: the **inventory**. It is a text file. A name between brackets, such
 as `[control]`, opens a **group**, and the servers of this group come below, one on each line.
 
-Kolla-Ansible is installed, and its example is in your home folder. It describes a big cloud that is not yours. Ask Ansible to
+Kolla-Ansible is installed, and its example is already in your home folder. It was copied there with
+`cp ~/kolla-venv/share/kolla-ansible/ansible/inventory/multinode ~`. It describes a big cloud that is not yours. Ask Ansible to
 speak to its servers, and read what comes back:
 
 ```
