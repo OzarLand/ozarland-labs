@@ -1,0 +1,146 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 38
+title: Stopped in the middle
+summary: Ilyan launched the first deployment yesterday, and it did not end. Half of a cloud is there. Read why, repair one thing, and finish the work.
+level: intermediate
+minutes: 20
+releases: ["2026.1"]
+cloud: three-servers
+changes:
+  deploy_host: { inventory: ready, configuration: ready, prepared: true, commands: [prechecks, pull, deploy] }
+
+objectives:
+  - id: why
+    text: "`yesterday.txt` is long, and its last lines only say which server has a problem. How do you find why the run stopped?"
+    question:
+      choices:
+        - text: "Look for the first `fatal` that is not followed by `...ignoring`"
+          correct: true
+          why: "The recap says who, and this line says why. A `fatal` with `...ignoring` under it is a question that Kolla-Ansible asks: \"is MariaDB already there?\" On a new cloud the answer is no, and the run goes on."
+        - text: "Read the last task before the recap"
+          why: "When one server is lost, the others go on. The last task may be a good one, far after the problem."
+        - text: "Count the lines with `changed`"
+          why: "They say what the run did. They do not say what it could not do."
+      shown_by: grep -A1 '^fatal' yesterday.txt
+      shows: "...ignoring"
+    hints:
+      - "The last lines first: `tail -6 yesterday.txt`. Which server has a number other than 0 under `unreachable` or `failed`?"
+      - "Then `grep -A1 '^fatal' yesterday.txt`."
+
+  - id: cloud
+    text: "The deployment is complete: every container is there on the three servers, and none is sick."
+    check:
+      - { resource: host, name: control-1, where: { complete: true, sick: "" } }
+      - { resource: host, name: compute-1, where: { complete: true, sick: "" } }
+      - { resource: host, name: compute-2, where: { complete: true, sick: "" } }
+    hints:
+      - "Repair the cause first. Without it, the same command stops at the same place."
+      - "`UNREACHABLE`: Ansible could not reach the server. Does it answer today? `ansible -i multinode all -m ping`."
+      - "`Access denied`: the database refuses the password of the run. It keeps the one that it received on its first day. Where do the passwords come from? `ls -l /etc/kolla`."
+      - "There are two files of passwords, and the database knows the old one: `cp /etc/kolla/passwords.yml.old /etc/kolla/passwords.yml`."
+      - "Then the same command as yesterday: `kolla-ansible deploy -i multinode > today.txt`."
+
+  - id: again
+    text: "Why can you run `deploy` again on a cloud that is half built?"
+    question:
+      choices:
+        - text: "Each task compares first, and changes only what is missing or different"
+          correct: true
+          why: "Compare the two recaps: most of the tasks say `ok` the second time, because their work was done. This is why the repair of a run that stopped is so often the same run."
+        - text: "`deploy` removes everything, and starts from nothing"
+          why: "Look at `docker ps` on `control-1`: MariaDB has been running since yesterday."
+        - text: "`deploy` remembers where it stopped"
+          why: "It remembers nothing. It starts at the first task each time, and looks at the servers."
+      shown_by: "kolla-ansible deploy -i multinode > today.txt 2>/dev/null; grep -h '^compute-1 ' yesterday.txt today.txt"
+      shows: "changed=2 "
+    hints:
+      - "Compare the numbers under `changed` in the two recaps, for `compute-1`: `grep '^compute-1 ' yesterday.txt today.txt`."
+
+  - id: kept
+    text: "The database of yesterday still runs: nobody made it again."
+    keep: true
+    check: { resource: host, name: control-1, where: { kept: mariadb } }
+    hints:
+      - "MariaDB had started well yesterday. If you restarted it or removed it, use \"Start over\"."
+
+causes:
+  - id: lost
+    label: A server disappeared during the run
+    changes:
+      deploy_host:
+        past:
+          - run: kolla-ansible deploy -i multinode
+            output: yesterday.txt
+            lost: { host: compute-2, after: 60 }
+            fails: true
+    explain: |
+      1. The recap said `unreachable=1` for `compute-2`, and `failed=0` for everybody.
+      2. The line `fatal: [compute-2]: UNREACHABLE!` said why: `No route to host`. Someone had moved a cable during the run. The other two
+         servers went on without `compute-2`, up to the end.
+      3. Today `ansible -i multinode all -m ping` reached the three servers. There was nothing left to repair.
+      4. The same `deploy` found `control-1` and `compute-1` as they had to be, and finished `compute-2`.
+
+      **The lesson:** `failed` and `unreachable` are not the same thing. `failed`: Ansible spoke to the server, and a task went wrong.
+      `unreachable`: it could not speak to it. Look at the network before you look at OpenStack.
+    solution:
+      - tail -6 yesterday.txt
+      - grep -A1 '^fatal' yesterday.txt
+      - ssh compute-2 docker ps
+      - ansible -i multinode all -m ping
+      - kolla-ansible deploy -i multinode > today.txt
+      - tail -6 today.txt
+      - ssh compute-2 docker ps
+
+  - id: passwords
+    label: The passwords changed between two runs
+    changes:
+      deploy_host:
+        past:
+          - run: kolla-ansible deploy -i multinode -t common,loadbalancer,mariadb
+          - new_passwords: true
+            run: kolla-ansible deploy -i multinode
+            output: yesterday.txt
+            fails: true
+    explain: |
+      1. The recap said `failed=1` for `control-1`.
+      2. The `fatal` line said why: `Access denied for user 'root'`. MariaDB answered, and refused the password.
+      3. `ls -l /etc/kolla` showed two files: `passwords.yml` and `passwords.yml.old`. Ilyan had started with a first run for the base only,
+         then had made new passwords, then had launched the whole deployment.
+      4. The database keeps the password that it received on its first day. You put the old file back, and the same `deploy` went to the end.
+
+      **The lesson:** after the first run, `passwords.yml` is no longer a list of wishes. It says what the servers already know. Never
+      replace it. Keep a copy of it in a safe place, away from the deploy host.
+    solution:
+      - tail -6 yesterday.txt
+      - grep -A1 '^fatal' yesterday.txt
+      - ssh control-1 docker ps
+      - ls -l /etc/kolla
+      - diff /etc/kolla/passwords.yml.old /etc/kolla/passwords.yml | head -4
+      - cp /etc/kolla/passwords.yml.old /etc/kolla/passwords.yml
+      - kolla-ansible deploy -i multinode > today.txt
+      - tail -6 today.txt
+      - ssh compute-2 docker ps
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: the same command comes before the repair
+    cause: passwords
+    commands:
+      - kolla-ansible deploy -i multinode > today.txt || true
+    open: [why, cloud, again]
+  - name: the run leaves out the server that was lost
+    cause: lost
+    commands:
+      - kolla-ansible deploy -i multinode --limit control-1,compute-1 > today.txt
+    open: [why, cloud, again]
+  - name: the database restarts to accept the new password
+    cause: passwords
+    commands:
+      - ssh control-1 docker restart mariadb
+      - kolla-ansible deploy -i multinode > today.txt || true
+    open: [why, cloud, again, kept]
+
+learn_more:
+  - { title: "Troubleshooting, in Kolla-Ansible", url: "https://docs.openstack.org/kolla-ansible/2026.1/user/troubleshooting.html" }

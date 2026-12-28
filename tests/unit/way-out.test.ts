@@ -78,6 +78,8 @@ it('stops what a VM starts when its groups let nothing out, and not what comes i
 
 it('gives the DNS servers of the subnet to a VM when it starts', () => {
   start({ networks: [{ name: 'private', subnet: { name: 'private-subnet', cidr: '10.0.0.0/24', dns: ['10.0.0.53'] } }] });
+  // The DHCP service takes any free address, sometimes this one.
+  cloud.state.ports.find((p) => p.device_owner === 'network:dhcp')!.fixed_ips[0]!.ip_address = '10.0.0.2';
   expect(lookUp(cloud.state, named('back'), MIRROR, cloud.now())).toEqual({ failure: 'no-server' });
   const subnet = cloud.state.subnets.find((s) => s.name === 'private-subnet')!;
   call('PUT', `/network/v2.0/subnets/${subnet.id}`, { subnet: { dns_nameservers: ['192.0.2.53'] } });

@@ -83,6 +83,8 @@ function free(args: string[], { host }: Machine): ToolResult {
 
 const placeOf = ({ host, state }: Machine) => state.deployment!.hosts[host.name]!;
 
+const hasContainers = (m: Machine) => m.state.deployment!.in_service || Object.keys(placeOf(m).containers).length > 0;
+
 /** Docker, once `bootstrap-servers` has installed it: its images, and the containers of a deployment. */
 async function docker(args: string[], m: Machine): Promise<ToolResult> {
   const line = args.join(' ');
@@ -96,7 +98,7 @@ async function docker(args: string[], m: Machine): Promise<ToolResult> {
     const text = ([name, tag]: string[], id: string) => `${name!.padEnd(width)}${tag!.padEnd(25)}${id}\n`;
     return out(text(['REPOSITORY', 'TAG'], 'IMAGE ID') + rows.map((r) => text(r, r[2]!.slice(7, 19))).join(''));
   }
-  if (m.state.deployment!.in_service || /^(container )?(ps|ls|inspect)\b/.test(line)) return containers(args, m);
+  if (hasContainers(m) || /^(container )?(ps|ls|inspect)\b/.test(line)) return containers(args, m);
   return absent(`docker ${line}`);
 }
 
@@ -107,7 +109,7 @@ async function systemctl(args: string[], m: Machine): Promise<ToolResult> {
   const [command = '', ...names] = args.filter((a) => !['--no-pager', '--now', '-l'].includes(a));
   const unit = (names[0] ?? '').replace(/\.service$/, '');
   const starts = ['start', 'restart'].includes(command) || (command === 'enable' && args.includes('--now'));
-  if (m.state.deployment!.in_service && names.length && names.every((n) => n.startsWith('kolla-'))) return ofContainers(args, m);
+  if (hasContainers(m) && names.length && names.every((n) => n.startsWith('kolla-'))) return ofContainers(args, m);
   if (names.length !== 1 || !(unit in UNITS) || !(starts || ['status', 'is-active', 'is-enabled'].includes(command))) return absent(`systemctl ${args.join(' ')}`);
   const clock = unit === TIME_SERVICE;
   if (!clock && !placeOf(m).docker) return fail(`Unit ${unit}.service could not be found.`, command === 'status' ? 4 : 5);

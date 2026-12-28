@@ -9,7 +9,7 @@ import { homeBody, labBody, layout, pathBody } from '../src/web/page.ts';
 import { ROOT, readLabs, readPaths } from './content.ts';
 import type { Lab } from './content.ts';
 import { DAILY } from '../src/engine/deployed.ts';
-import { kollaStart } from './kolla-start.ts';
+import { causeStart, kollaStart } from './kolla-start.ts';
 
 const SITE = path.join(ROOT, 'site');
 const from = (file: string) => path.join(ROOT, file);
@@ -139,19 +139,21 @@ for (const lab of labs) {
   const files = tools === 'none' ? runtimeFiles : allFiles;
   const empty = lab.cloud.deploy_host?.servers === 'empty';
   const program = !empty ? 'openstack' : tools === 'none' ? 'the terminal' : 'kolla-ansible';
+  const causes = await Promise.all(lab.causes.map(async ({ id, label, changes }) => ({ id, label, changes, kolla: await causeStart(lab.cloud, changes) })));
   const data = {
     id: lab.id,
     version: lab.version,
     cloud: lab.cloud,
     objectives: lab.objectives,
-    causes: lab.causes.map(({ id, label, changes }) => ({ id, label, changes })),
+    causes,
     program,
     commands: {
       openstack: commands,
       ...(tools === 'none' ? {} : { 'kolla-ansible': empty ? ['install-deps', ...(lab.cloud.deploy_host?.in_service ? DAILY : (lab.cloud.deploy_host?.commands ?? []))] : ['deploy', 'genconfig', 'reconfigure'], ansible: [], 'ansible-inventory': [], 'kolla-genpwd': [] }),
       ...(tools === 'venv' ? { pip: ['install'], python3: ['-m venv'], deactivate: [] } : {}),
     },
-    kolla,
+    // Nobody needs the start of the lab when each cause has its own.
+    kolla: causes.length && causes.every((c) => c.kolla) ? undefined : kolla,
     urls: {
       worker: `../../${built(app.metafile, 'worker')}`,
       runtime: `../../runtime/${runtime}/`,

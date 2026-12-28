@@ -112,9 +112,17 @@
             "additionalProperties": false,
             "properties": {
               "write": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Files, by their full path." },
+              "new_passwords": { "type": "boolean", "description": "Another passwords.yml takes the place of the first one, which stays as passwords.yml.old." },
               "append": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Text added at the end of files." },
               "run": { "type": "string", "pattern": "^kolla-ansible " },
               "output": { "type": "string", "description": "The file of the home folder that keeps its output." },
+              "lost": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["host", "after"],
+                "description": "A server that nobody can reach any more, after some of its tasks.",
+                "properties": { "host": { "$ref": "#/definitions/name" }, "after": { "type": "integer", "minimum": 0 } }
+              },
               "fails": { "type": "boolean", "description": "This command ends with an error." }
             }
           }

@@ -82,6 +82,8 @@ export interface CloudView {
     complete: boolean;
     /** Containers, by their names in one line: those that started since the lab did, and those that are stopped or unhealthy. */
     touched: string;
+    /** Those that never restarted. */
+    kept: string[];
     sick: string;
     /** Containers that run the new build of their image, and those with "debug = True". */
     renewed: string[];
@@ -126,6 +128,7 @@ function containersOf(state: CloudState, host: Host, now: number) {
   const those = (test: (c: DeployedContainer, name: string) => boolean) => all.filter(([name, c]) => test(c, name)).map(([name]) => name);
   return {
     touched: those((c) => c.started_at !== null).join(' '),
+    kept: those((c) => c.started_at === null),
     touched_behind: those((c, name) => c.started_at !== null && name !== 'haproxy' && name !== 'proxysql').join(' '),
     sick: those((c, name) => {
       const { running, health } = healthOf(state, host, name, c.checked ?? false, now);

@@ -23,11 +23,15 @@ interface RuleDescription {
 /** One thing that a colleague did on the deploy host: files, then a command of `kolla-ansible`. */
 export interface PastStep {
   write?: Record<string, string>;
+  /** Another `passwords.yml` takes the place of the first one, which stays beside it as `passwords.yml.old`. */
+  new_passwords?: boolean;
   /** Text added at the end of files that exist. */
   append?: Record<string, string>;
   run?: string;
   /** Where its output is, in the home folder. */
   output?: string;
+  /** A server that nobody could reach any more during this command: after how many tasks. */
+  lost?: { host: string; after: number };
   /** This command ended with an error. */
   fails?: boolean;
 }

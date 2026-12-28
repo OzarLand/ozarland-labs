@@ -175,6 +175,11 @@ export function askServices(call: Call, module: string, a: Args): Answer | undef
     if (!databaseAnswers(call, a.login_host)) {
       return failed(`unable to connect to database, check login_user and login_password are correct. Exception message: (2003, "Can't connect to MySQL server on '${a.login_host}'")`);
     }
+    // The database keeps the password that it was made with. A new `passwords.yml` does not change it.
+    const { login_user: user, login_password: password } = a;
+    if (password !== (call.deployment.database_password ??= password)) {
+      return failed(`unable to connect to database, check login_user and login_password are correct. Exception message: (1045, "Access denied for user '${user}'@'${call.host.name}' (using password: YES)")`);
+    }
     if (module === 'mysql_variables') return once(call, [module, a]);
     if (module !== 'mysql_query') return undefined;
     if (/wsrep_local_state_comment/.test(a.query)) return { changed: false, query_result: [[{ Variable_name: 'wsrep_local_state_comment', Value: 'Synced' }]] };

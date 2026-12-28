@@ -5,8 +5,8 @@ import { agentOf, agentReady, agentRuns, helperReady, helperRuns } from './hosts
 import type { CloudState, Host } from './types.ts';
 
 const HEALTH_CHECK = 30_000;
-/** When the containers of a lab started, when nothing happened to them. */
-export const LONG_AGO = 15 * 86_400_000;
+/** For how long the containers of a lab have been running, when nothing happened to them. */
+export const ageOf = ({ deployment }: Pick<CloudState, 'deployment'>) => deployment?.age ?? 15 * 86_400_000;
 
 export interface Health {
   running: boolean;
@@ -26,7 +26,7 @@ export function healthOf(state: CloudState, host: Host, name: string, checked: b
   const stopped = failing !== undefined ? lastFailure(failing, now) : isAgent ? host.agent.stopped_at : (helper?.stopped_at ?? kept?.stopped_at ?? null);
   // Some containers restart alone; the other containers started with the host, or long ago.
   const ends = helper?.stops_at ?? 0;
-  const restarted = kept?.started_at ?? now - LONG_AGO;
+  const restarted = kept?.started_at ?? now - ageOf(state);
   const started = isAgent ? host.agent.started_at : helper ? (now < ends ? helper.before : helper.started_at) : Math.max(host.booted_at, restarted);
   let health: Health['health'] = '';
   if (running && checked) {
