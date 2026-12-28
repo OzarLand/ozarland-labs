@@ -52,6 +52,9 @@ stay so.
 To hide a fault, list several `causes`. Each one has its own changes to the cloud, its explanation and its solution. They
 must share the same symptom, and `start.en.md` must not favour one of them.
 
+A lab can also break a compute host: give it a `fault` in the list `hosts`. [The schema](schemas/cloud.schema.json) names
+the faults. The learner reaches the hosts only when the cloud has `admin: true`.
+
 The rules:
 
 - English, short sentences, one idea per lab.

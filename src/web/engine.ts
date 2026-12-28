@@ -1,5 +1,6 @@
 /** The page's side of the worker: starts it, talks to it, and replaces it when it hangs. */
 import type { RunRequest, RunResult } from '../client/runtime.ts';
+import type { HostAction } from '../engine/hosts.ts';
 import type { CloudState } from '../engine/types.ts';
 import type { FromWorker, ToWorker } from './messages.ts';
 
@@ -82,6 +83,10 @@ export class Engine {
 
   async advance(seconds: number): Promise<void> {
     await this.ask({ type: 'advance', seconds });
+  }
+
+  async operate(host: string, action: HostAction): Promise<void> {
+    await this.ask({ type: 'operate', host, action });
   }
 
   async replace(state: CloudState): Promise<void> {

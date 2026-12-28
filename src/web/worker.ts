@@ -2,6 +2,7 @@
 import type { PyodideInterface } from 'pyodide';
 import { OpenStackClient, openrc } from '../client/runtime.ts';
 import { Cloud } from '../engine/cloud.ts';
+import { operate } from '../engine/hosts.ts';
 import type { FromWorker, ToWorker } from './messages.ts';
 
 const say = (message: FromWorker) => postMessage(message);
@@ -64,6 +65,9 @@ self.onmessage = async ({ data }: MessageEvent<ToWorker>) => {
     }
     case 'advance':
       cloud.advance(data.seconds);
+      return say({ type: 'done', id: data.id, state: cloud.state });
+    case 'operate':
+      operate(cloud, data.host, data.action);
       return say({ type: 'done', id: data.id, state: cloud.state });
     case 'replace':
       cloud = new Cloud(data.state);

@@ -121,10 +121,12 @@ export type VmState = 'building' | 'active' | 'stopped' | 'error';
 
 /** Work in progress on a VM: at `next_at` (simulated milliseconds) its step takes effect. */
 export interface Task {
-  name: 'create' | 'delete' | 'start' | 'stop' | 'reboot';
+  name: 'create' | 'delete' | 'start' | 'stop' | 'reboot' | 'evacuate';
   step: 'schedule' | 'plug' | 'finish';
   started_at: number;
   next_at: number;
+  /** The host that does the work, when it is not the host of the VM: an evacuation. */
+  host?: string;
 }
 
 /** One line of `openstack server event list`. */
@@ -165,6 +167,52 @@ export interface Host {
   disk: number;
   enabled: boolean;
   disabled_reason: string | null;
+  /** The administrator says that the service is down, whatever it reports. */
+  forced_down: boolean;
+  /** `broken`: it is off and does not come back on. */
+  power: 'on' | 'off' | 'broken';
+  /** When it last came on, in simulated milliseconds. */
+  booted_at: number;
+  agent: Agent;
+  /** VMs that Nova moved away or deleted while nobody on this host could act. */
+  leftovers: { id: string; name: string; reason: 'evacuated' | 'deleted'; running: boolean }[];
+  /** VMs that a power cut stopped. Nova does not know it until the agent is back. */
+  cut_off_vms: string[];
+  /** A VM was started elsewhere while it still ran here: two machines wrote to the same disk. */
+  ran_twice: boolean;
+  journal: JournalLine[];
+  /** Lines of nova-compute.log. */
+  log: LogLine[];
+}
+
+/** `nova-compute`, in its container `nova_compute`, managed by its systemd unit. */
+export interface Agent {
+  /** Start of the container, which may be a little in the future; `null` when it is stopped. */
+  started_at: number | null;
+  stopped_at: number | null;
+  /** Its connection to RabbitMQ. */
+  connected: boolean;
+  unit_active: boolean;
+  /** Last report to Nova, once it no longer reports. */
+  last_report: number;
+  /** True from a start until the agent has looked at what changed without it. */
+  returning: boolean;
+}
+
+export interface JournalLine {
+  at: number;
+  /** Program that wrote it, such as `systemd[1]`. */
+  from: string;
+  text: string;
+}
+
+export interface LogLine {
+  at: number;
+  level: 'INFO' | 'WARNING' | 'ERROR';
+  logger: string;
+  /** Between square brackets: the request, or `-`. */
+  context: string;
+  text: string;
 }
 
 export interface Project {

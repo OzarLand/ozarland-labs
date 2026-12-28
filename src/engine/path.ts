@@ -1,4 +1,5 @@
 /** Follows a packet from the learner's computer, outside the cloud, to a VM. It answers yes or no, never how fast. */
+import { runsOn } from './hosts.ts';
 import { parseCidr, toNumber } from './ipv4.ts';
 import { ROUTER_GATEWAY } from './network.ts';
 import type { CloudState, SecurityGroupRule } from './types.ts';
@@ -25,6 +26,8 @@ export function reach(state: CloudState, address: string, protocol: 'icmp' | 'tc
   if (!router?.admin_state_up) return 'lost';
   const server = state.servers.find((s) => s.id === target.device_id);
   if (server?.vm_state !== 'active') return 'lost';
+  const host = state.hosts.find((h) => h.name === server.host);
+  if (host && !runsOn(state, host, server.id)) return 'lost';
   const rules = state.security_groups.filter((g) => target.security_group_ids.includes(g.id)).flatMap((g) => g.rules);
   if (!rules.some((rule) => letsIn(rule, protocol, port))) return 'lost';
   return protocol === 'icmp' || LISTENING.includes(port!) ? 'answer' : 'refused';
