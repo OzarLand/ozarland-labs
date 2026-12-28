@@ -1,6 +1,7 @@
 /** The shell of the learner: a simulated bash where `openstack` is the real client. */
 import { Bash, defineCommand } from 'just-bash';
 import type { RunRequest, RunResult } from '../client/runtime.ts';
+import { networkHost } from '../engine/dhcp.ts';
 import { hostAddress, isUp } from '../engine/hosts.ts';
 import type { HostAction } from '../engine/hosts.ts';
 import { lookUp, reach, reachFrom } from '../engine/path.ts';
@@ -22,7 +23,7 @@ export interface ShellHost {
   /** Moves the simulated clock forward. */
   advance(seconds: number): Promise<void>;
   /** Acts on a compute host, or on its power. */
-  operate(host: string, action: HostAction): Promise<void>;
+  operate(host: string, action: HostAction, container?: string): Promise<void>;
   /** The cloud after the last command. */
   state(): CloudState;
 }
@@ -48,6 +49,7 @@ export class Shell {
     this.env = { ...env, HOME, USER: 'learner' };
     this.settle = () => host.advance(0);
     const now = () => Date.now() + host.state().clock_shift;
+    const sleep = (seconds: number) => host.advance(seconds);
     /** Only the administrator has a way to the compute hosts. */
     const find = (name: string) => {
       const state = host.state();
@@ -55,9 +57,8 @@ export class Shell {
     };
     const machine = (name: string): Machine | undefined => {
       const found = find(name);
-      return found && { host: found, state: host.state(), now: now(), act: (action) => host.operate(name, action) };
+      return found && { host: found, state: host.state(), now: now(), act: (action, container) => host.operate(name, action, container), wait: sleep };
     };
-    const sleep = (seconds: number) => host.advance(seconds);
     const login = async (key: string, open: () => RemoteShell, command: string, welcome: string) => {
       const shell = this.machines.get(key) ?? open();
       this.machines.set(key, shell);
@@ -73,7 +74,15 @@ export class Shell {
       const id = port?.device_id;
       const guest = () => ({ state: host.state(), server: host.state().servers.find((s) => s.id === id) });
       const { server } = guest();
-      if (!server || !isOpen(guest())) return undefined;
+      if (!server) return undefined;
+      if (!isOpen(guest())) {
+        // Where the lab gives a key, and shows the host of the metadata service, a VM looks at the key.
+        if (!networkHost(state) || !state.keypairs.some((k) => k.user_id === state.users[0]!.id)) return undefined;
+        const os = state.images.find((i) => i.id === server.image_id)?.os_distro;
+        const text = `${server.name} accepts your key.\nThe lab stops here: there is no system inside this VM.\n`;
+        if (server.key_installed) return { login: async () => ({ stdout: text, stderr: '', exitCode: 0 }) };
+        return { refused: os === 'cirros' ? 'publickey,password' : 'publickey', login: async () => ({ stdout: '', stderr: '', exitCode: 255 }) };
+      }
       const network: NetworkHost = {
         async reach(to, protocol, port) {
           await host.advance(0);

@@ -1,6 +1,6 @@
 /** Follows a packet, from the learner's computer to a VM or from a VM to the world. It answers yes or no, never how fast. */
 import { networkHost } from './dhcp.ts';
-import { isRunning, isUp } from './hosts.ts';
+import { isRunning, isUp, wired } from './hosts.ts';
 import { parseCidr, toNumber } from './ipv4.ts';
 import { DHCP_PORT, ROUTER_GATEWAY, ROUTER_INTERFACE } from './network.ts';
 import type { CloudState, Port, Router, SecurityGroupRule, Server } from './types.ts';
@@ -45,7 +45,7 @@ export function reach(
   if (!target) return 'lost';
   const router = state.routers.find((r) => r.id === floating.router_id);
   if (!router?.admin_state_up) return 'lost';
-  return arrive(state, target, protocol, port, { address: from });
+  return arrive(state, target, protocol, port, { address: from }, now);
 }
 
 /** From a VM. `unknown`: nobody has this address in the simulation, so nobody can tell. */
@@ -58,7 +58,7 @@ export function reachFrom(
   now = Date.now() + state.clock_shift,
 ): Outcome | 'unknown' {
   const own = state.ports.find((p) => p.device_id === server.id);
-  if (!own || !server.online || !isRunning(state, server)) return 'lost';
+  if (!own || !server.online || !isRunning(state, server) || !wired(state, server, now)) return 'lost';
   if (hasAddress(own, address)) return received(protocol, port, LISTENING);
   const subnet = state.subnets.find((s) => s.id === own.fixed_ips[0]?.subnet_id);
   const range = subnet && parseCidr(subnet.cidr);
@@ -80,7 +80,7 @@ export function reachFrom(
     }
     // The DHCP service also answers the names, and what it knows of them is not simulated.
     if (inside.device_owner === DHCP_PORT) return protocol === 'icmp' ? 'answer' : 'unknown';
-    return arrive(state, inside, protocol, port, { address: own.fixed_ips[0]!.ip_address, port: own });
+    return arrive(state, inside, protocol, port, { address: own.fixed_ips[0]!.ip_address, port: own }, now);
   }
   if (neighbour) return 'lost';
   const source = router && routerWorks(state, router, now) && sourceOutside(state, own, router);
@@ -140,9 +140,9 @@ interface Peer {
 }
 
 /** The packet is at the door of a VM. */
-function arrive(state: CloudState, target: Port, protocol: Protocol, port: number | undefined, from: Peer): Outcome {
+function arrive(state: CloudState, target: Port, protocol: Protocol, port: number | undefined, from: Peer, now: number): Outcome {
   const server = state.servers.find((s) => s.id === target.device_id);
-  if (!server?.online || !isRunning(state, server)) return 'lost';
+  if (!server?.online || !isRunning(state, server) || !wired(state, server, now)) return 'lost';
   if (!allows(state, target, 'ingress', protocol, port, from)) return 'lost';
   return received(protocol, port, LISTENING);
 }

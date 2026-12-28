@@ -1,0 +1,150 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 9
+title: Restart two services, and cut nobody
+summary: Two services of a host must restart, and customers are on it. Find out what each one carries before you touch it.
+level: advanced
+minutes: 25
+releases: ["2026.1"]
+cloud: small-cloud
+changes:
+  title: The shop's cloud
+  admin: true
+  security_groups:
+    - name: web
+      description: Web servers
+      rules:
+        - { protocol: icmp }
+        - { protocol: tcp, ports: [22] }
+  servers:
+    - { name: shop, image: ubuntu-24.04, flavor: m1.small, network: private, address: 10.0.0.11, host: compute-1, status: ACTIVE, security_groups: [web] }
+    - { name: db, image: ubuntu-24.04, flavor: m1.medium, network: private, address: 10.0.0.20, host: compute-1, status: ACTIVE }
+    - { name: mail, image: ubuntu-24.04, flavor: m1.small, network: private, address: 10.0.0.50, host: compute-2, status: ACTIVE }
+  floating_ips:
+    - { address: 203.0.113.50, network: public, server: shop }
+
+objectives:
+  - id: libvirt
+    text: "On `compute-1`, `nova_libvirt` has restarted."
+    check: { resource: host, name: compute-1, where: { restarted: nova_libvirt } }
+    hints:
+      - "libvirt starts the VMs, then watches them. Does a VM live inside its container? `ssh compute-1`, then `docker inspect -f '{{.HostConfig.PidMode}} {{.HostConfig.CgroupnsMode}}' nova_libvirt`. `host host` says no: each VM is a process of the host."
+      - "Note the VMs: `docker exec nova_libvirt virsh list`. Restart: `systemctl restart kolla-nova_libvirt-container.service`. Then compare the list."
+
+  - id: agent
+    text: "On `compute-1`, `neutron_openvswitch_agent` has restarted."
+    check: { resource: host, name: compute-1, where: { restarted: neutron_openvswitch_agent } }
+    hints:
+      - "This agent writes the paths of the packets, the *flows*, in Open vSwitch. Then Open vSwitch carries the packets alone. So a restart cuts nobody, unless the agent erases the flows when it starts. One setting decides: `drop_flows_on_start`."
+      - "Read it on `compute-1`: `grep drop_flows /etc/kolla/neutron-openvswitch-agent/openvswitch_agent.ini`. Nothing, or `False`: the flows stay, and you can restart. `True`: every VM of the host loses its network for a moment."
+      - "It is `True`? Then no VM must be there. As the administrator: `openstack compute service set --disable compute-1 nova-compute`, then `openstack server migrate --live-migration` and the ID of each VM of `openstack server list --all-projects --host compute-1`. Wait until that list is empty."
+      - "Restart: `systemctl restart kolla-neutron_openvswitch_agent-container.service`, on `compute-1`. It takes a minute."
+
+  - id: shop
+    text: "`shop` never stops, and never loses its network."
+    keep: true
+    check: { resource: server, name: shop, where: { status: ACTIVE, interrupted: false, reachable: icmp } }
+    hints: []
+
+  - id: db
+    text: "`db` neither."
+    keep: true
+    check: { resource: server, name: db, where: { status: ACTIVE, interrupted: false } }
+    hints: []
+
+  - id: open
+    text: "At the end, `compute-1` is `enabled` and `up`."
+    keep: true
+    check: { resource: host, name: compute-1, where: { enabled: true, service: up } }
+    hints: []
+
+causes:
+  - id: default
+    label: The settings were the usual ones, and nobody had to move
+    explain: |
+      1. `nova_libvirt` ran with `host host`. The VMs are processes of the host, and they outlive the container. After the
+         restart, `virsh list` showed the same VMs, with the same `Id`: libvirt had found them again.
+      2. The file of the agent did not contain `drop_flows_on_start`. Its default value is `False`: the flows stay in Open
+         vSwitch during the restart, and the packets follow them.
+
+      **The lesson:** many services of a cloud give orders and carry nothing. Two checks of one minute told you so, and saved
+      you from emptying the host.
+    solution:
+      - ping -c 2 203.0.113.50
+      - ssh compute-1 docker inspect -f '{{.HostConfig.PidMode}}' nova_libvirt
+      - ssh compute-1 docker exec nova_libvirt virsh list
+      - ssh compute-1 systemctl restart kolla-nova_libvirt-container.service
+      - ssh compute-1 docker exec nova_libvirt virsh list
+      - ssh compute-1 cat /etc/kolla/neutron-openvswitch-agent/openvswitch_agent.ini
+      - ssh compute-1 systemctl restart kolla-neutron_openvswitch_agent-container.service
+      - sleep 10
+      - ping -c 2 203.0.113.50
+      - source admin-openrc
+      - openstack network agent list --host compute-1
+
+  - id: erases
+    label: The agent erased the flows at each start
+    changes:
+      hosts:
+        - { name: compute-1, drops_flows: true }
+    explain: |
+      1. `nova_libvirt` ran with `host host`: its restart cut nobody.
+      2. The file of the agent said `drop_flows_on_start = True`. Someone had added it: neither Neutron nor Kolla-Ansible does
+         it by default. The help of Neutron warns of a "brief traffic interruption".
+      3. So the VMs had to leave first. `compute-1` was disabled, `shop` and `db` moved live, the agent restarted on an empty
+         host, and the host was enabled again.
+
+      Think of removing this setting, so that the next restart is simple.
+
+      **The lesson:** "this restart is harmless" is true for one set of settings. Read those of **your** host.
+    solution:
+      - ping -c 2 203.0.113.50
+      - ssh compute-1 docker inspect -f '{{.HostConfig.PidMode}}' nova_libvirt
+      - ssh compute-1 systemctl restart kolla-nova_libvirt-container.service
+      - ssh compute-1 grep drop_flows /etc/kolla/neutron-openvswitch-agent/openvswitch_agent.ini
+      - source admin-openrc
+      - openstack compute service set --disable --disable-reason "Restart of the network agent" compute-1 nova-compute
+      - for id in $(openstack server list --all-projects --host compute-1 -f value -c ID); do openstack server migrate --live-migration $id; done
+      - sleep 15
+      - openstack server list --all-projects --host compute-1
+      - ssh compute-1 systemctl restart kolla-neutron_openvswitch_agent-container.service
+      - sleep 10
+      - openstack network agent list --host compute-1
+      - openstack compute service set --enable compute-1 nova-compute
+      - ping -c 2 203.0.113.50
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: the whole host is restarted
+    cause: default
+    commands:
+      - ssh compute-1 reboot
+      - sleep 60
+    open: [shop, db]
+  - name: another service is restarted
+    cause: default
+    commands:
+      - ssh compute-1 systemctl restart kolla-nova_compute-container.service
+      - sleep 10
+    open: [libvirt, agent]
+  - name: nobody reads the settings
+    cause: erases
+    commands:
+      - ssh compute-1 systemctl restart kolla-nova_libvirt-container.service
+      - ssh compute-1 systemctl restart kolla-neutron_openvswitch_agent-container.service
+    open: [shop, db]
+  - name: the host stays disabled
+    cause: erases
+    commands:
+      - source admin-openrc
+      - openstack compute service set --disable compute-1 nova-compute
+      - for id in $(openstack server list --all-projects --host compute-1 -f value -c ID); do openstack server migrate --live-migration $id; done
+      - sleep 15
+      - ssh compute-1 systemctl restart kolla-nova_libvirt-container.service
+      - ssh compute-1 systemctl restart kolla-neutron_openvswitch_agent-container.service
+    open: [open]
+
+learn_more:
+  - { title: "Restarting nova_libvirt does not stop instances", url: "https://academy.ozarland.com/runbooks/lifecycle/restarting-nova-libvirt-does-not-stop-instances/" }
+  - { title: "Restarting the Open vSwitch agent does not cut instances", url: "https://academy.ozarland.com/runbooks/networking/restarting-the-ovs-agent-does-not-cut-instances/" }

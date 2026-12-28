@@ -1,0 +1,115 @@
+/** The containers of a host besides its main agent: libvirt, the Open vSwitch agent, the metadata agent. */
+import { readFileSync } from 'node:fs';
+import { beforeEach, expect, it } from 'vitest';
+import { parse } from 'yaml';
+import { viewOf } from '../../src/checker/view.ts';
+import { buildCloud, changeCloud } from '../../src/engine/build.ts';
+import type { CloudChanges, CloudDescription } from '../../src/engine/build.ts';
+import { Cloud } from '../../src/engine/cloud.ts';
+import { LIBVIRT, METADATA_AGENT, OVS_AGENT, domains, operate } from '../../src/engine/hosts.ts';
+import { reach } from '../../src/engine/path.ts';
+
+const NOW = Date.now();
+const small = parse(readFileSync(new URL('../../clouds/small-cloud.yaml', import.meta.url), 'utf8')) as CloudDescription;
+let cloud: Cloud;
+
+function start(changes: CloudChanges = {}): void {
+  const vm = { image: 'cirros', flavor: 'm1.small', network: 'private', status: 'ACTIVE' as const, security_groups: ['open'] };
+  const base = changeCloud(small, {
+    admin: true,
+    network_hosts: [{ name: 'network-1' }],
+    security_groups: [{ name: 'open', rules: [{}] }],
+    keypairs: [{ name: 'team', public_key: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f team' }],
+    servers: [
+      { ...vm, name: 'one', address: '10.0.0.11', host: 'compute-1', key: 'team' },
+      { ...vm, name: 'two', address: '10.0.0.12', host: 'compute-2' },
+    ],
+    floating_ips: [{ address: '203.0.113.50', network: 'public', server: 'one' }],
+  });
+  cloud = new Cloud(buildCloud(changeCloud(base, changes), NOW), () => NOW);
+}
+function call(method: string, path: string, body?: unknown, admin = false) {
+  cloud.state.tokens = [{ id: 'token', user_id: cloud.state.users.find((u) => u.admin === admin)!.id }];
+  const headers = { 'X-Auth-Token': 'token', 'X-OpenStack-Nova-API-Version': '2.95' };
+  const answer = cloud.handle(method, `http://cloud.lab${path}`, headers, body ? JSON.stringify(body) : null);
+  return answer.body ? JSON.parse(answer.body) : null;
+}
+function reboot(name: string): void {
+  call('POST', `/compute/v2.1/servers/${cloud.state.servers.find((s) => s.name === name)!.id}/action`, { reboot: { type: 'SOFT' } });
+  cloud.advance(10);
+}
+function create(name: string, key_name?: string): void {
+  const server = {
+    name, imageRef: cloud.state.images[0]!.id, flavorRef: '1', networks: [{ uuid: cloud.state.networks[0]!.id }], ...(key_name ? { key_name } : {}),
+  };
+  call('POST', '/compute/v2.1/servers', { server });
+}
+const vm = (name: string) => viewOf(cloud.state, cloud.now()).server.find((s) => s.name === name)!;
+const host = (name: string) => viewOf(cloud.state, cloud.now()).host.find((h) => h.name === name)!;
+const alive = () => call('GET', '/network/v2.0/agents?binary=neutron-metadata-agent', undefined, true).agents[0].alive;
+const ping = () => reach(cloud.state, '203.0.113.50', 'icmp', undefined, cloud.now());
+
+beforeEach(() => start());
+
+it('gives its key to a VM that starts, and to nobody while the metadata agent is stopped', () => {
+  operate(cloud, 'network-1', 'unit-stop', METADATA_AGENT);
+  cloud.advance(90);
+  expect(alive()).toBe(false);
+  create('late', 'team');
+  cloud.advance(20);
+  // The key of an old VM is on its disk.
+  reboot('one');
+  expect([vm('late').status, vm('late').accepts_key, vm('one').accepts_key]).toEqual(['ACTIVE', false, true]);
+  operate(cloud, 'network-1', 'unit-start', METADATA_AGENT);
+  cloud.advance(12);
+  expect([alive(), vm('late').accepts_key]).toEqual([true, false]);
+  reboot('late');
+  expect(vm('late').accepts_key).toBe(true);
+});
+
+it('never gives a key to a VM created without one', () => {
+  reboot('two');
+  expect(vm('two').accepts_key).toBe(false);
+});
+
+it('keeps the VMs and their network when both services restart', () => {
+  const before = domains(cloud.state, cloud.state.hosts[0]!);
+  operate(cloud, 'compute-1', 'unit-restart', LIBVIRT);
+  operate(cloud, 'compute-1', 'unit-restart', OVS_AGENT);
+  expect(ping()).toBe('answer');
+  cloud.advance(59);
+  expect(host('compute-1').restarted).toContain(LIBVIRT);
+  cloud.advance(2);
+  expect(ping()).toBe('answer');
+  expect(domains(cloud.state, cloud.state.hosts[0]!)).toEqual(before);
+  expect([vm('one').interrupted, host('compute-1').restarted, host('compute-2').restarted]).toEqual([false, [LIBVIRT, OVS_AGENT], []]);
+});
+
+it('plugs no VM while the Open vSwitch agent restarts', () => {
+  start({ hosts: [{ name: 'compute-2', disabled: 'Repair' }] });
+  operate(cloud, 'compute-1', 'unit-restart', OVS_AGENT);
+  create('late');
+  cloud.advance(50);
+  expect(vm('late').status).toBe('BUILD');
+  cloud.advance(30);
+  expect(vm('late').status).toBe('ACTIVE');
+});
+
+it('cuts the VMs of the host for a moment when the agent erases the flows', () => {
+  start({ hosts: [{ name: 'compute-1', drops_flows: true }] });
+  operate(cloud, 'compute-1', 'unit-restart', OVS_AGENT);
+  cloud.advance(59);
+  expect([ping(), vm('one').interrupted]).toEqual(['answer', false]);
+  cloud.advance(2);
+  expect([ping(), vm('one').interrupted, vm('two').interrupted]).toEqual(['lost', true, false]);
+  cloud.advance(10);
+  expect(ping()).toBe('answer');
+});
+
+it('starts them again with the host', () => {
+  operate(cloud, 'compute-1', 'reboot');
+  expect(host('compute-1').restarted).toEqual([]);
+  cloud.advance(60);
+  expect(host('compute-1').restarted).toEqual([LIBVIRT, OVS_AGENT]);
+  expect(vm('one').interrupted).toBe(true);
+});

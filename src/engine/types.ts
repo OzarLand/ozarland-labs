@@ -207,12 +207,16 @@ export interface Server {
   metadata: Record<string, string>;
   /** What it was before a cold migration, which it becomes again. */
   resized_from: 'active' | 'stopped' | null;
-  /** It stopped running at least once since the start of the lab. */
+  /** It stopped running, or lost its network because of its host, at least once since the start of the lab. */
   interrupted: boolean;
   /** It received its address by DHCP when it started. */
   online: boolean;
   /** The DNS servers that came with this address. */
   dns: string[];
+  /** What the metadata service answered to its last start. */
+  metadata_answer: 'received' | 'missed';
+  /** Its public key was written on its disk. */
+  key_installed: boolean;
   /** The volumes that Nova believes it plugged. */
   mappings: { id: string; volume_id: string; device: string; attachment_id: string }[];
   /** The volumes that the hypervisor gave to the VM. */
@@ -276,6 +280,12 @@ export interface Host {
   /** When it last went off. */
   off_since: number | null;
   agent: Agent;
+  /** The other containers that can be restarted, by name. */
+  helpers: Record<string, Helper>;
+  /** The Open vSwitch agent erases the flows when it starts (`drop_flows_on_start`). */
+  drops_flows: boolean;
+  /** Until when the VMs of this host have no network, because their flows were erased. */
+  flows_back_at: number;
   /** VMs that Nova moved away or deleted while nobody on this host could act. */
   leftovers: { id: string; name: string; reason: 'evacuated' | 'deleted' | 'migrated'; running: boolean }[];
   /** VMs that a power cut stopped. Nova does not know it until the agent is back. */
@@ -301,6 +311,22 @@ export interface Agent {
   last_report: number;
   /** True from a start until the agent has looked at what changed without it. */
   returning: boolean;
+}
+
+/** Another container of a host. A lab can stop it or restart it. */
+export interface Helper {
+  /** The last start, which is in the future during a restart; `null` when it is stopped. */
+  started_at: number | null;
+  stopped_at: number | null;
+  /** During a restart, the old container runs until then. */
+  stops_at: number | null;
+  /** When that old container had started. */
+  before: number | null;
+  /** Started again at least once since the start of the lab. */
+  restarted: boolean;
+  /** When it will erase the flows of the VMs. */
+  drops_at?: number;
+  journal: JournalLine[];
 }
 
 export interface JournalLine {

@@ -201,7 +201,7 @@ function newShell(): Shell {
   const host = {
     runClient: (request: Parameters<Engine['run']>[0]) => engine.run(request),
     advance: (seconds: number) => engine.advance(seconds),
-    operate: (name: string, action: HostAction) => engine.operate(name, action),
+    operate: (name: string, action: HostAction, container?: string) => engine.operate(name, action, container),
     state: () => engine.state,
   };
   return new Shell(host, openrc(new Cloud(engine.state)), progress.files);

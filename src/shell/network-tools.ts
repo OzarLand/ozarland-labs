@@ -20,6 +20,8 @@ export interface NetworkHost {
 export interface Destination {
   /** Opens a session, or runs one command. */
   login(command: string): Promise<ToolResult>;
+  /** The ways to log in that it tried, when it accepts none. */
+  refused?: string;
   /** The network seen from there. A compute host has no way to go further. */
   network?: NetworkHost;
 }
@@ -94,6 +96,7 @@ export async function ssh(args: string[], host: NetworkHost): Promise<ToolResult
   const outcome = await host.reach(address, 'tcp', port);
   if (outcome === 'answer') {
     const there = host.at(address);
+    if (there?.refused) return fail(`${target.includes('@') ? target : `learner@${target}`}: Permission denied (${there.refused}).`, 255);
     if (there) return there.login(rest.slice(1).join(' '));
     return out(
       `Port ${port} of ${address} answers: the way in is open.\n` +

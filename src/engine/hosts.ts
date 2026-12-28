@@ -8,7 +8,7 @@
 import { md5 } from 'js-md5';
 import type { Cloud } from './cloud.ts';
 import { stableId } from './ids.ts';
-import type { CloudState, Host, LogLine, Server } from './types.ts';
+import type { CloudState, Helper, Host, LogLine, Server } from './types.ts';
 
 /** What someone can do to a host without the API: on the host itself, or to its power. */
 export type HostAction =
@@ -23,7 +23,7 @@ export type HostAction =
   | 'reboot';
 
 /** The fault a lab puts on a host. */
-export type HostFault = 'agent-stopped' | 'agent-cut-off' | 'agent-restarted' | 'no-power';
+export type HostFault = 'agent-stopped' | 'agent-cut-off' | 'agent-restarted' | 'no-power' | 'metadata-stopped';
 
 /** The agent of a host that a lab can break, and where it writes. */
 const AGENTS = {
@@ -43,11 +43,23 @@ const AGENTS = {
     started: ['cinder.volume.manager', 'Driver initialization completed successfully.'],
   },
 } as const;
+export const LIBVIRT = 'nova_libvirt';
+export const OVS_AGENT = 'neutron_openvswitch_agent';
+export const METADATA_AGENT = 'neutron_metadata_agent';
+/** The other containers that a lab can restart. */
+const HELPERS: Record<Host['role'], string[]> = { compute: [LIBVIRT, OVS_AGENT], network: [METADATA_AGENT], storage: [] };
 export const agentOf = (host: Host) => AGENTS[host.role];
 export const unitOf = (container: string) => `kolla-${container}-container.service`;
 const unitOfAgent = (host: Host) => unitOf(agentOf(host).container);
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
+/**
+ * How long a container takes to stop. On the lab of the Academy, a restart of the Open vSwitch agent took 62 to 70
+ * seconds: Kolla-Ansible gives it 60 seconds (`docker_graceful_timeout`), and it uses them.
+ */
+export const stopTime = (container: string) => (container === OVS_AGENT ? 60 * SECOND : SECOND);
+/** From the erased flows to the new ones. */
+const REWIRE = 10 * SECOND;
 const DAY = 24 * 60 * MINUTE;
 /** `service_down_time`, in Nova: silent for longer, a service is `down`. */
 const DOWN_AFTER = 60 * SECOND;
@@ -82,6 +94,16 @@ export function agentReady(host: Host, now: number): boolean {
   return from !== null && from <= now;
 }
 
+/** From when one of the other containers does its work. */
+const helperReadyAt = (host: Host, name: string) => (host.helpers[name]?.started_at ?? Infinity) + AGENT_START;
+export const helperReady = (host: Host, name: string, now: number) => isUp(host, now) && helperReadyAt(host, name) <= now;
+export const helperRuns = ({ started_at, stops_at }: Helper, now: number) =>
+  (stops_at !== null && now < stops_at) || (started_at !== null && started_at <= now);
+
+/** The network of the VMs of this host works: Open vSwitch has their flows. */
+export const wired = (state: CloudState, server: Server, now: number) =>
+  (state.hosts.find((h) => h.name === server.host)?.flows_back_at ?? 0) <= now;
+
 export const lastReport = (host: Host, now: number) => (agentReady(host, now) ? now : host.agent.last_report);
 
 /** The `State` of the service, for Nova: its last report is recent, and nobody says otherwise. */
@@ -102,7 +124,9 @@ export function dueAt(state: CloudState, server: Server): number {
   const host = state.hosts.find((h) => h.name === (task.host ?? server.host));
   // The scheduler works on the control plane.
   if (!host || task.step === 'schedule') return task.next_at;
-  const from = Math.max(task.next_at, readyAt(host) ?? Infinity);
+  // Nova asks libvirt, and waits for the Open vSwitch agent to plug a VM that starts.
+  const needed = task.name === 'delete' || task.name === 'stop' ? [LIBVIRT] : [LIBVIRT, OVS_AGENT];
+  const from = Math.max(task.next_at, readyAt(host) ?? Infinity, ...(host.role === 'compute' ? needed.map((n) => helperReadyAt(host, n)) : []));
   return task.deadline === undefined ? from : Math.max(from, Math.min(storageReadyAt(state), task.deadline));
 }
 
@@ -133,10 +157,11 @@ export const writeLog = (host: Host, at: number, level: LogLine['level'], logger
 /** The context of a periodic task: a request that nobody asked for. */
 const periodic = (host: Host, seed: string) => `None req-${stableId(`${host.name} ${seed}`)} - - - - - -`;
 
-function systemd(host: Host, at: number, ...lines: string[]): void {
+function systemd(host: { journal: Host['journal'] }, at: number, ...lines: string[]): void {
   for (const text of lines) host.journal.push({ at, from: 'systemd[1]', text });
 }
-const described = (host: Host) => `${unitOfAgent(host)} - docker ${unitOfAgent(host)}`;
+const describe = (unit: string) => `${unit} - docker ${unit}`;
+const described = (host: Host) => describe(unitOfAgent(host));
 
 function writeStart(host: Host, at: number): void {
   systemd(host, at, `Started ${described(host)}.`);
@@ -148,6 +173,12 @@ function writeStop(host: Host, at: number): void {
   systemd(host, at + SECOND, `${unitOfAgent(host)}: Deactivated successfully.`, `Stopped ${described(host)}.`);
 }
 
+function writeHelperStop(helper: Helper, name: string, at: number, end: number): void {
+  systemd(helper, at, `Stopping ${describe(unitOf(name))}...`);
+  helper.journal.push({ at: end, from: 'docker[48123]', text: name });
+  systemd(helper, end, `${unitOf(name)}: Deactivated successfully.`, `Stopped ${describe(unitOf(name))}.`);
+}
+
 function writeAgentStart(host: Host, at: number): void {
   const [logger, text] = agentOf(host).started;
   writeLog(host, at, 'INFO', logger, text);
@@ -155,9 +186,9 @@ function writeAgentStart(host: Host, at: number): void {
 
 // ---------------------------------------------------------------- building
 
-type Machine = Pick<Host, 'forced_down' | 'power' | 'booted_at' | 'off_since' | 'agent' | 'leftovers' | 'cut_off_vms' | 'ran_twice' | 'clean_restart' | 'journal' | 'log'>;
+type Machine = Pick<Host, 'forced_down' | 'power' | 'booted_at' | 'off_since' | 'agent' | 'helpers' | 'drops_flows' | 'flows_back_at' | 'leftovers' | 'cut_off_vms' | 'ran_twice' | 'clean_restart' | 'journal' | 'log'>;
 
-export const newMachine = (now: number): Machine => ({
+export const newMachine = (now: number, role: Host['role']): Machine => ({
   forced_down: false,
   power: 'on',
   booted_at: now - 20 * DAY,
@@ -170,6 +201,15 @@ export const newMachine = (now: number): Machine => ({
     last_report: now,
     returning: false,
   },
+  helpers: Object.fromEntries(
+    HELPERS[role].map((name): [string, Helper] => {
+      const at = now - 15 * DAY;
+      const journal = [{ at, from: 'systemd[1]', text: `Started ${describe(unitOf(name))}.` }];
+      return [name, { started_at: at, stopped_at: null, stops_at: null, before: null, restarted: false, journal }];
+    }),
+  ),
+  drops_flows: false,
+  flows_back_at: 0,
   leftovers: [],
   cut_off_vms: [],
   ran_twice: false,
@@ -219,6 +259,8 @@ export function prepareHost(state: CloudState, host: Host, now: number, fault?: 
       writeLog(host, since + 70 * SECOND, 'WARNING', 'nova.servicegroup.drivers.db', text, periodic(host, 'report'));
       return;
     }
+    case 'metadata-stopped':
+      return operateHelper(host, METADATA_AGENT, 'unit-stop', since);
     case 'no-power':
       cutPower(state, host, since);
       host.power = 'broken';
@@ -251,14 +293,34 @@ function cutPower(state: CloudState, host: Host, now: number): void {
   host.cut_off_vms.push(...running.map((d) => d.id).filter((id) => !host.leftovers.some((l) => l.id === id)));
   for (const left of host.leftovers) left.running = false;
   stopAgent(host, now);
+  for (const helper of Object.values(host.helpers)) Object.assign(helper, { started_at: null, stopped_at: now, stops_at: null });
   host.power = 'off';
   host.off_since = now;
 }
 
-export function operate(cloud: Cloud, name: string, action: HostAction): void {
+/** The unit of one of the other containers. */
+function operateHelper(host: Host, name: string, action: HostAction, now: number): void {
+  const helper = host.helpers[name]!;
+  const runs = helperRuns(helper, now);
+  const end = runs ? now + stopTime(name) : now;
+  if (action !== 'unit-start' && runs) writeHelperStop(helper, name, now, end);
+  if (action === 'unit-stop') {
+    if (runs) Object.assign(helper, { started_at: null, stopped_at: end, stops_at: null });
+    return;
+  }
+  if (action === 'unit-start' && runs) return;
+  const { started_at } = helper;
+  Object.assign(helper, { started_at: end, stops_at: runs ? end : null, before: runs ? started_at : null, restarted: true });
+  systemd(helper, end, `Started ${describe(unitOf(name))}.`);
+  if (name === OVS_AGENT && host.drops_flows) helper.drops_at = end;
+}
+
+/** `container`: which one, when it is not the main agent of the host. */
+export function operate(cloud: Cloud, name: string, action: HostAction, container?: string): void {
   cloud.settle();
   const now = cloud.now();
   const host = cloud.state.hosts.find((h) => h.name === name)!;
+  if (container && container !== agentOf(host).container) return operateHelper(host, container, action, now);
   const { agent } = host;
   const runs = agentRuns(host, now);
   switch (action) {
@@ -305,6 +367,10 @@ export function operate(cloud: Cloud, name: string, action: HostAction): void {
       host.booted_at = now + BOOT;
       host.off_since ??= now;
       agent.unit_active = true;
+      for (const [name, helper] of Object.entries(host.helpers)) {
+        Object.assign(helper, { started_at: host.booted_at, restarted: true });
+        systemd(helper, host.booted_at, `Started ${describe(unitOf(name))}.`);
+      }
       writeStart(host, host.booted_at);
       return startAgent(host, host.booted_at);
   }
@@ -314,6 +380,13 @@ export function operate(cloud: Cloud, name: string, action: HostAction): void {
 export function settleHosts(cloud: Cloud): void {
   const now = cloud.now();
   for (const host of cloud.state.hosts) {
+    const switching = host.helpers[OVS_AGENT];
+    if (switching?.drops_at && switching.drops_at <= now) {
+      // `drop_flows_on_start`: no VM of this host has a network until its flows are written again.
+      host.flows_back_at = switching.drops_at + REWIRE;
+      delete switching.drops_at;
+      for (const s of cloud.state.servers) if (s.host === host.name && isRunning(cloud.state, s)) s.interrupted = true;
+    }
     const ready = readyAt(host);
     if (ready === null || ready > now) continue;
     if (host.agent.returning) {

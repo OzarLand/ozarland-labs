@@ -29,7 +29,7 @@ export async function startClient(description: CloudDescription) {
         {
           runClient: async (request) => client.run(request),
           advance: async (s) => cloud.advance(s),
-          operate: async (host, action) => operate(cloud, host, action),
+          operate: async (host, action, container) => operate(cloud, host, action, container),
           state: () => cloud.state,
         },
         openrc(cloud),

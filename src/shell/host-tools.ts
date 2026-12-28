@@ -1,6 +1,6 @@
 /** `docker`, `systemctl`, `journalctl` and `virsh` on a host of the cloud, as Kolla-Ansible leaves it. */
 import { dhcpNetworks } from '../engine/dhcp.ts';
-import { agentOf, agentReady, agentRuns, domains, instanceName, unitOf } from '../engine/hosts.ts';
+import { LIBVIRT, METADATA_AGENT, OVS_AGENT, agentOf, agentReady, agentRuns, domains, helperReady, helperRuns, hostAddress, instanceName, stopTime, unitOf } from '../engine/hosts.ts';
 import type { HostAction } from '../engine/hosts.ts';
 import type { CloudState, Host, JournalLine, LogLine } from '../engine/types.ts';
 import { fail, out } from './network-tools.ts';
@@ -12,7 +12,9 @@ export interface Machine {
   state: CloudState;
   /** Simulated time. */
   now: number;
-  act(action: HostAction): Promise<void>;
+  /** Without a container, on the main agent of the host. */
+  act(action: HostAction, container?: string): Promise<void>;
+  wait(seconds: number): Promise<void>;
 }
 
 /** What only this simulation says. */
@@ -40,6 +42,48 @@ export const logText = ({ at, level, logger, context, text }: LogLine) => {
 function columns(rows: string[][], gap: number): string {
   const widths = rows[0]!.map((_, i) => Math.max(...rows.map((r) => r[i]!.length)));
   return rows.map((r) => r.map((v, i) => v.padEnd(widths[i]! + gap)).join('').trimEnd()).join('\n') + '\n';
+}
+
+// ---------------------------------------------------------------- files
+
+const OVS_FILE = 'openvswitch_agent.ini';
+/** The template of Kolla-Ansible 22.2.0, with its default values. */
+const ovsFile = ({ host, state }: Machine) => `[agent]
+tunnel_types = vxlan
+l2_population = true
+arp_responder = true
+${host.drops_flows ? 'drop_flows_on_start = True\n' : ''}
+[securitygroup]
+firewall_driver = neutron.agent.linux.iptables_firewall.OVSHybridIptablesFirewallDriver
+
+[ovs]
+${host.role === 'network' ? 'bridge_mappings = physnet1:br-ex\n' : ''}datapath_type = system
+ovsdb_connection = tcp:127.0.0.1:6640
+ovsdb_timeout = 10
+local_ip = ${hostAddress(state, host)}
+`;
+
+const NO_LOG = 'This lab does not write this log.\n';
+/** Files of a host besides the log of its main agent. */
+export const extraFiles = (m: Machine): Record<string, string> => ({
+  ...(m.host.role === 'storage' ? {} : { [`/etc/kolla/neutron-openvswitch-agent/${OVS_FILE}`]: ovsFile(m), '/var/log/kolla/neutron/neutron-openvswitch-agent.log': NO_LOG }),
+  ...(m.host.role === 'compute' ? { '/var/log/kolla/libvirt/libvirtd.log': NO_LOG } : {}),
+  ...(m.host.role === 'network' ? { '/var/log/kolla/neutron/neutron-metadata-agent.log': NO_LOG } : {}),
+});
+
+/** `grep` and `cat` inside the container of the Open vSwitch agent, which has a copy of the file. */
+function readInside(program: string, args: string[], m: Machine): ToolResult {
+  const path = `/etc/neutron/plugins/ml2/${OVS_FILE}`;
+  const words = args.filter((a) => !a.startsWith('-'));
+  const options = args.filter((a) => a.startsWith('-')).join('');
+  if (program === 'cat' && words.length === 1 && words[0] === path) return out(ovsFile(m));
+  const [wanted = '', place = ''] = words;
+  const everywhere = /r/i.test(options) && /^\/etc\/neutron\/?$/.test(place);
+  if (program !== 'grep' || !/^\w*drop_flows\w*$/.test(wanted) || !(everywhere || place === path)) {
+    return absent(`"${[program, ...args].join(' ')}" inside the container ${OVS_AGENT}`);
+  }
+  const lines = ovsFile(m).split('\n').flatMap((line, i) => (line.includes(wanted) ? [`${everywhere ? `${path}:` : ''}${options.includes('n') ? `${i + 1}:` : ''}${line}\n`] : []));
+  return { stdout: lines.join(''), stderr: '', exitCode: lines.length ? 0 : 1 };
 }
 
 // ---------------------------------------------------------------- docker
@@ -107,13 +151,16 @@ function container(m: Machine, name: string) {
   const { host, now } = m;
   const [, image, checked] = containersOf(m).find(([n]) => n === name)!;
   const isAgent = name === agentOf(host).container;
-  const running = !isAgent || agentRuns(host, now);
-  // The agent restarts alone; the other containers started with the host, or long ago.
-  const started = isAgent ? host.agent.started_at : Math.max(host.booted_at, now - 15 * 86_400_000);
+  const helper = host.helpers[name];
+  const running = isAgent ? agentRuns(host, now) : !helper || helperRuns(helper, now);
+  const stopped = isAgent ? host.agent.stopped_at : (helper?.stopped_at ?? null);
+  // Some containers restart alone; the other containers started with the host, or long ago.
+  const ends = helper?.stops_at ?? 0;
+  const started = isAgent ? host.agent.started_at : helper ? (now < ends ? helper.before : helper.started_at) : Math.max(host.booted_at, now - 15 * 86_400_000);
   let health = '';
   if (running && checked) {
     if (now - started! < HEALTH_CHECK) health = 'starting';
-    else health = !isAgent || agentReady(host, now) ? 'healthy' : 'unhealthy';
+    else health = (isAgent ? agentReady(host, now) : now < ends || !helper || helperReady(host, name, now)) ? 'healthy' : 'unhealthy';
   }
   const shown = health === 'starting' ? 'health: starting' : health;
   return {
@@ -122,11 +169,11 @@ function container(m: Machine, name: string) {
     image: `quay.io/openstack.kolla/${image}:2026.1-ubuntu-noble`,
     running,
     started,
-    stopped: isAgent ? host.agent.stopped_at : null,
+    stopped,
     health,
     status: running
       ? `Up ${ago(now - started!)}${shown ? ` (${shown})` : ''}`
-      : `Exited (0) ${ago(now - (host.agent.stopped_at ?? now))} ago`,
+      : `Exited (0) ${ago(now - (stopped ?? now))} ago`,
   };
 }
 type Container = ReturnType<typeof container>;
@@ -203,6 +250,7 @@ export async function docker(args: string[], m: Machine): Promise<ToolResult> {
     const { id, running } = container(m, name);
     if (!running) return fail(`Error response from daemon: container ${id} is not running`, 1);
     if (name === 'nova_libvirt' && program === 'virsh') return virsh(programArgs, m);
+    if (name === OVS_AGENT) return readInside(program, programArgs, m);
     return absent(`"${program}" inside the container ${name}`);
   }
   if (command === 'inspect') {
@@ -227,6 +275,8 @@ export async function docker(args: string[], m: Machine): Promise<ToolResult> {
         '.State.StartedAt': date(c.running ? c.started : (c.stopped ?? m.now) - 15 * 86_400_000),
         '.State.FinishedAt': date(c.running ? null : c.stopped),
         ...(c.health ? { '.State.Health.Status': c.health } : {}),
+        // `pid_mode` and `cgroupns_mode` of nova-libvirt, in Kolla-Ansible.
+        ...(name === LIBVIRT ? { '.HostConfig.PidMode': 'host', '.HostConfig.CgroupnsMode': 'host' } : {}),
       });
       if ('unknown' in line) return absent(`docker inspect: the field ${line.unknown}`);
       lines.push(line.text);
@@ -243,6 +293,7 @@ export async function docker(args: string[], m: Machine): Promise<ToolResult> {
     if (!names.length) return fail(`"docker ${command}" requires at least 1 argument.`, 1);
     for (const name of names) {
       if (!known(name)) return noSuch(name);
+      if (m.host.helpers[name]) return absent(`docker ${command} ${name} (its unit is, with systemctl ${command} ${unitOf(name)})`);
       if (name !== agentOf(m.host).container) return absent(`docker ${command} ${name}`);
       await m.act(`container-${command}`);
     }
@@ -271,29 +322,33 @@ export async function systemctl(args: string[], m: Machine): Promise<ToolResult>
       return { stdout: text, stderr: what, exitCode: command === 'status' ? 4 : 5 };
     }
     const isAgent = name === agentOf(host).container;
-    const active = !isAgent || host.agent.unit_active;
+    const helper = host.helpers[name];
+    const active = isAgent ? host.agent.unit_active : !helper || helperRuns(helper, now);
+    const stopping = helper?.stops_at && now < helper.stops_at;
     const waiting = active && isAgent && !agentRuns(host, now);
-    const word = waiting ? 'activating' : active ? 'active' : 'inactive';
+    const word = stopping ? 'deactivating' : waiting ? 'activating' : active ? 'active' : 'inactive';
     if (command === 'is-enabled') text += 'enabled\n';
     else if (command === 'is-active') {
       text += `${word}\n`;
       if (word !== 'active') code = 3;
     } else if (command === 'status') {
       const { started, stopped } = container(m, name);
-      const since = active ? (waiting ? (stopped ?? now) : started!) : (stopped ?? now);
+      const since = stopping ? helper.stops_at! - stopTime(name) : active ? (waiting ? (stopped ?? now) : started!) : (stopped ?? now);
       const d = new Date(since);
       const lines = [
         `${active ? '●' : '○'} ${unit} - docker ${unit}`,
         `     Loaded: loaded (/etc/systemd/system/${unit}; enabled; preset: enabled)`,
-        `     Active: ${waiting ? 'activating (auto-restart)' : active ? 'active (running)' : 'inactive (dead)'} since ` +
+        `     Active: ${stopping ? 'deactivating (stop)' : waiting ? 'activating (auto-restart)' : active ? 'active (running)' : 'inactive (dead)'} since ` +
           `${DAYS[d.getUTCDay()]} ${day(d)} ${clock(d)} UTC; ${ago(now - since).replace(/^About an? /, '1 ')} ago`,
       ];
-      const last = isAgent ? host.journal.filter((l) => l.at <= now).slice(-6) : [];
+      const last = (isAgent ? host.journal : (helper?.journal ?? [])).filter((l) => l.at <= now).slice(-6);
       text += `${lines.join('\n')}\n${last.length ? '\n' : ''}${last.map((l) => `${journalText(host, l)}\n`).join('')}`;
       if (word !== 'active') code = 3;
     } else {
-      if (!isAgent) return absent(`systemctl ${command} ${unit}`);
-      await m.act(`unit-${command as 'start' | 'stop' | 'restart'}`);
+      if (!isAgent && (!helper || (command === 'stop' && name !== METADATA_AGENT))) return absent(`systemctl ${command} ${unit}`);
+      await m.act(`unit-${command as 'start' | 'stop' | 'restart'}`, isAgent ? undefined : name);
+      // It gives the prompt back when the work is over.
+      if (helper && command === 'restart' && active && !args.includes('--no-block')) await m.wait(Math.ceil(stopTime(name) / 1000));
     }
   }
   return { stdout: text, stderr: '', exitCode: code };
@@ -323,7 +378,9 @@ export function journalctl(args: string[], { host, now }: Machine): ToolResult {
   if (!unit) return absent('The whole journal. Ask for one unit with -u: this');
   if (!unit.endsWith('.service')) unit += '.service';
   // What will happen in a few seconds is already in the list.
-  const lines = unit === unitOf(agentOf(host).container) ? host.journal.filter((l) => l.at <= now && l.at >= since) : [];
+  const helper = Object.entries(host.helpers).find(([name]) => unitOf(name) === unit)?.[1];
+  const journal = unit === unitOf(agentOf(host).container) ? host.journal : (helper?.journal ?? []);
+  const lines = journal.filter((l) => l.at <= now && l.at >= since);
   const kept = count === Infinity ? lines : lines.slice(-count || lines.length);
   if (!kept.length) return out('-- No entries --\n');
   return out(kept.map((l) => `${journalText(host, l)}\n`).join(''));
