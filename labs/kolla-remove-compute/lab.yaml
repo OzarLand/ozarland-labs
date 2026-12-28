@@ -50,14 +50,14 @@ objectives:
       - "You deleted the agent of Neutron, and it is there again? It still ran, and told Neutron that it is alive. Stop the containers, then delete it once more."
 
   - id: order
-    text: "A colleague removes `compute-2` from the inventory **first**, then runs `stop` with `--limit compute-2`. What happens?"
+    text: "A colleague removes `compute-2` from the inventory first, then runs `stop` with `--limit compute-2`. What happens?"
     question:
       choices:
         - text: "Nothing stops: Ansible finds no server with this name"
           correct: true
           why: "The containers keep running on a server that Kolla-Ansible has forgotten. Nobody updates them, and `nova-compute` still takes orders. Put the line back, stop, then remove it."
         - text: "It stops the whole cloud"
-          why: "Luckily not: a `--limit` that matches nobody means nobody. It is the run **without** `--limit` that stops everything."
+          why: "Luckily not: a `--limit` that matches nobody means nobody. It is the run without `--limit` that stops everything."
         - text: "It stops `compute-2`: `--limit` gives its name"
           why: "`--limit` only chooses among the servers of the inventory. It cannot add one."
       shown_by: "sed -i '/^compute-2/d' multinode; kolla-ansible stop -i multinode --yes-i-really-really-mean-it --limit compute-2 > stop.txt 2>&1; ssh compute-2 docker ps | grep nova_compute"

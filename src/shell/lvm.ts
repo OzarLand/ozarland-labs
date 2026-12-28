@@ -15,11 +15,13 @@ export function lsblk(args: string[], m: Machine): ToolResult {
   const size = (gb: number) => `${gb}G`.padStart(5);
   const { disk } = m.host;
   const others = disksOf(m).map((d, i) => `${d.name.padEnd(7)}  8:${String(16 * (i + 1)).padEnd(3)}  0 ${size(d.size_gb)}  0 disk \n`);
-  return out(`NAME   MAJ:MIN RM  SIZE RO TYPE MOUNTPOINTS
+  const hidden = disksOf(m).filter((d) => usage(m, d).count).map((d) => `lsblk: what LVM has made on ${d.name} is not simulated here. "vgs" counts it.\n`);
+  const text = `NAME   MAJ:MIN RM  SIZE RO TYPE MOUNTPOINTS
 sda      8:0    0 ${size(disk)}  0 disk 
 ├─sda1   8:1    0 ${size(disk - 1)}  0 part /
 └─sda2   8:2    0    1G  0 part /boot/efi
-${others.join('')}`);
+${others.join('')}`;
+  return { ...out(text), stderr: hidden.join('') };
 }
 
 /** Why a device cannot be used. Nothing when it can. */

@@ -199,6 +199,8 @@ function dockerPs(m: Machine, args: string[]): ToolResult {
     else if (/^-[aq]+$/.test(option)) {
       all ||= option.includes('a');
       quiet ||= option.includes('q');
+    } else if (!option.startsWith('-')) {
+      return fail("docker: 'docker ps' accepts no arguments\n\nUsage:  docker ps [OPTIONS]\n\nRun 'docker ps --help' for more information", 1);
     } else return absent(`docker ps ${option}`);
   }
   let found = containersOf(m).map(([name]) => container(m, name));
@@ -212,7 +214,7 @@ function dockerPs(m: Machine, args: string[]): ToolResult {
   }
   found = found.filter((c) => all || c.running);
   if (quiet) return out(found.map((c) => `${c.id}\n`).join(''));
-  const fields = (c: Container) => ({ '.Names': c.name, '.Status': c.status, '.Image': c.image, '.ID': c.id });
+  const fields = (c: Container) => ({ '.Names': c.name, '.Status': c.status, '.Image': c.image, '.ID': c.id, '.State': c.running ? 'running' : 'exited' });
   if (format) {
     const table = format.startsWith('table ');
     const pattern = table ? format.slice(6) : format;
@@ -289,8 +291,9 @@ export async function docker(args: string[], m: Machine): Promise<ToolResult> {
     for (const name of names) {
       if (!known(name)) return noSuch(name);
       if (m.host.helpers[name]) return absent(`docker ${command} ${name} (its unit is, with systemctl ${command} ${unitOf(name)})`);
-      if (name !== agentOf(m.host).container) return absent(`docker ${command} ${name}`);
-      await m.act(`container-${command}`);
+      if (name === agentOf(m.host).container) await m.act(`container-${command}`);
+      else if (command === 'restart' && m.state.deployment?.in_service) await m.act('container-restart', name);
+      else return absent(`docker ${command} ${name}`);
     }
     return out(names.map((n) => `${n}\n`).join(''));
   }

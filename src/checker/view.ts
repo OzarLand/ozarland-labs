@@ -1,5 +1,5 @@
 /** A simple picture of the cloud, with names instead of identifiers. The checks and the map of the page read it. */
-import { BACKUPS, RESERVED, wantedForCompute } from '../engine/deployed.ts';
+import { BACKUPS, RESERVED, setting, wantedForCompute } from '../engine/deployed.ts';
 import { RESERVED_RAM, domains, helperRuns, plugsNow, serviceUp } from '../engine/hosts.ts';
 import { CURRENT, RENEWED, served } from '../engine/certificates.ts';
 import { endpoints, isServed } from '../engine/services.ts';
@@ -124,7 +124,7 @@ function containersOf(state: CloudState, host: Host, now: number) {
       return !running || health === 'unhealthy';
     }).join(' '),
     renewed: those((c) => c.rebuilt === true),
-    debugs: those((c) => Object.values(c.loaded).some((sum) => /^debug\s*=\s*true\s*$/im.test(deployment!.texts[sum] ?? ''))),
+    debugs: those((c) => Object.values(c.loaded).some((sum) => /^true$/i.test(setting(deployment!.texts[sum] ?? '', 'DEFAULT', 'debug') ?? ''))),
   };
 }
 

@@ -38,6 +38,7 @@ objectives:
     check: { resource: host, name: control-1, where: { debugs: nova_scheduler, service: up } }
     hints:
       - "The narrowest file has the name of the service: `/etc/kolla/config/nova/nova-scheduler.conf`. It holds two lines, `[DEFAULT]` then `debug = True`. Make the folder first: `mkdir -p /etc/kolla/config/nova`."
+      - "It has restarted, and the objective stays open? Look at your file: `cat /etc/kolla/config/nova/nova-scheduler.conf`. Without the line `[DEFAULT]` above it, `debug = True` lands in another section of the file on the server, and Nova does not look for it there. Add the line, and run the same command again."
       - "`genconfig` only writes the files. The container reads them when it starts: `kolla-ansible reconfigure -i multinode -t nova > run.txt`."
 
   - id: only
@@ -107,6 +108,13 @@ wrong_attempts:
       - kolla-ansible reconfigure -i multinode
       - sleep 20
     open: [predict, only, without]
+  - name: the section is missing in the file
+    commands:
+      - mkdir -p /etc/kolla/config/nova
+      - echo "debug = True" > /etc/kolla/config/nova/nova-scheduler.conf
+      - kolla-ansible reconfigure -i multinode -t nova
+      - sleep 20
+    open: [predict, debug, without]
   - name: the files are written, and nothing restarts
     commands:
       - mkdir -p /etc/kolla/config/nova

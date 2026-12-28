@@ -62,6 +62,11 @@ describe.each(labs)('$id', ({ cloud: start, objectives, causes, solution, wrong_
     expect((await play(commands, cause)).open).toEqual(expected);
   });
 
+  it('has no bold text where the page shows asterisks', () => {
+    const shown = objectives.flatMap((o) => [o.text, ...o.hints, ...(o.question?.choices ?? []).flatMap((c) => [c.text, c.why])]);
+    expect(shown.filter((text) => text?.includes('**'))).toEqual([]);
+  });
+
   it.each(questions)('shows the answer to the question "$id"', async ({ shown_by, shows, choices }) => {
     const { results } = await play([shown_by]);
     expect(results[0]).toMatchObject({ code: 0, stderr: '' });

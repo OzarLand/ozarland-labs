@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { agents } from '../../src/engine/agents.ts';
 import { deployedCertificates, haproxyStarts, renewedCertificate, served } from '../../src/engine/certificates.ts';
 import { parse } from 'yaml';
 import { buildCloud, changeCloud } from '../../src/engine/build.ts';
@@ -203,7 +204,10 @@ describe('a cloud in service', () => {
   const NOVA_CONF = (address: string) => `[DEFAULT]\ntransport_url = rabbit://openstack:lab@${address}:5672//\n`;
   const start = () => {
     const d = newDeployment(['control-1', 'compute-1', 'compute-2']);
-    for (const name of Object.keys(d.hosts)) emptyHost(d, name);
+    for (const name of Object.keys(d.hosts)) {
+      emptyHost(d, name);
+      d.hosts[name]!.docker = true;
+    }
     for (const [host, container] of [['control-1', 'nova_scheduler'], ['compute-1', 'nova_compute'], ['compute-2', 'nova_compute']] as const) {
       const folder = `/etc/kolla/${container.replace('_', '-')}`;
       writeFile(d, host, `${folder}/config.json`, CONFIG);
@@ -235,6 +239,23 @@ describe('a cloud in service', () => {
     operate(cloud, 'compute-2', 'unit-restart');
     later(60);
     expect(health('compute-2')).toBe('healthy');
+  });
+
+  it('keeps the DHCP agent alive when nova-scheduler stops', () => {
+    const { later } = make({ control_hosts: [{ name: 'control-1', fault: 'agent-stopped' }] });
+    later(300);
+    const answer = agents({ cloud, state: cloud.state, caller: { admin: true } } as never, { method: 'GET', query: new URLSearchParams() } as never, undefined);
+    const known = (JSON.parse(answer.body as string) as { agents: { alive: boolean }[] }).agents;
+    expect(known).toHaveLength(6);
+    expect(known.every((a) => a.alive)).toBe(true);
+  });
+
+  it('refuses an image on a server without Docker', () => {
+    make({});
+    deployment().hosts['compute-1']!.docker = false;
+    const args = { action: 'pull_image', image: 'quay.io/openstack.kolla/nova-compute:2026.1-ubuntu-noble' };
+    expect(runModule(cloud, 'compute-1', 'kolla_container', args, undefined, false)).toMatchObject({ failed: true });
+    expect(runModule(cloud, 'compute-2', 'kolla_container', args, undefined, false)).toMatchObject({ changed: true });
   });
 
   it('brings a new build with "pull" only, and makes a new container for it', () => {
