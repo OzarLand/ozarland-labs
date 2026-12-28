@@ -7,7 +7,7 @@ import { isDeployed, textOf } from './deployed.ts';
 import { agentOf, hostAddress, operate } from './hosts.ts';
 import { DATABASE, POSITION, databaseStopped } from './database.ts';
 import { inHttps } from './certificates.ts';
-import { shortName } from './containers.ts';
+import { shortName, usualImage } from './containers.ts';
 import type { Service } from './http.ts';
 import type { Answer, Args, Call } from './kolla.ts';
 import type { CloudState, DeployedContainer } from './types.ts';
@@ -111,6 +111,11 @@ export function keepImage(call: Call): boolean {
   return !known;
 }
 
+/** A registry of the island has only its deliveries. The public one has the usual tag. */
+export function inRegistry({ deployment: { registry }, args: { image } }: Call): boolean {
+  return !registry || image === usualImage(shortName(image)) || registry.tags.some((tag) => image === `${registry.address}/${shortName(image)}:${tag}`);
+}
+
 /** `pull` looks at the registry even when the image is there: the same tag may have a new build. */
 function pullImage(call: Call): boolean {
   const { images, rebuilt } = place(call);
@@ -125,6 +130,7 @@ export function firstSteps(call: Call): Answer | undefined {
   const { action, name } = call.args;
   switch (action) {
     case 'pull_image':
+      if (!inRegistry(call)) return failed(`The requested image does not exist: ${call.args.image}`);
       return { changed: pullImage(call), result: true };
     case 'create_volume': {
       const { volumes } = place(call);
@@ -216,6 +222,8 @@ export function askContainers(call: Call, text: string): Answer | undefined {
   // The prechecks refuse the queues of another type, which Kolla-Ansible no longer makes.
   if (name === 'rabbitmq' && line === 'rabbitmqctl list_queues --silent name type --formatter json') return printed('[{"name":"conductor","type":"quorum"}]');
   if (name === 'rabbitmq' && /^rabbitmqctl (wait|enable_feature_flag|list_policies) /.test(line)) return printed('');
+  // Before a restart: the container goes on, and its queues are not simulated.
+  if (name === 'rabbitmq' && line === 'rabbitmqctl stop_app') return printed('Stopping rabbit application on node rabbit@control-1 ...\n');
   if (name === 'keystone_fernet' && line.endsWith('fernet-push.sh')) return printed('');
   if (name === 'keystone' && line.startsWith('kolla_keystone_bootstrap ')) return printed(JSON.stringify({ failed: false, ...once(call, 'the first account of Keystone') }));
   if (name === 'openvswitch_db' && line === 'ovs-vsctl --no-wait show') return printed('');

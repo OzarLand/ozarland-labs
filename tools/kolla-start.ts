@@ -150,7 +150,7 @@ export const causeStart = async (lab: CloudDescription, changes: CloudChanges = 
 /** All that counts for the deployment of a cloud in service. What the lab adds to it comes later: these labs share one. */
 function beforeService({ release, project, user, admin, quota, control_hosts, hosts, deploy_host = {} }: CloudDescription): CloudDescription {
   // The dates count from the start of the lab, and not here.
-  const { past, new_builds, new_disks, edited, containers, files, strangers, clock_stopped, other_interfaces, ...shared } = deploy_host;
+  const { past, registry, new_builds, new_disks, edited, containers, files, strangers, clock_stopped, other_interfaces, ...shared } = deploy_host;
   const plain = (h: CloudDescription['hosts'][number]) => ({ name: h.name, vcpus: h.vcpus, ram_mb: h.ram_mb, disk_gb: h.disk_gb });
   return { title: 'The start', release, project, user, admin, quota, hosts: hosts.map(plain), control_hosts: control_hosts!.map((h) => plain(h as never)), deploy_host: shared, flavors: [], images: [], networks: [] };
 }

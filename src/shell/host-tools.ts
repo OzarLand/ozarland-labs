@@ -3,7 +3,7 @@ import { dhcpNetworks } from '../engine/dhcp.ts';
 import { LIBVIRT, OVS_AGENT, agentOf, agentRuns, domains, helperRuns, hostAddress, instanceName, stopTime, unitOf } from '../engine/hosts.ts';
 import type { HostAction } from '../engine/hosts.ts';
 import type { CloudState, Host, JournalLine, LogLine } from '../engine/types.ts';
-import { CONTAINERS, imageId } from '../engine/containers.ts';
+import { CONTAINERS, imageId, usualImage } from '../engine/containers.ts';
 import type { Known } from '../engine/containers.ts';
 import { hasAgents } from '../engine/deployed.ts';
 import { ageOf, healthOf } from '../engine/health.ts';
@@ -153,14 +153,14 @@ function container(m: Machine, name: string) {
   const bare = place?.bare ?? false;
   const { running, started, stopped, health } = healthOf(m.state, host, name, checked, now);
   // Once its tag is on another build, an image has no name any more.
-  const { rebuilt = false, created_at } = place?.containers[name] ?? {};
+  const { rebuilt = false, created_at, image_name = usualImage(image) } = place?.containers[name] ?? {};
   const forgotten = bare && rebuilt !== place!.rebuilt.includes(image);
   const shown = health === 'starting' ? 'health: starting' : health;
   return {
     name,
     id: stableHex(`${host.name} ${name} ${created_at ?? ''}`.trimEnd()).slice(0, 12),
-    image: forgotten ? imageId(image, rebuilt).slice(7, 19) : `quay.io/openstack.kolla/${image}:2026.1-ubuntu-noble`,
-    image_id: imageId(image, rebuilt),
+    image: forgotten ? imageId(image_name, rebuilt).slice(7, 19) : image_name,
+    image_id: imageId(image_name, rebuilt),
     running,
     created: bare ? `${ago(now - (created_at ?? now - ageOf(m.state)))} ago` : '2 months ago',
     started,
@@ -287,6 +287,24 @@ export async function docker(args: string[], m: Machine): Promise<ToolResult> {
     if (!known(name)) return noSuch(name);
     const agent = !m.state.deployment || hasAgents(m.state.deployment, m.host.name);
     return out(`This lab keeps no output of the containers.${agent ? ` The main agent writes to ${agentOf(m.host).log}` : ''}\n`);
+  }
+  if (command === 'rm') {
+    const names = rest.filter((a) => !a.startsWith('-'));
+    const options = rest.filter((a) => a.startsWith('-'));
+    if (!names.length) return fail('"docker rm" requires at least 1 argument.', 1);
+    // What the cloud does without the others is not simulated.
+    if (options.some((o) => !['-f', '--force'].includes(o)) || names.some((n) => known(n) && !n.startsWith('heat_'))) return absent(`docker rm ${rest.join(' ')}`);
+    const said = { stdout: '', stderr: '', exitCode: 0 };
+    for (const name of names) {
+      const id = known(name) && container(m, name).id;
+      const wrong = !id ? `No such container: ${name}` : container(m, name).running && !options.length ? `cannot remove container "${name}": container is running: stop the container before removing or force remove` : '';
+      if (wrong) Object.assign(said, { stderr: `${said.stderr}Error response from daemon: ${wrong}\n`, exitCode: 1 });
+      else {
+        await m.act('container-remove', name);
+        said.stdout += `${name}\n`;
+      }
+    }
+    return said;
   }
   if (command === 'start' || command === 'stop' || command === 'restart') {
     const names = rest.filter((a, i) => !a.startsWith('-') && !/^(-t|--time|--timeout)$/.test(rest[i - 1] ?? ''));

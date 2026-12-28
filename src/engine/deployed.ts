@@ -75,11 +75,13 @@ export function tidy(d: Deployment): void {
   for (const sum of Object.keys(d.texts)) if (!used.has(sum)) delete d.texts[sum];
 }
 
-/** The files on the server are those that the container runs with. */
+/**
+ * The container runs with the files that are on the server (`kolla_set_configs --check`). Like the real one, it looks for each
+ * file of the server in the container, and not the other way: a file that somebody removed goes unnoticed.
+ */
 export function hasRead(d: Deployment, host: string, name: string, container: DeployedContainer): boolean {
   const wanted = filesToLoad(d, host, name);
-  const sorted = (o: object) => JSON.stringify(Object.entries(o).sort());
-  return wanted !== undefined && sorted(wanted) === sorted(container.loaded);
+  return wanted !== undefined && Object.entries(wanted).every(([path, sum]) => container.loaded[path] === sum);
 }
 
 /**

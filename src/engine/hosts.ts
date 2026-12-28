@@ -23,6 +23,7 @@ export type HostAction =
   | 'container-start'
   | 'container-stop'
   | 'container-restart'
+  | 'container-remove'
   | 'power-on'
   | 'power-off'
   | 'reboot';
@@ -448,6 +449,10 @@ export function operate(cloud: Cloud, name: string, action: HostAction, containe
   if (action === 'lvm-pv' || action === 'lvm-vg') return changeDisk(state.deployment!, name, action, container!, now);
   if (container === TIME_SERVICE) {
     state.deployment!.hosts[name]!.clock = action === 'unit-stop' ? 'stopped' : 'running';
+    return;
+  }
+  if (action === 'container-remove') {
+    delete state.deployment!.hosts[name]!.containers[container!];
     return;
   }
   const kept = state.deployment?.hosts[name]?.containers[container ?? agentOf(host).container];

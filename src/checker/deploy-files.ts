@@ -57,6 +57,13 @@ export interface DeployView {
   custom: string[];
   /** One of them switches the debug messages of every service on. */
   global_debug: boolean;
+  /** The build that the settings ask for: of everything, and of Glance. Empty: the usual one. */
+  openstack_tag: string;
+  glance_tag: string;
+  /** The next run puts Heat on the servers, as it does by default. */
+  heat: boolean;
+  /** Keystone still announces it. */
+  heat_announced: boolean;
   /** A full backup of the database is on this computer. */
   backup: boolean;
   /** Passwords that `prechecks` refuses because they are empty. */
@@ -144,6 +151,10 @@ export function deployView(state: CloudState, files: Files, home = '/home/learne
     database_settings_ok: !strangeSetting(files[`${ETC}/config/galera.cnf`] ?? ''),
     custom: paths.filter((p) => p.startsWith(`${ETC}/config/`)).map((p) => p.slice(`${ETC}/config/`.length)),
     global_debug: yes(setting(files[`${ETC}/config/global.conf`] ?? '', 'DEFAULT', 'debug')),
+    openstack_tag: value('openstack_tag', ''),
+    glance_tag: value('glance_tag', value('openstack_tag', '')),
+    heat: yes(given.enable_heat ?? true),
+    heat_announced: ['heat', 'heat-cfn'].some((n) => !state.removed_services?.includes(n)),
     backup: paths.some((p) => p.endsWith('.gz') && files[p] === BACKUP_TEXT),
     // The same search as the task "Checking empty passwords" of the role prechecks.
     empty_passwords: (files[`${ETC}/passwords.yml`] ?? '').split('\n').filter((l) => /^[^#].*:\s*$/.test(l) && !l.includes('ssh_key')).length,

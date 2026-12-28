@@ -1,0 +1,128 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 45
+title: Take a service away
+summary: Nobody uses Heat. One word in globals.yml seems enough, and it is not. Remove the service, and all that still points to it.
+level: advanced
+minutes: 25
+releases: ["2026.1"]
+cloud: island
+
+objectives:
+  - id: word
+    text: "Suppose that you only write `enable_heat: \"no\"` and run `reconfigure`. The run ends well. What happens to the containers of Heat?"
+    question:
+      choices:
+        - text: "Nothing: they still run, and Kolla-Ansible does not look at them any more"
+          correct: true
+          why: "`no` means \"do not take care of Heat\". The part about Heat finds no server, so it does nothing, not even a stop. Kolla-Ansible adds and changes. It does not remove what you no longer ask for."
+        - text: "They stop, and stay there as stopped containers"
+          why: "Who would stop them? The part about Heat does not run at all."
+        - text: "They are removed"
+          why: "Try it, then look: `ssh control-1 docker ps --filter name=heat`."
+      shown_by: "echo 'enable_heat: \"no\"' >> /etc/kolla/globals.yml; kolla-ansible reconfigure -i multinode -t heat > run.txt 2>/dev/null; grep -A1 'Apply role heat' run.txt; ssh control-1 docker ps --filter name=heat"
+      shows: "Up 2 weeks (healthy) heat_engine"
+    hints:
+      - "Think of the order: when you write `no`, which command of Kolla-Ansible can still see Heat? If you want to try, `kolla-ansible reconfigure -i multinode -t heat > run.txt` is a short run."
+
+  - id: containers
+    text: "The three containers of Heat are gone from `control-1`, and its two ports are closed."
+    check: { resource: host, name: control-1, where: { heat: "" } }
+    hints:
+      - "Stop first, while Kolla-Ansible still knows Heat: `kolla-ansible stop -i multinode -t heat --yes-i-really-really-mean-it > stop.txt`. The long option is there because `stop` without a tag stops the whole cloud. If `globals.yml` says `no` already, this command finds nothing: write `yes`, stop, then write `no`."
+      - "A stopped container is still there: `ssh control-1 docker ps -a --filter name=heat`. Kolla-Ansible has no command for the next step: `ssh control-1 docker rm heat_api heat_api_cfn heat_engine`."
+      - "HAProxy still opens the ports 8004 and 8000: `nc -zv 192.0.2.5 8004`. Its files: `ssh control-1 ls /etc/kolla/haproxy/services.d`. Remove `heat-api.cfg` and `heat-api-cfn.cfg`. As long as `globals.yml` does not say `no`, a run writes them again."
+      - "The files are gone, and the ports are still open? HAProxy reads its files when it starts: `ssh control-1 docker restart haproxy`."
+
+  - id: lasts
+    text: "The next run does not bring Heat back."
+    check: { resource: deploy, name: deploy, where: { heat: false } }
+    hints:
+      - "`echo 'enable_heat: \"no\"' >> /etc/kolla/globals.yml`, once Heat is stopped."
+
+  - id: catalog
+    text: "Keystone does not announce Heat any more."
+    check: { resource: deploy, name: deploy, where: { heat_announced: false } }
+    hints:
+      - "`openstack service list`. Heat has two lines. `openstack service delete` takes a name."
+
+  - id: silent
+    text: "`globals.yml` says `no`, and you removed two files from the folder of HAProxy. A colleague says: \"Run `reconfigure -t loadbalancer`, it will see that.\" Does it?"
+    question:
+      choices:
+        - text: "No: it looks at the files that are there, and all of them are as before"
+          correct: true
+          why: "Kolla-Ansible restarts a container when one of its files is new or different. A file that is missing in a folder is not in the list, so nobody compares it. The run says `changed=0`, and HAProxy keeps the file that it read two weeks ago. Here a restart by hand is right."
+        - text: "Yes: a folder with fewer files is a change"
+          why: "It would be logical. Try it, and look at the port: `nc -zv 192.0.2.5 8004`."
+        - text: "Yes, but only when Heat is stopped"
+          why: "HAProxy opens its ports without asking who is behind them. A client then gets an error 503."
+      shown_by: "echo 'enable_heat: \"no\"' >> /etc/kolla/globals.yml; ssh control-1 rm /etc/kolla/haproxy/services.d/heat-api.cfg /etc/kolla/haproxy/services.d/heat-api-cfn.cfg; kolla-ansible reconfigure -i multinode -t loadbalancer > run.txt 2>/dev/null; grep '^control-1 ' run.txt; ssh control-1 docker exec haproxy grep bind /etc/haproxy/services.d/heat-api.cfg"
+      shows: "changed=0"
+    hints:
+      - "Two proofs: the recap of the run, and the port."
+
+  - id: others
+    text: "The other services do not restart."
+    keep: true
+    check:
+      - { resource: host, name: control-1, where: { sick: "", kept: keystone } }
+      - { resource: host, name: control-1, where: { kept: nova_api } }
+      - { resource: host, name: control-1, where: { kept: neutron_server } }
+      - { resource: host, name: control-1, where: { kept: mariadb } }
+    hints:
+      - "`stop` without `-t heat` stops the whole cloud. Use \"Start over\"."
+
+  - id: shop
+    text: "`shop` answers all the time."
+    keep: true
+    check: { resource: server, name: shop, where: { status: ACTIVE, interrupted: false, reachable: icmp } }
+    hints: []
+
+solution:
+  - ssh control-1 docker ps --filter name=heat
+  - kolla-ansible stop -i multinode -t heat --yes-i-really-really-mean-it > stop.txt
+  - tail -6 stop.txt
+  - ssh control-1 docker ps -a --filter name=heat
+  - "echo 'enable_heat: \"no\"' >> /etc/kolla/globals.yml"
+  - ssh control-1 docker rm heat_api heat_api_cfn heat_engine
+  - ssh control-1 ls /etc/kolla/haproxy/services.d
+  - ssh control-1 rm /etc/kolla/haproxy/services.d/heat-api.cfg /etc/kolla/haproxy/services.d/heat-api-cfn.cfg
+  - nc -zv 192.0.2.5 8004
+  - ssh control-1 docker restart haproxy
+  - nc -zv 192.0.2.5 8004 || echo "closed"
+  - openstack service list
+  - openstack service delete heat heat-cfn
+  - openstack service list
+  - kolla-ansible reconfigure -i multinode -t horizon > run.txt
+  - grep -A1 HANDLER run.txt
+  - sleep 40
+  - ping -c 2 203.0.113.150
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: the setting comes first
+    commands:
+      - "echo 'enable_heat: \"no\"' >> /etc/kolla/globals.yml"
+      - kolla-ansible reconfigure -i multinode -t heat
+      - kolla-ansible stop -i multinode -t heat --yes-i-really-really-mean-it
+    open: [word, containers, catalog, silent]
+  - name: the containers go, and the doors stay
+    commands:
+      - ssh control-1 docker rm -f heat_api heat_api_cfn heat_engine
+      - "echo 'enable_heat: \"no\"' >> /etc/kolla/globals.yml"
+      - openstack service delete heat heat-cfn
+      - ssh control-1 rm /etc/kolla/haproxy/services.d/heat-api.cfg /etc/kolla/haproxy/services.d/heat-api-cfn.cfg
+      - kolla-ansible reconfigure -i multinode -t loadbalancer
+    open: [word, containers, silent]
+  - name: the setting is forgotten, and the next run brings Heat back
+    commands:
+      - kolla-ansible stop -i multinode -t heat --yes-i-really-really-mean-it
+      - ssh control-1 docker rm heat_api heat_api_cfn heat_engine
+      - openstack service delete heat heat-cfn
+      - kolla-ansible deploy -i multinode -t heat
+    open: [word, containers, lasts, catalog, silent]
+
+learn_more:
+  - { title: "Operating Kolla: the commands of kolla-ansible", url: "https://docs.openstack.org/kolla-ansible/2026.1/user/operating-kolla.html" }
