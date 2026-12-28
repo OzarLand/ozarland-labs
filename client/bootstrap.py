@@ -39,10 +39,14 @@ class LabAdapter(BaseAdapter):
     """Hands each HTTP request to the simulated cloud. Nothing leaves the page."""
 
     def send(self, request, **kwargs):
-        body = request.body.decode() if isinstance(request.body, bytes) else request.body
+        body = request.body.read() if hasattr(request.body, "read") else request.body
+        if isinstance(body, bytes):
+            body = body.decode(errors="replace")
         status, headers, text = json.loads(
             lab_cloud.handle(request.method, request.url, json.dumps(dict(request.headers)), body)
         )
+        if status == 0:
+            raise requests.exceptions.ConnectionError(text, request=request)
         response = requests.Response()
         response.status_code = status
         response.headers.update(headers)
@@ -117,7 +121,7 @@ def _write_files(folders, wanted):
     for path, text in wanted.items():
         target = pathlib.Path(path)
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(text)
+        target.write_text(text, encoding="utf-8")
         target.chmod(0o644)
 
 

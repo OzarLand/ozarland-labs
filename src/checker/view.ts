@@ -3,8 +3,9 @@ import { RESERVED, wantedForCompute } from '../engine/deployed.ts';
 import { RESERVED_RAM, domains, helperRuns, plugsNow, serviceUp } from '../engine/hosts.ts';
 import { deployView } from './deploy-files.ts';
 import type { DeployView, Files } from './deploy-files.ts';
-import type { CloudState, Port } from '../engine/types.ts';
+import type { CloudState, Host, Port } from '../engine/types.ts';
 import { serverStatus } from '../engine/compute.ts';
+import { CONTAINERS } from '../engine/containers.ts';
 import { interfacesOf } from '../engine/network.ts';
 import { countsRight } from '../engine/placement.ts';
 import { servesNewPorts } from '../engine/dhcp.ts';
@@ -70,6 +71,10 @@ export interface CloudView {
     /** Ansible has already spoken to it. */
     reached: boolean;
     docker: boolean;
+    /** Every container of its role is there. */
+    complete: boolean;
+    /** How many a first deployment has put there. */
+    containers: number;
     /** `running`: something keeps its clock right. */
     clock: string;
     role: string;
@@ -77,6 +82,11 @@ export interface CloudView {
   }[];
   /** The computer of the learner, in a lab with Kolla-Ansible. */
   deploy: DeployView[];
+}
+
+function isComplete({ deployment }: CloudState, { name, role }: Host): boolean {
+  const place = deployment?.hosts[name];
+  return !place?.bare || CONTAINERS[role].every(([container]) => container in place.containers);
 }
 
 export type Resource = keyof CloudView;
@@ -179,6 +189,8 @@ export function viewOf(state: CloudState, files: Files = {}, now = Date.now() + 
       ram_mb: h.ram,
       bare: state.deployment?.hosts[h.name]?.bare ?? false,
       reached: state.deployment?.hosts[h.name]?.reached ?? false,
+      complete: isComplete(state, h),
+      containers: Object.keys(state.deployment?.hosts[h.name]?.containers ?? {}).length,
       docker: state.deployment?.hosts[h.name]?.docker ?? true,
       clock: state.deployment?.hosts[h.name]?.clock ?? 'running',
       disturbed: Object.entries(state.deployment?.hosts[h.name]?.containers ?? {}).some(([n, c]) => n !== 'nova_compute' && c.started_at !== null),

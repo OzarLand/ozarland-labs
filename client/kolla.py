@@ -119,7 +119,15 @@ def _look_here(path):
     if not os.path.exists(path):
         return {"exists": False}
     folder = os.path.isdir(path)
-    return {"exists": True, "path": path, "isdir": folder, "isreg": not folder, "islnk": False}
+    return {"exists": True, "path": path, "isdir": folder, "isreg": not folder, "islnk": False, "writeable": True}
+
+
+def _write_here(path, text):
+    """The module `copy` on the deploy host: a file of the learner, made from a template."""
+    before = open(path).read() if os.path.isfile(path) else None
+    with open(path, "w") as file:
+        file.write(text)
+    return {"changed": before != text, "dest": path}
 
 
 def _find_here(args):
@@ -235,6 +243,8 @@ def _load_ansible():
             return _find_here(args)
         if host == "localhost" and module == "command":
             return _command_here(args.get("_raw_params") or args["cmd"])
+        if host == "localhost" and module == "copy" and args.get("src") in sent:
+            return _write_here(args["dest"], sent.pop(args["src"]))
         source = args.get("src")
         answer = json.loads(
             lab_cloud.module(
@@ -601,6 +611,7 @@ def _pip(args):
         print(f"Installing collected packages: {', '.join(p.rsplit('-', 1)[0] for p in packages)}\nSuccessfully installed {' '.join(packages)}")
         for folder in "etc_examples/kolla", "ansible/inventory":
             shutil.copytree(f"{SHARE}/{folder}", f"{venv}/share/kolla-ansible/{folder}", dirs_exist_ok=True)
+        shutil.copy(f"{SHARE}/init-runonce", f"{venv}/share/kolla-ansible/init-runonce")
         _program(venv, *TOOLS)
     return 0
 

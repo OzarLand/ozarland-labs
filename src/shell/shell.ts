@@ -14,6 +14,8 @@ import { NO_NAME, fail, nc, out, ping, ssh } from './network-tools.ts';
 import type { Destination, NetworkHost } from './network-tools.ts';
 import { filesUnder, quoted, replaceFiles } from './remote-shell.ts';
 import type { RemoteShell } from './remote-shell.ts';
+import { cloudHolds } from '../engine/services.ts';
+import { curl, sshKeygen } from './deploy-host.ts';
 import { ETC, SOURCES } from '../engine/deployed.ts';
 import { Files } from './files.ts';
 import { NotSimulated, VmShell, isOpen } from './vm-shell.ts';
@@ -97,7 +99,8 @@ export class Shell {
       if (!isOpen(guest())) {
         // Where the lab gives a key, and shows the host of the metadata service, a VM looks at the key.
         if (!networkHost(state) || !state.keypairs.some((k) => k.user_id === state.users[0]!.id)) return undefined;
-        const os = state.images.find((i) => i.id === server.image_id)?.os_distro;
+        const image = state.images.find((i) => i.id === server.image_id);
+        const os = image?.system ?? image?.os_distro;
         const text = `${server.name} accepts your key.\nThe lab stops here: there is no system inside this VM.\n`;
         if (server.key_installed) return { login: async () => ({ stdout: text, stderr: '', exitCode: 0 }) };
         return { refused: os === 'cirros' ? 'publickey,password' : 'publickey', login: async () => ({ stdout: '', stderr: '', exitCode: 255 }) };
@@ -128,6 +131,7 @@ export class Shell {
         const state = host.state();
         // A machine that nobody knows: it answers to ping, and lets nobody in.
         if (state.deployment?.strangers.includes(address)) return protocol === 'icmp' ? 'answer' : 'refused';
+        if (cloudHolds(state, address)) return protocol === 'icmp' ? 'answer' : 'refused';
         const compute = state.hosts.find((h) => find(h.name) && hostAddress(state, h) === address);
         if (!compute) return reach(state, address, protocol, port);
         if (!isUp(compute, now())) return 'lost';
@@ -197,6 +201,9 @@ export class Shell {
         }
       }),
       defineCommand('whoami', async () => out('learner\n')),
+      defineCommand('uname', async (args) => (args.length === 1 && args[0] === '-m' ? out('x86_64\n') : fail('uname: only "uname -m" is simulated here.', 1))),
+      defineCommand('curl', curl),
+      defineCommand('ssh-keygen', sshKeygen),
       defineCommand('hostname', async () => out('deploy\n')),
       defineCommand('chown', async (args, { fs, cwd }) => {
         const [owner = '', ...paths] = args.filter((a) => !a.startsWith('-'));
@@ -271,7 +278,9 @@ export class Shell {
 
   async run(line: string, columns: number, signal?: AbortSignal): Promise<ShellResult> {
     // The simulated bash does not say where an output goes: a pipe, a file or `$( )` in the line is the sign.
-    const terminal = !/[|>`]|\$\(/.test(line);
+    // A script has its own pipes, and nobody sees them.
+    const script = /^\s*(\w+=\S*\s+)*((bash|sh|source|\.)\s|\S*\/)/.test(line);
+    const terminal = !script && !/[|>`]|\$\(/.test(line);
     this.screen = { terminal, columns, live: terminal && !/[;&]/.test(line) };
     if (this.remote) return this.runRemote(this.remote, line, columns, signal);
     if (line.trim() === 'deactivate' && this.env.VIRTUAL_ENV) {

@@ -2,8 +2,10 @@
 import { ApiError, CLOUD_URL, json, notSimulated } from './http.ts';
 import type { ApiRequest, ApiResponse } from './http.ts';
 import type { Cloud } from './cloud.ts';
+import { stableHex } from './ids.ts';
 import { filterItems } from './lists.ts';
-import type { Project, User } from './types.ts';
+import { endpoints } from './services.ts';
+import type { CloudState, Project, User } from './types.ts';
 
 const VERSION = {
   id: 'v3.14',
@@ -16,11 +18,12 @@ const VERSION = {
 const DOMAIN = { id: 'default', name: 'Default' };
 const TOKEN_HOURS = 24;
 
-function catalog() {
+function catalog(state: CloudState) {
+  const places = endpoints(state);
   const service = (type: string, name: string, url: string) => ({
     type,
     name,
-    id: `${name}-service`,
+    id: stableHex(`service ${name}`),
     endpoints: ['public', 'internal'].map((kind) => ({
       id: `${name}-${kind}`,
       interface: kind,
@@ -29,7 +32,7 @@ function catalog() {
       url,
     })),
   });
-  return [
+  const all = [
     service('identity', 'keystone', `${CLOUD_URL}/identity`),
     service('image', 'glance', `${CLOUD_URL}/image`),
     service('compute', 'nova', `${CLOUD_URL}/compute/v2.1`),
@@ -37,6 +40,12 @@ function catalog() {
     service('block-storage', 'cinder', `${CLOUD_URL}/volume/v3`),
     service('placement', 'placement', `${CLOUD_URL}/placement`),
   ];
+  if (!places) return all;
+  const heat = [
+    service('orchestration', 'heat', `${places.identity}/v1/${state.projects[0]!.id}`.replace(':5000', ':8004')),
+    service('cloudformation', 'heat-cfn', `${places.identity}/v1`.replace(':5000', ':8000')),
+  ];
+  return [...all.filter(({ type }) => type in places), ...heat];
 }
 
 function signIn(cloud: Cloud, req: ApiRequest): ApiResponse {
@@ -75,7 +84,7 @@ function signIn(cloud: Cloud, req: ApiRequest): ApiResponse {
           { id: 'role-member', name: 'member' },
           { id: 'role-reader', name: 'reader' },
         ],
-        catalog: catalog(),
+        catalog: catalog(state),
         audit_ids: ['lab'],
         issued_at: stamp(now),
         expires_at: stamp(now + TOKEN_HOURS * 3600 * 1000),
@@ -120,11 +129,15 @@ export function identity(cloud: Cloud, req: ApiRequest): ApiResponse {
   };
   if (req.method !== 'GET') throw notSimulated(req);
   const [, , kind, id, sub] = req.path.split('/').map(decodeURIComponent);
-  if (kind === 'auth' && id === 'catalog') return json(200, { catalog: catalog(), links: {} });
+  if (kind === 'auth' && id === 'catalog') return json(200, { catalog: catalog(state), links: {} });
   if ((kind === 'auth' && id === 'projects') || (kind === 'users' && id === caller.user.id && sub === 'projects')) {
     return json(200, { projects: [projectView(caller.project)], links: {} });
   }
   if (sub) throw notSimulated(req);
+  if (kind === 'services' && !id) {
+    adminOnly('list_services');
+    return json(200, { services: filterItems(catalog(state).map((s) => ({ id: s.id, name: s.name, type: s.type, enabled: true, links: {} })), req.query), links: {} });
+  }
   if (kind === 'projects') {
     if (!id) {
       adminOnly('list_projects');

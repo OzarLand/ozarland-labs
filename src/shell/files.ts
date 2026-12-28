@@ -5,8 +5,8 @@ import type { InitialFiles } from 'just-bash';
 type Write = Parameters<InMemoryFs['writeFile']>;
 type Copy = Parameters<InMemoryFs['cp']>;
 
-/** The programs of a virtual environment. The list of files that is saved has no modes: the place says it. */
-const isProgram = (path: string) => /\/bin\/[^/]+$/.test(path) && !path.endsWith('/activate');
+/** The programs of a virtual environment, and the script of Kolla-Ansible. The list of files that is saved has no modes: the place says it. */
+const isProgram = (path: string) => (/\/bin\/[^/]+$/.test(path) && !path.endsWith('/activate')) || path.endsWith('/share/kolla-ansible/init-runonce');
 
 export class Files extends InMemoryFs {
   /** `sudo` runs a command in the name of the administrator. */

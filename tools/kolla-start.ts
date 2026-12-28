@@ -55,10 +55,10 @@ lab_files
 `;
 
 async function make(description: CloudDescription): Promise<KollaStart> {
-  const { servers = 'deployed', kolla_ansible: tools = 'system', interfaces = ['eth0', 'eth1'], inventory = 'ready', configuration = 'ready', files: more = {}, commands = [], prepared, globals: other = {} } = description.deploy_host ?? {};
+  const { servers = 'deployed', kolla_ansible: tools = 'system', interfaces = ['eth0', 'eth1'], inventory = 'ready', configuration = 'ready', files: more = {}, commands = [], prepared, deployed, globals: other = {} } = description.deploy_host ?? {};
   const state = buildCloud(description);
   const names = state.hosts.map((h) => h.name);
-  state.deployment = newDeployment(names, { tools, interfaces, ...(servers === 'empty' ? { commands: prepared ? ['bootstrap-servers'] : commands } : {}) });
+  state.deployment = newDeployment(names, { tools, interfaces, ...(servers === 'empty' ? { commands: prepared ? ['bootstrap-servers', 'deploy'] : commands } : {}) });
   if (servers === 'empty') for (const name of names) emptyHost(state.deployment, name);
   const cloud = new Cloud(state);
   const python = await loadPyodide({ stdout: () => {}, stderr: () => {} });
@@ -87,6 +87,7 @@ async function make(description: CloudDescription): Promise<KollaStart> {
   }
   if (prepared) {
     run('kolla-ansible', ['bootstrap-servers', '-i', 'multinode'], { HOME, VIRTUAL_ENV: VENV });
+    if (deployed) run('kolla-ansible', ['deploy', '-i', 'multinode'], { HOME, VIRTUAL_ENV: VENV });
     Object.assign(cloud.state.deployment!, { commands, passed: [] });
     for (const name of names) cloud.state.deployment!.hosts[name]!.reached = false;
   }
@@ -101,7 +102,7 @@ async function make(description: CloudDescription): Promise<KollaStart> {
 export async function kollaStart(description: CloudDescription): Promise<KollaStart | undefined> {
   if (!description.control_hosts) return undefined;
   const digest = createHash('sha256').update(JSON.stringify(description));
-  const engine = ['build', 'deployed', 'hosts', 'kolla', 'system'].map((name) => `src/engine/${name}.ts`);
+  const engine = ['build', 'containers', 'deployed', 'hosts', 'kolla', 'services', 'system'].map((name) => `src/engine/${name}.ts`);
   for (const file of ['.cache/client/kolla.zip', '.cache/client/client.zip', 'client/bootstrap.py', 'client/kolla.py', 'tools/kolla-start.ts', ...engine]) digest.update(read(file));
   const kept = path.join(ROOT, `.cache/kolla/${digest.digest('hex').slice(0, 16)}.json`);
   if (existsSync(kept)) return JSON.parse(readFileSync(kept, 'utf8'));

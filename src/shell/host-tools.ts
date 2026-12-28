@@ -3,6 +3,8 @@ import { dhcpNetworks } from '../engine/dhcp.ts';
 import { LIBVIRT, OVS_AGENT, agentOf, agentReady, agentRuns, domains, helperReady, helperRuns, hostAddress, instanceName, stopTime, unitOf } from '../engine/hosts.ts';
 import type { HostAction } from '../engine/hosts.ts';
 import type { CloudState, Host, JournalLine, LogLine } from '../engine/types.ts';
+import { CONTAINERS } from '../engine/containers.ts';
+import type { Known } from '../engine/containers.ts';
 import { fail, out } from './network-tools.ts';
 import type { ToolResult } from './network-tools.ts';
 import { stableHex } from '../engine/ids.ts';
@@ -108,74 +110,18 @@ function readCopies(name: string, program: string, args: string[], m: Machine): 
 
 // ---------------------------------------------------------------- docker
 
-type Known = [name: string, image: string, checked: boolean];
-const COMMON: Known[] = [
-  ['openvswitch_vswitchd', 'openvswitch-vswitchd', true],
-  ['openvswitch_db', 'openvswitch-db-server', true],
-  ['kolla_toolbox', 'kolla-toolbox', false],
-  ['fluentd', 'fluentd', false],
-  ['cron', 'cron', false],
-];
-/** Containers with ML2/OVS, and whether they have a health check. */
-/** The agents of Neutron on the host of the routers. */
-const NETWORK: Known[] = [
-  ['neutron_metadata_agent', 'neutron-metadata-agent', true],
-  ['neutron_l3_agent', 'neutron-l3-agent', true],
-  ['neutron_dhcp_agent', 'neutron-dhcp-agent', true],
-  ['neutron_openvswitch_agent', 'neutron-openvswitch-agent', true],
-];
-const CONTAINERS: Record<Host['role'], Known[]> = {
-  compute: [
-    ['neutron_openvswitch_agent', 'neutron-openvswitch-agent', true],
-    ['nova_compute', 'nova-compute', true],
-    ['nova_libvirt', 'nova-libvirt', true],
-    ['nova_ssh', 'nova-ssh', true],
-    ...COMMON,
-  ],
-  network: [...NETWORK, ...COMMON],
-  // What `enable_openstack_core` brings, with the groups `control`, `network` and `monitoring` on the same host.
-  control: [
-    ['horizon', 'horizon', true],
-    ['heat_engine', 'heat-engine', true],
-    ['heat_api_cfn', 'heat-api-cfn', true],
-    ['heat_api', 'heat-api', true],
-    ...NETWORK,
-    ['neutron_periodic_worker', 'neutron-server', true],
-    ['neutron_rpc_server', 'neutron-server', true],
-    ['neutron_server', 'neutron-server', true],
-    ['nova_novncproxy', 'nova-novncproxy', true],
-    ['nova_conductor', 'nova-conductor', true],
-    ['nova_metadata', 'nova-api', true],
-    ['nova_api', 'nova-api', true],
-    ['nova_scheduler', 'nova-scheduler', true],
-    ['placement_api', 'placement-api', true],
-    ['glance_api', 'glance-api', true],
-    ['keystone', 'keystone', true],
-    ['keystone_fernet', 'keystone-fernet', true],
-    ['keystone_ssh', 'keystone-ssh', true],
-    ['rabbitmq', 'rabbitmq', true],
-    ['memcached', 'memcached', true],
-    ['mariadb', 'mariadb-server', true],
-    ['keepalived', 'keepalived', false],
-    ['proxysql', 'proxysql', true],
-    ['haproxy', 'haproxy', true],
-    ...COMMON,
-  ],
-  storage: [
-    ['cinder_backup', 'cinder-backup', true],
-    ['cinder_volume', 'cinder-volume', true],
-    ['iscsid', 'iscsid', false],
-    ['tgtd', 'tgtd', false],
-    ...COMMON.filter(([name]) => !name.startsWith('openvswitch')),
-  ],
-};
 /** The DHCP agent runs one dnsmasq for each network, in a container of its own that outlives it. */
-const containersOf = ({ host, state }: Machine): Known[] => [
-  ...(host.role === 'network' || host.role === 'control'
-    ? dhcpNetworks(state).map((id): Known => [`neutron_dhcp_agent_dnsmasq_qdhcp-${id}`, 'neutron-dhcp-agent', false])
-    : []),
-  ...CONTAINERS[host.role],
-];
+const containersOf = ({ host, state }: Machine): Known[] => {
+  const place = state.deployment?.hosts[host.name];
+  // During the first deployment, those that are there. The newest comes first.
+  if (place?.bare) return Object.entries(place.containers).map(([name, c]): Known => [name, c.image ?? name, c.checked ?? false]).reverse();
+  return [
+    ...(host.role === 'network' || host.role === 'control'
+      ? dhcpNetworks(state).map((id): Known => [`neutron_dhcp_agent_dnsmasq_qdhcp-${id}`, 'neutron-dhcp-agent', false])
+      : []),
+    ...CONTAINERS[host.role],
+  ];
+};
 
 /** A length of time as Docker says it. */
 function ago(ms: number): string {
@@ -199,8 +145,9 @@ const HEALTH_CHECK = 30_000;
 function container(m: Machine, name: string) {
   const { host, now } = m;
   const [, image, checked] = containersOf(m).find(([n]) => n === name)!;
-  const isAgent = name === agentOf(host).container;
-  const helper = host.helpers[name];
+  const bare = m.state.deployment?.hosts[host.name]?.bare ?? false;
+  const isAgent = !bare && name === agentOf(host).container;
+  const helper = bare ? undefined : host.helpers[name];
   const running = isAgent ? agentRuns(host, now) : !helper || helperRuns(helper, now);
   const stopped = isAgent ? host.agent.stopped_at : (helper?.stopped_at ?? null);
   // Some containers restart alone; the other containers started with the host, or long ago.
@@ -217,6 +164,7 @@ function container(m: Machine, name: string) {
     id: stableHex(`${host.name} ${name}`).slice(0, 12),
     image: `quay.io/openstack.kolla/${image}:2026.1-ubuntu-noble`,
     running,
+    created: bare ? `${ago(now - started!)} ago` : '2 months ago',
     started,
     stopped,
     health,
@@ -282,7 +230,7 @@ function dockerPs(m: Machine, args: string[]): ToolResult {
     }
     return out(table ? columns(lines.map((l) => l.split('\t')), 3) : lines.map((l) => `${l}\n`).join(''));
   }
-  const rows = found.map((c) => [c.id, c.image, '"dumb-init --single-…"', '2 months ago', c.status, '', c.name]);
+  const rows = found.map((c) => [c.id, c.image, '"dumb-init --single-…"', c.created, c.status, '', c.name]);
   return out(columns([['CONTAINER ID', 'IMAGE', 'COMMAND', 'CREATED', 'STATUS', 'PORTS', 'NAMES'], ...rows], 3));
 }
 

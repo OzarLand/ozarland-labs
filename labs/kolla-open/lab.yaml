@@ -1,0 +1,118 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 28
+title: Open the cloud
+summary: The services run, and the cloud is empty. Get your account, bring a first image and a network, and reach a first VM from outside.
+level: beginner
+minutes: 25
+releases: ["2026.1"]
+cloud: three-servers
+changes:
+  outside: { cidr: 203.0.113.0/24, gateway: 203.0.113.1 }
+  deploy_host:
+    inventory: ready
+    configuration: ready
+    prepared: true
+    deployed: true
+    commands: [post-deploy]
+    files:
+      outside.txt: |
+        The cable of the second cards leads to this network:
+
+        - addresses: 203.0.113.0/24
+        - way out (gateway): 203.0.113.1
+        - free for the cloud: from 203.0.113.100 to 203.0.113.199
+
+        The other addresses belong to machines of the island. Do not take them.
+        Jo
+
+objectives:
+  - id: account
+    text: "The files of the administrator are in `/etc/kolla`."
+    check: { resource: deploy, name: deploy, where: { passed: post-deploy } }
+    hints:
+      - "Kolla-Ansible writes them for you: `kolla-ansible post-deploy -i multinode`. Then `ls /etc/kolla`."
+
+  - id: answers
+    text: "The VM `demo1` runs on your cloud, and answers to `ping` from your computer."
+    check: { resource: server, name: demo1, where: { status: ACTIVE, image: cirros, reachable: icmp } }
+    hints:
+      - "`Missing value auth-url` means that no account is loaded: `source /etc/kolla/admin-openrc.sh`."
+      - "The last lines of `init-runonce` give the command. On one line: `openstack server create --image cirros --flavor m1.tiny --key-name mykey --network demo-net demo1`."
+      - "From outside, the only door is a floating IP. The outside network is called `public1`: `openstack floating ip create public1`, then `openstack server add floating ip demo1` followed by the address you received."
+      - "It has a floating IP, and `ping` loses everything? Compare `openstack subnet show public1-subnet` with `outside.txt`. If the addresses are wrong, the simplest is to start this lab again: the script works only once. If they are right, look at what is let in: `openstack security group rule list default`."
+
+  - id: password
+    text: "Someone asks for the password of the administrator, and `admin-openrc.sh` is lost. Where is it?"
+    question:
+      choices:
+        - text: "In `/etc/kolla/passwords.yml`, on the line `keystone_admin_password`"
+          correct: true
+          why: "`kolla-genpwd` wrote it there in lab 4, `deploy` gave it to Keystone, and `post-deploy` only copies it. So `post-deploy` can make the file again. Keep `passwords.yml` in a safe place: it opens the whole cloud."
+        - text: "In `/etc/kolla/globals.yml`, with the other settings"
+          why: "`globals.yml` holds no secret. That is why you can show it to a colleague, or keep its history."
+        - text: "Nowhere: `post-deploy` makes a new one each time"
+          why: "Then the accounts would stop working at each run. It reads the same password again."
+      shown_by: grep keystone_admin_password /etc/kolla/passwords.yml
+      shows: "keystone_admin_password: lab"
+    hints:
+      - "`grep keystone_admin /etc/kolla/*.yml` looks in all the files at once."
+
+  - id: outside
+    text: "Kest ran `init-runonce` on another cloud, plugged into the same outside, without giving any value. All went well, a VM got the floating IP 10.0.2.163, and `ping` gets no answer. Why?"
+    question:
+      choices:
+        - text: "The outside network of OpenStack has addresses that do not exist on the cable"
+          correct: true
+          why: "Without a value, the script takes `10.0.2.0/24`. OpenStack cannot check it: it creates what you describe. On the cable, the machines are in `203.0.113.0/24`, and nobody knows the way to `10.0.2.163`."
+        - text: "The security group lets nothing in"
+          why: "It is the usual reason, but not here: the script adds a rule for `icmp`, with or without values. Look for `security group rule create` in it."
+        - text: "The router of the VM has no way out"
+          why: "The script plugs `demo-router` into `public1` in both cases. The router works. It is the network behind it that is not the real one."
+      shown_by: grep EXT_NET_CIDR= kolla-venv/share/kolla-ansible/init-runonce
+      shows: 10.0.2.0/24
+    hints:
+      - "What does the script use when you give nothing? `grep EXT_NET kolla-venv/share/kolla-ansible/init-runonce`"
+      - "Is 10.0.2.163 one of the addresses of `outside.txt`?"
+
+solution:
+  - kolla-ansible post-deploy -i multinode
+  - source /etc/kolla/admin-openrc.sh
+  - openstack compute service list
+  - EXT_NET_CIDR=203.0.113.0/24 EXT_NET_GATEWAY=203.0.113.1 EXT_NET_RANGE=start=203.0.113.100,end=203.0.113.199 kolla-venv/share/kolla-ansible/init-runonce
+  - openstack server create --image cirros --flavor m1.tiny --key-name mykey --network demo-net --wait demo1
+  - openstack floating ip create public1
+  - openstack server add floating ip demo1 $(openstack floating ip list -f value -c "Floating IP Address")
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: the script keeps its own addresses
+    commands:
+      - kolla-ansible post-deploy -i multinode
+      - source /etc/kolla/admin-openrc.sh
+      - kolla-venv/share/kolla-ansible/init-runonce
+      - openstack server create --image cirros --flavor m1.tiny --key-name mykey --network demo-net --wait demo1
+      - openstack floating ip create public1
+      - openstack server add floating ip demo1 $(openstack floating ip list -f value -c "Floating IP Address")
+    open: [answers, password, outside]
+  - name: the VM is in a security group that lets nothing in
+    commands:
+      - kolla-ansible post-deploy -i multinode
+      - source /etc/kolla/admin-openrc.sh
+      - EXT_NET_CIDR=203.0.113.0/24 EXT_NET_GATEWAY=203.0.113.1 EXT_NET_RANGE=start=203.0.113.100,end=203.0.113.199 kolla-venv/share/kolla-ansible/init-runonce
+      - openstack security group create closed
+      - openstack server create --image cirros --flavor m1.tiny --key-name mykey --network demo-net --security-group closed --wait demo1
+      - openstack floating ip create public1
+      - openstack server add floating ip demo1 $(openstack floating ip list -f value -c "Floating IP Address")
+    open: [answers, password, outside]
+  - name: the VM has no address outside
+    commands:
+      - kolla-ansible post-deploy -i multinode
+      - source /etc/kolla/admin-openrc.sh
+      - EXT_NET_CIDR=203.0.113.0/24 EXT_NET_GATEWAY=203.0.113.1 EXT_NET_RANGE=start=203.0.113.100,end=203.0.113.199 kolla-venv/share/kolla-ansible/init-runonce
+      - openstack server create --image cirros --flavor m1.tiny --key-name mykey --network demo-net --wait demo1
+    open: [answers, password, outside]
+
+learn_more:
+  - { title: "Using OpenStack, in the quick start", url: "https://docs.openstack.org/kolla-ansible/2026.1/user/quickstart.html" }

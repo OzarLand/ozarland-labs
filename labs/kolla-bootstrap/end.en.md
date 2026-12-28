@@ -18,4 +18,4 @@ when a run stops in the middle, you repair the cause and give the same command a
 day you add a server, limit it to the new one: `--limit compute-3`.
 
 **What is different on a real server.** The work was that of the real `kolla-ansible`, and the servers were simulated: no
-package was downloaded. Count several minutes. We have not compared this run with one on real servers.
+package was downloaded.. We have not compared this run with one on real servers.

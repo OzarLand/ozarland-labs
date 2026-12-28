@@ -5,7 +5,7 @@
  * Glance 32.0.0, Keystone 29.0.2, Cinder 28.3.0,
  * Placement 15.0.0). What it does not know, it refuses with an error 501.
  */
-import { ApiError, errorResponse } from './http.ts';
+import { ApiError, CLOUD_URL, errorResponse } from './http.ts';
 import type { ApiRequest, ApiResponse, Service } from './http.ts';
 import { identity } from './identity.ts';
 import { settleHosts } from './hosts.ts';
@@ -14,6 +14,7 @@ import { image } from './image.ts';
 import { compute, settleServers } from './compute.ts';
 import { network } from './network.ts';
 import { placement } from './placement-api.ts';
+import { endpoints } from './services.ts';
 import { settleVolumes, volume } from './volumes.ts';
 import type { CloudState, Project, User } from './types.ts';
 
@@ -65,7 +66,26 @@ export class Cloud {
   /** Answers one request of the client. */
   handle(method: string, url: string, headers: Record<string, string>, body: string | null): ApiResponse {
     this.settle();
-    const { pathname, searchParams } = new URL(url);
+    const places = endpoints(this.state);
+    if (places) return this.handleAt(places, method, url, headers, body);
+    return this.answer(method, new URL(url), headers, body);
+  }
+
+  /** A cloud that Kolla-Ansible deployed: each service has its own port, behind one address. */
+  private handleAt(places: Partial<Record<Service, string>>, method: string, url: string, headers: Record<string, string>, body: string | null): ApiResponse {
+    const { origin, hostname, port, pathname, search } = new URL(url);
+    const service = Object.entries(places).find(([, place]) => place === origin)?.[0];
+    if (!service) {
+      const text = `HTTPConnectionPool(host='${hostname}', port=${port || 80}): Max retries exceeded with url: ${pathname} (Caused by NewConnectionError('Failed to establish a new connection: [Errno 111] Connection refused'))`;
+      return { status: 0, headers: {}, body: text };
+    }
+    const answer = this.answer(method, new URL(`${CLOUD_URL}/${service}${pathname}${search}`), headers, body);
+    // The services write their links with the address of the other labs.
+    const moved = Object.entries(places).reduce((text, [name, place]) => text.replaceAll(`${CLOUD_URL}/${name}`, place!), answer.body);
+    return { ...answer, body: moved };
+  }
+
+  private answer(method: string, { pathname, searchParams }: URL, headers: Record<string, string>, body: string | null): ApiResponse {
     const [, name = '', ...rest] = pathname.split('/');
     const service = name as Service;
     if (!Object.hasOwn(SERVICES, service)) {
@@ -77,7 +97,8 @@ export class Cloud {
       path: `/${rest.join('/')}`.replace(/(.)\/$/, '$1'),
       query: searchParams,
       headers: lowered,
-      body: body ? JSON.parse(body) : null,
+      // The file of an image is not JSON.
+      body: !body || lowered['content-type'] === 'application/octet-stream' ? body : JSON.parse(body),
     };
     try {
       return SERVICES[service](this, req);

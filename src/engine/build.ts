@@ -32,6 +32,8 @@ export interface DeployHost {
   commands?: string[];
   /** Docker is already there: `bootstrap-servers` ran. */
   prepared?: boolean;
+  /** The cloud is there: `deploy` ran. */
+  deployed?: boolean;
   /** Servers whose clock nobody keeps right. */
   clock_stopped?: string[];
   /** Addresses that a forgotten machine has. */
@@ -83,6 +85,8 @@ export interface CloudDescription {
     os_distro?: string;
     login?: string;
   }[];
+  /** What the cable of the external network leads to. Without it, any external network works. */
+  outside?: CloudState['outside'];
   networks: { name: string; external?: boolean; subnet: { name: string; cidr: string; dns?: string[]; dhcp?: boolean } }[];
   /** `address` is the one the router takes on the external network. */
   routers?: { name: string; external: string; address: string; networks: string[]; snat?: boolean }[];
@@ -187,8 +191,10 @@ export function filesOf({ deploy_host }: CloudDescription, kolla?: KollaStart): 
 
 export function buildCloud(d: CloudDescription, now = Date.now(), kolla?: KollaStart): CloudState {
   const created_at = CREATED_AT;
-  const project = { id: stableHex(`project ${d.project}`), name: d.project };
   const admins = { id: stableHex('project admin'), name: 'admin' };
+  /** A cloud that the learner deploys has the accounts that Kolla-Ansible makes. */
+  const fresh = d.deploy_host?.servers === 'empty';
+  const project = fresh ? admins : { id: stableHex(`project ${d.project}`), name: d.project };
   const user = { id: stableHex(`user ${d.user}`), name: d.user, password: LAB_PASSWORD, project_id: project.id, admin: false };
   const administrator = { id: stableHex('user admin'), name: 'admin', password: LAB_PASSWORD, project_id: admins.id, admin: true };
   const owner = (external?: boolean) => (external ? admins.id : project.id);
@@ -203,8 +209,9 @@ export function buildCloud(d: CloudDescription, now = Date.now(), kolla?: KollaS
   const state: CloudState = {
     ...(kolla ? { deployment: deploymentOf(d, kolla) } : {}),
     release: d.release,
-    projects: [project, admins],
-    users: d.admin ? [user, administrator] : [user],
+    ...(d.outside ? { outside: d.outside } : {}),
+    projects: fresh ? [admins, { id: stableHex('project service'), name: 'service' }] : [project, admins],
+    users: fresh ? [administrator] : d.admin ? [user, administrator] : [user],
     quota: { ...d.quota },
     clock_shift: 0,
     tokens: [],
@@ -255,7 +262,7 @@ export function buildCloud(d: CloudDescription, now = Date.now(), kolla?: KollaS
     })),
     ports: [],
     floating_ips: [],
-    security_groups: [defaultGroup(project.id), defaultGroup(admins.id)],
+    security_groups: (fresh ? [admins] : [project, admins]).map((p) => defaultGroup(p.id)),
     keypairs: (d.keypairs ?? []).map((k) => ({
       ...k,
       fingerprint: fingerprint(k.public_key),

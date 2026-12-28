@@ -84,8 +84,9 @@
         },
         "inventory": { "enum": ["none", "example", "ready"], "description": "~/multinode. example: as Kolla-Ansible gives it." },
         "configuration": { "enum": ["none", "example", "ready"], "description": "globals.yml and passwords.yml, in /etc/kolla." },
-        "commands": { "type": "array", "items": { "enum": ["bootstrap-servers", "prechecks"] }, "description": "What kolla-ansible can do to empty servers." },
+        "commands": { "type": "array", "items": { "enum": ["bootstrap-servers", "prechecks", "pull", "deploy", "reconfigure", "post-deploy"] }, "description": "What kolla-ansible can do to empty servers." },
         "prepared": { "type": "boolean", "description": "bootstrap-servers has run: Docker is there." },
+        "deployed": { "type": "boolean", "description": "The cloud is there: deploy has run, and nobody opened it yet." },
         "clock_stopped": { "type": "array", "items": { "$ref": "#/definitions/name" }, "description": "Servers whose clock nobody keeps right." },
         "strangers": { "type": "array", "items": { "type": "string" }, "description": "Addresses that a forgotten machine has." },
         "other_interfaces": {
@@ -97,6 +98,13 @@
         "globals": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Values of globals.yml, when the configuration is ready." },
         "files": { "type": "object", "description": "Other files, by their name in the home folder.", "additionalProperties": { "type": "string" } }
       }
+    },
+    "outside": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cidr", "gateway"],
+      "description": "The network that the second interfaces are plugged into. An external network that does not describe it leads nowhere.",
+      "properties": { "cidr": { "type": "string", "pattern": "^\\d+(\\.\\d+){3}/\\d+$" }, "gateway": { "$ref": "#/definitions/address" } }
     },
     "network_hosts": {
       "type": "array",

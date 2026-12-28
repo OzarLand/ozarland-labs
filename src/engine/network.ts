@@ -6,6 +6,7 @@ import { newId, newMac } from './ids.ts';
 import { overlaps, parseCidr, toNumber, toText } from './ipv4.ts';
 import { agents, dhcpAgents, l3Agents } from './agents.ts';
 import { filterItems } from './lists.ts';
+import { isDeployed } from './deployed.ts';
 import type {
   CloudState,
   FloatingIp,
@@ -52,6 +53,10 @@ const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d+Z$/, 'Z');
 export function freeAddress(state: CloudState, subnet: Subnet): string | null {
   const range = parseCidr(subnet.cidr)!;
   const taken = takenAddresses(state, subnet);
+  if (subnet.pools) {
+    const free = subnet.pools.flatMap(({ start, end }) => Array.from({ length: toNumber(end) - toNumber(start) + 1 }, (_, i) => toText(toNumber(start) + i))).filter((a) => !taken.has(a));
+    return free[crypto.getRandomValues(new Uint32Array(1))[0]! % free.length] ?? null;
+  }
   const first = range.first + 1;
   const size = range.last - first;
   if (size <= 0) return null;
@@ -164,6 +169,7 @@ const networkView = (state: CloudState) => (n: Network) => ({
   ipv4_address_scope: null,
   ipv6_address_scope: null,
   port_security_enabled: true,
+  ...(n.physical_network ? { 'provider:network_type': 'flat', 'provider:physical_network': n.physical_network, 'provider:segmentation_id': null } : {}),
   ...common(n),
 });
 
@@ -179,7 +185,7 @@ function subnetView(s: Subnet) {
     ip_version: 4,
     cidr: s.cidr,
     gateway_ip: s.gateway_ip,
-    allocation_pools: [{ start: toText(first), end: toText(range.last - 1) }],
+    allocation_pools: s.pools ?? [{ start: toText(first), end: toText(range.last - 1) }],
     enable_dhcp: s.enable_dhcp,
     dns_nameservers: s.dns_nameservers,
     host_routes: [],
@@ -324,25 +330,60 @@ interface Collection<T extends { id: string }> {
   remove?(c: Context, item: T): void;
 }
 
+const PROVIDER = ['provider:network_type', 'provider:physical_network', 'provider:segmentation_id'];
+
+/** A flat network goes on the physical network that Kolla-Ansible has declared, and only once. */
+function physicalNetwork(c: Context, asked: Asked): string | undefined {
+  if (PROVIDER.every((field) => asked[field] === undefined)) return undefined;
+  if (!c.caller.admin) throw forbidden('(rule:create_network and rule:create_network:provider:network_type)');
+  const name = asked['provider:physical_network'];
+  if (!isDeployed(c.state) || asked['provider:network_type'] !== 'flat') throw unknown('This simulated cloud only knows the flat provider networks of a cloud deployed with Kolla-Ansible.');
+  if (!name) throw invalid('physical_network required for flat provider network');
+  if (name !== 'physnet1') throw invalid(`physical_network '${name}' unknown for flat provider network`);
+  if (c.state.networks.some((n) => n.physical_network === name)) {
+    throw inUse('FlatNetworkInUse', `Unable to create the flat network. Physical network ${name} is in use.`);
+  }
+  return name;
+}
+
+/** The addresses that Neutron may give in a subnet. */
+function poolsOf(asked: Asked, cidr: string, gateway: string | null): Subnet['pools'] {
+  if (!asked.allocation_pools?.length) return undefined;
+  const range = parseCidr(cidr)!;
+  for (const { start, end } of asked.allocation_pools) {
+    const pool = `${start}-${end}`;
+    const [first, last] = [toNumber(start), toNumber(end)];
+    if (!(first <= last)) throw new ApiError(400, 'InvalidAllocationPool', `The allocation pool ${pool} is not valid.`);
+    if (first <= range.first || last >= range.last) throw new ApiError(400, 'OutOfBoundsAllocationPool', `The allocation pool ${pool} spans beyond the subnet cidr ${cidr}.`);
+    if (gateway && toNumber(gateway) >= first && toNumber(gateway) <= last) {
+      throw inUse('GatewayConflictWithAllocationPools', `Gateway ip ${gateway} conflicts with allocation pool ${pool}.`);
+    }
+  }
+  return asked.allocation_pools;
+}
+
 const networks: Collection<Network> = {
   one: 'network',
   items: (c) => c.state.networks.filter((n) => owns(c, n) || n.shared || n.external),
   view: networkView,
   missing: (id) => missing('Network', id),
   create(c, asked) {
-    onlyKnown(asked, ['name', 'admin_state_up', 'description', 'shared', 'router:external', 'mtu', ...OWNER_FIELDS]);
+    onlyKnown(asked, ['name', 'admin_state_up', 'description', 'shared', 'router:external', 'mtu', ...PROVIDER, ...OWNER_FIELDS]);
     for (const field of ['shared', 'router:external']) {
       if (asked[field] === true && !c.caller.admin) {
         throw forbidden(`(rule:create_network and rule:create_network:${field})`);
       }
     }
+    const physical_network = physicalNetwork(c, asked);
     checkQuota(c, c.state.networks, 'networks');
     const network: Network = {
       id: newId(),
       name: asked.name ?? '',
       external: asked['router:external'] ?? false,
       shared: asked.shared ?? false,
-      mtu: asked.mtu ?? 1442,
+      // VXLAN takes 50 bytes of each packet, a flat network takes none.
+      mtu: asked.mtu ?? (physical_network ? 1500 : isDeployed(c.state) ? 1450 : 1442),
+      ...(physical_network ? { physical_network } : {}),
       description: asked.description ?? '',
       admin_state_up: asked.admin_state_up ?? true,
       ...born(c),
@@ -378,7 +419,7 @@ const subnets: Collection<Subnet> = {
   missing: (id) => missing('Subnet', id),
   create(c, asked) {
     const { state } = c;
-    const known = ['name', 'network_id', 'cidr', 'ip_version', 'gateway_ip', 'enable_dhcp', 'dns_nameservers', 'description'];
+    const known = ['name', 'network_id', 'cidr', 'ip_version', 'gateway_ip', 'enable_dhcp', 'dns_nameservers', 'allocation_pools', 'description'];
     onlyKnown(asked, [...known, ...OWNER_FIELDS]);
     if (Number(asked.ip_version ?? 4) !== 4) throw unknown('This simulated cloud only knows IPv4 subnets.');
     const network = networks.items(c).find((n) => n.id === asked.network_id);
@@ -393,12 +434,15 @@ const subnets: Collection<Subnet> = {
       }
     }
     checkQuota(c, state.subnets, 'subnets');
+    const gateway_ip = asked.gateway_ip === undefined ? toText(range.first + 1) : asked.gateway_ip;
+    const pools = poolsOf(asked, cidr, gateway_ip);
     const subnet: Subnet = {
       id: newId(),
       name: asked.name ?? '',
       network_id: network.id,
       cidr,
-      gateway_ip: asked.gateway_ip === undefined ? toText(range.first + 1) : asked.gateway_ip,
+      gateway_ip,
+      ...(pools ? { pools } : {}),
       enable_dhcp: asked.enable_dhcp ?? true,
       dns_nameservers: asked.dns_nameservers ?? [],
       description: asked.description ?? '',

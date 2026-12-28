@@ -184,6 +184,34 @@ function flavorView(flavor: Flavor, version: number) {
   };
 }
 
+/** A size of VM, which only the administrator adds. */
+function createFlavor({ state }: Context, req: ApiRequest): ApiResponse {
+  const { name, id, ram, vcpus, disk, swap, rxtx_factor, description, ...more } = req.body.flavor;
+  const { 'os-flavor-access:is_public': is_public, 'OS-FLV-EXT-DATA:ephemeral': ephemeral } = more;
+  if (is_public === false || Number(ephemeral ?? 0) || Number(swap ?? 0) || Number(rxtx_factor ?? 1) !== 1 || description) {
+    throw unknown('This simulated cloud only knows public flavors, with a name, an id, RAM, vCPUs and a disk.');
+  }
+  for (const [field, value, least] of [['ram', ram, 1], ['vcpus', vcpus, 1], ['disk', disk, 0]] as const) {
+    if (!(Number(value) >= least)) throw bad(`Invalid input for field/attribute ${field}. Value: ${value}. ${value} is less than the minimum of ${least}`);
+  }
+  const flavor: Flavor = { id: String(id ?? crypto.randomUUID()), name: String(name).trim(), ram: Number(ram), vcpus: Number(vcpus), disk: Number(disk) };
+  if (state.flavors.some((f) => f.id === flavor.id)) throw conflict(`Flavor with ID ${flavor.id} already exists.`);
+  if (state.flavors.some((f) => f.name === flavor.name)) throw conflict(`Flavor with name ${flavor.name} already exists.`);
+  state.flavors.push(flavor);
+  return json(200, { flavor: flavorView(flavor, microversion(req)) });
+}
+
+/** The limits of the learner's project. The other projects have none of their own here. */
+function updateQuota({ state, caller }: Context, req: ApiRequest, project: string): ApiResponse {
+  if (!caller.admin) throw policy('os_compute_api:os-quota-sets:update');
+  const { force: _, ...asked } = req.body.quota_set as Record<string, unknown>;
+  const known = ['instances', 'cores', 'ram', 'key_pairs'] as const;
+  if (project !== state.projects[0]!.id || Object.keys(asked).some((k) => !(known as readonly string[]).includes(k))) throw notSimulated(req);
+  for (const name of known) if (asked[name] !== undefined) state.quota[name] = Number(asked[name]);
+  const { instances, cores, ram, key_pairs } = state.quota;
+  return json(200, { quota_set: { instances, cores, ram, key_pairs, metadata_items: 128, server_groups: 10, server_group_members: 10 } });
+}
+
 /** What Nova thinks of the host of a VM. `UNKNOWN`: its service no longer reports. */
 function hostStatus({ cloud, state }: Context, server: Server): string {
   const host = state.hosts.find((h) => h.name === server.host);
@@ -740,6 +768,8 @@ function route(cloud: Cloud, req: ApiRequest): ApiResponse {
 
   if (kind === 'os-services') return services(c, req, parts[0]);
 
+  if (kind === 'flavors' && req.method === 'POST' && !parts.length && caller.admin) return createFlavor(c, req);
+  if (kind === 'os-quota-sets' && req.method === 'PUT' && parts.length === 1) return updateQuota(c, req, parts[0]!);
   if (req.method !== 'GET') {
     if (kind === 'flavors' && !caller.admin) throw policy('os_compute_api:os-flavor-manage:create');
     throw notSimulated(req);

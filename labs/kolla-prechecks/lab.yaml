@@ -104,6 +104,8 @@ causes:
       3. `globals.yml` holds one value for all the servers, and it **wins over the inventory**. So the setting had to leave
          `globals.yml`, and each server got its own value on its line of `multinode`:
          `compute-1 network_interface=eno1`, and `ens3` for the two others.
+      4. `neutron_external_interface` still says `ens4`, and `compute-1` has no card of that name. That is fine: in this cloud,
+         only the server of the group `network` plugs its second card into the outside.
 
       **The lesson:** what is the same everywhere goes in `globals.yml`. What differs from one server to another goes in the
       inventory. A setting that stays in both keeps the value of `globals.yml`, without a word.

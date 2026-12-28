@@ -13,6 +13,15 @@ export interface Image {
   os_distro?: string;
   /** What the console prints when a VM boots from this image. */
   login?: string;
+  /** The system inside, when it is not a property of the image. */
+  system?: string;
+  /** The learner is making it: `queued` until its file comes. */
+  status?: 'queued' | 'active';
+  visibility?: string;
+  owner?: string;
+  created_at?: string;
+  /** What its maker wrote on it. */
+  properties?: Record<string, string>;
 }
 
 export interface Flavor {
@@ -29,6 +38,8 @@ export interface Network {
   external: boolean;
   shared: boolean;
   mtu: number;
+  /** A flat network, on this physical network. Only in a cloud that the learner deploys. */
+  physical_network?: string;
   /** Project that owns the network. */
   project_id: string;
   created_at: string;
@@ -44,6 +55,8 @@ export interface Subnet {
   gateway_ip: string | null;
   enable_dhcp: boolean;
   dns_nameservers: string[];
+  /** The addresses that Neutron may give. Without it, all of them. */
+  pools?: { start: string; end: string }[];
   project_id: string;
   created_at: string;
   description: string;
@@ -407,6 +420,8 @@ export interface CloudState {
   hosts: Host[];
   /** Only when the learner has the deploy host, and `kolla-ansible`. */
   deployment?: Deployment;
+  /** The network at the other end of the external cable. */
+  outside?: { cidr: string; gateway: string };
 }
 
 /**
@@ -447,6 +462,9 @@ export interface DeployedHost {
   packages: string[];
   /** The service that keeps the clock right. */
   clock: 'running' | 'stopped';
+  /** What Docker keeps: the images that it has, and its volumes. */
+  images: string[];
+  volumes: string[];
   /** Its network interfaces, when they do not have the names of the others. */
   interfaces?: [string, string];
   files: Record<string, string>;
@@ -455,6 +473,11 @@ export interface DeployedHost {
 }
 
 export interface DeployedContainer {
+  /** The last part of the name of its image, and whether Docker checks its health. Only for a first deployment. */
+  image?: string;
+  checked?: boolean;
+  /** Where its files are on the host, when its name does not say it. */
+  folder?: string;
   /** Its image, volumes and options. When they change, Kolla-Ansible makes a new container. */
   params: string;
   /** The files that it copied at its last start, by their path inside. */
