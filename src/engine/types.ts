@@ -138,6 +138,8 @@ export interface Task {
   migration_id?: number;
   /** A block migration was asked for. */
   block?: boolean;
+  /** The work also needs `cinder-volume`, and gives up at this time. */
+  deadline?: number;
 }
 
 /** One line of `openstack server migration list`. */

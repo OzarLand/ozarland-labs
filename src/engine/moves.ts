@@ -17,6 +17,7 @@ import { newId } from './ids.ts';
 import { page } from './lists.ts';
 import { chooseHost, computes, flavorOf, noValidHost } from './placement.ts';
 import type { Host, Migration, Server, Task, VmState } from './types.ts';
+import { INSIST, moveVolumes } from './volumes.ts';
 
 export type Move = 'evacuate' | 'live-migrate' | 'migrate' | 'confirm' | 'revert';
 
@@ -53,8 +54,8 @@ export function applyMove(
   };
   const source = hostNamed(cloud, server.host)!;
   /** The move does not happen. Only an evacuation puts the VM in error. */
-  const giveUp = (message: string) => {
-    note('error');
+  const giveUp = (message: string, status = 'error') => {
+    note(status);
     record.reason = message;
     server.actions.at(-1)!.message = 'Error';
     if (task.name !== 'evacuate') return finish(server.vm_state);
@@ -71,7 +72,9 @@ export function applyMove(
     if (!host) return giveUp(noValidHost(state, flavorOf(state, server)));
     if (task.block) return giveUp(`${source.name} is not on local storage: Block migration can not be used with shared storage.`);
     note(RUNNING[name], host.name);
-    server.task = { ...task, step: 'finish', host: host.name, next_at: task.started_at + MOVES[name].duration };
+    const next_at = task.started_at + MOVES[name].duration;
+    server.task = { ...task, step: 'finish', host: host.name, next_at };
+    if (name === 'evacuate' && server.mappings.length) server.task.deadline = next_at + INSIST;
     return;
   }
 
@@ -80,15 +83,22 @@ export function applyMove(
     kept.leftovers = kept.leftovers.filter((l) => l.id !== server.id || l.reason !== 'migrated');
   };
   switch (task.name) {
-    case 'evacuate':
+    case 'evacuate': {
+      const failed = server.vm_state === 'error';
+      // Nova shows the name of an error that is not its own.
+      if (!moveVolumes(state, server, hostNamed(cloud, task.host!)!, at)) return giveUp('ClientException', 'failed');
       leaveBehind(state, source, server, 'evacuated');
       server.interrupted = true;
       server.host = task.host!;
       server.launched_at = at;
       note('done');
+      server.fault = null;
       // Since the version 2.95 of the API, an evacuated VM waits, stopped, for someone to start it.
-      ports('DOWN');
-      return finish('stopped');
+      // Not a VM in error: Nova forgets what was asked for, and it runs (`_do_rebuild_instance`).
+      ports(failed ? 'ACTIVE' : 'DOWN');
+      if (failed) askAddress(state, server, at);
+      return finish(failed ? 'active' : 'stopped');
+    }
     case 'live-migrate':
       // The host lost its power on the way: there is nothing left to copy.
       if (!runsOn(state, source, server.id)) return giveUp('The host of the VM went away.');
@@ -216,6 +226,9 @@ export function evacuate(c: Context, server: Server, asked: any, version: number
   const source = state.hosts.find((h) => h.name === server.host);
   if (!source) throw unknown('This simulated cloud only evacuates a VM that has a host.');
   if (serviceUp(source, cloud.now())) throw bad(`Compute service of ${source.name} is still in use.`);
+  if (server.mappings.some((m) => state.volumes.find((v) => v.id === m.volume_id)?.status !== 'in-use')) {
+    throw unknown('This simulated cloud only evacuates a VM whose volumes are in-use.');
+  }
   begin(c, server, 'evacuate', host ? { host } : {});
   return json(200, null);
 }

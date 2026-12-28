@@ -1,6 +1,6 @@
 /**
- * The hosts seen from the inside: power, their agent (`nova-compute`, `neutron-dhcp-agent` on a network host, `cinder-volume` on a storage host), its log
- * and the journal of systemd.
+ * The hosts seen from the inside: power, their agent (`nova-compute`, `neutron-dhcp-agent` on a network host,
+ * `cinder-volume` on a storage host), its log and the journal of systemd.
  *
  * Layout and names are those of Kolla-Ansible 22.2.0 with Docker; the messages come from Nova 33.0.2 and
  * oslo.messaging. How long a start or a power-on takes is invented.
@@ -87,6 +87,14 @@ export const lastReport = (host: Host, now: number) => (agentReady(host, now) ? 
 /** The `State` of the service, for Nova: its last report is recent, and nobody says otherwise. */
 export const serviceUp = (host: Host, now: number) => !host.forced_down && now - lastReport(host, now) <= DOWN_AFTER;
 
+export const storageHost = (state: CloudState): Host | undefined => state.hosts.find((h) => h.role === 'storage');
+
+/** From when `cinder-volume` takes orders. A cloud without a storage host has it, and nobody sees where. */
+export const storageReadyAt = (state: CloudState): number => {
+  const host = storageHost(state);
+  return host ? (readyAt(host) ?? Infinity) : 0;
+};
+
 /** When the work in progress on a VM takes effect. It waits for the agent of its host. */
 export function dueAt(state: CloudState, server: Server): number {
   const { task } = server;
@@ -94,7 +102,8 @@ export function dueAt(state: CloudState, server: Server): number {
   const host = state.hosts.find((h) => h.name === (task.host ?? server.host));
   // The scheduler works on the control plane.
   if (!host || task.step === 'schedule') return task.next_at;
-  return Math.max(task.next_at, readyAt(host) ?? Infinity);
+  const from = Math.max(task.next_at, readyAt(host) ?? Infinity);
+  return task.deadline === undefined ? from : Math.max(from, Math.min(storageReadyAt(state), task.deadline));
 }
 
 /** The virtual machines that libvirt has on a host. */
