@@ -6,7 +6,7 @@ import type { HostFault } from './hosts.ts';
 import { stableHex, stableId, stableMac } from './ids.ts';
 import { ROUTER_GATEWAY, ROUTER_INTERFACE } from './network.ts';
 import { allocate, allocations, resourcesOf } from './placement.ts';
-import type { CloudState, Port, SecurityGroupRule, Server, Volume } from './types.ts';
+import type { CloudState, Deployment, Port, SecurityGroupRule, Server, Volume } from './types.ts';
 import { writeRefusal } from './volumes.ts';
 
 interface RuleDescription {
@@ -40,6 +40,8 @@ export interface CloudDescription {
   network_hosts?: { name: string; fault?: HostFault }[];
   /** The host of the volumes. Without one, the cloud has it, and nobody sees where. */
   storage_hosts?: { name: string; fault?: HostFault }[];
+  /** The host of the APIs and of the databases. The computer of the learner is then the deploy host, with `kolla-ansible`. */
+  control_hosts?: { name: string; fault?: undefined }[];
   flavors: { name: string; id: string; vcpus: number; ram_mb: number; disk_gb: number }[];
   images: {
     name: string;
@@ -129,8 +131,14 @@ const CREATED_AT = '2026-04-01T08:00:00Z';
 /** Passwords of the fictional users. They open nothing but the simulation. */
 export const LAB_PASSWORD = 'lab';
 
+/** What a first run of `kolla-ansible` leaves behind it (`tools/kolla-start.ts`), and the files of the deploy host. */
+export interface KollaStart {
+  deployment: Deployment;
+  files: Record<string, string>;
+}
+
 /** `now` is the time of the learner: what happened to a host happened a while before. */
-export function buildCloud(d: CloudDescription, now = Date.now()): CloudState {
+export function buildCloud(d: CloudDescription, now = Date.now(), kolla?: KollaStart): CloudState {
   const created_at = CREATED_AT;
   const project = { id: stableHex(`project ${d.project}`), name: d.project };
   const admins = { id: stableHex('project admin'), name: 'admin' };
@@ -143,8 +151,10 @@ export function buildCloud(d: CloudDescription, now = Date.now()): CloudState {
     ...d.hosts.map((h) => ({ ...h, role: 'compute' as const })),
     ...(d.network_hosts ?? []).map((h) => ({ vcpus: 8, ram_mb: 16384, disk_gb: 100, disabled: undefined, ...h, role: 'network' as const })),
     ...(d.storage_hosts ?? []).map((h) => ({ vcpus: 8, ram_mb: 16384, disk_gb: 2000, disabled: undefined, ...h, role: 'storage' as const })),
+    ...(d.control_hosts ?? []).map((h) => ({ vcpus: 8, ram_mb: 32768, disk_gb: 500, disabled: undefined, ...h, role: 'control' as const })),
   ];
   const state: CloudState = {
+    ...(kolla ? { deployment: structuredClone(kolla.deployment) } : {}),
     release: d.release,
     projects: [project, admins],
     users: d.admin ? [user, administrator] : [user],

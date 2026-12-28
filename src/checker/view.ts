@@ -1,5 +1,6 @@
 /** A simple picture of the cloud, with names instead of identifiers. The checks and the map of the page read it. */
-import { domains, helperRuns, plugsNow, serviceUp } from '../engine/hosts.ts';
+import { RESERVED, setting, writtenNova } from '../engine/deployed.ts';
+import { RESERVED_RAM, domains, helperRuns, plugsNow, serviceUp } from '../engine/hosts.ts';
 import type { CloudState, Port } from '../engine/types.ts';
 import { serverStatus } from '../engine/compute.ts';
 import { interfacesOf } from '../engine/network.ts';
@@ -56,6 +57,12 @@ export interface CloudView {
     guests: string[];
     /** A VM created there now would be plugged into its network. */
     plugs: boolean;
+    /** What its nova-compute keeps for the host, as it told Placement. */
+    reserved_ram_mb: number;
+    /** What Kolla-Ansible wrote last for it: the next run gives this value again. `0` without `kolla-ansible`. */
+    kolla_reserved_ram_mb: number;
+    /** `kolla-ansible` restarted something else than nova-compute. */
+    disturbed: boolean;
   }[];
 }
 
@@ -151,6 +158,9 @@ export function viewOf(state: CloudState, now = Date.now() + state.clock_shift):
       counted_right: countsRight(state, h),
       guests: domains(state, h).map(({ id }) => [...state.servers, ...h.leftovers].find((s) => s.id === id)!.name),
       plugs: plugsNow(h, now),
+      reserved_ram_mb: h.reserved_ram,
+      kolla_reserved_ram_mb: state.deployment && h.role === 'compute' ? Number(setting(writtenNova(state.deployment, h.name), 'DEFAULT', RESERVED) ?? RESERVED_RAM) : 0,
+      disturbed: Object.entries(state.deployment?.hosts[h.name]?.containers ?? {}).some(([n, c]) => n !== 'nova_compute' && c.started_at !== null),
       restarted: Object.entries(h.helpers).filter(([, c]) => c.restarted && helperRuns(c, now)).map(([n]) => n),
     })),
   };

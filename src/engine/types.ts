@@ -266,10 +266,15 @@ export interface Attachment {
 
 export interface Host {
   name: string;
-  /** Only a `compute` host runs VMs. `network` carries the routers and the DHCP service, `storage` carries the volumes. */
-  role: 'compute' | 'network' | 'storage';
+  /**
+   * Only a `compute` host runs VMs. `network` carries the routers and the DHCP service, `storage` carries the volumes, and
+   * `control` carries the APIs, the databases, the routers and the DHCP service.
+   */
+  role: 'compute' | 'network' | 'storage' | 'control';
   vcpus: number;
   ram: number;
+  /** The memory that Nova keeps for the host itself, as its agent told Placement. */
+  reserved_ram: number;
   disk: number;
   enabled: boolean;
   disabled_reason: string | null;
@@ -400,4 +405,35 @@ export interface CloudState {
   placement_generation: number;
   migrations: Migration[];
   hosts: Host[];
+  /** Only when the learner has the deploy host, and `kolla-ansible`. */
+  deployment?: Deployment;
+}
+
+/** What Kolla-Ansible put on the hosts. */
+export interface Deployment {
+  /** The texts of the files, by their MD5: many hosts have the same ones. */
+  texts: Record<string, string>;
+  hosts: Record<string, DeployedHost>;
+  /** What its runs created besides files and containers: databases, accounts, services, settings of the kernel. */
+  created: string[];
+  /** The cells of Nova, as `nova-manage cell_v2 list_cells` shows them. */
+  cells: { name: string; uuid: string; transport_url: string; database: string }[];
+}
+
+/** Files are paths with the MD5 of their text. */
+export interface DeployedHost {
+  files: Record<string, string>;
+  folders: string[];
+  /** What Kolla-Ansible wrote last. Someone may have changed a file since. */
+  written: Record<string, string>;
+  containers: Record<string, DeployedContainer>;
+}
+
+export interface DeployedContainer {
+  /** Its image, volumes and options. When they change, Kolla-Ansible makes a new container. */
+  params: string;
+  /** The files that it copied at its last start, by their path inside. */
+  loaded: Record<string, string>;
+  /** Its last start, when that was after the start of the lab. */
+  started_at: number | null;
 }

@@ -30,7 +30,8 @@ export interface Objective {
   id: string;
   text: string;
   hints: string[];
-  check?: Check;
+  /** With several, all of them must hold. */
+  check?: Check | Check[];
   question?: Question;
   /** True at the start: the learner must not break it. */
   keep?: boolean;
@@ -53,6 +54,6 @@ export function isMet(view: CloudView, { resource, name, where = {}, not = {}, a
 
 export function openObjectives(view: CloudView, objectives: Objective[], answers: Answers = {}): string[] {
   const met = ({ id, check, question }: Objective) =>
-    check ? isMet(view, check) : question!.choices[answers[id] ?? -1]?.correct === true;
+    check ? [check].flat().every((c) => isMet(view, c)) : question!.choices[answers[id] ?? -1]?.correct === true;
   return objectives.filter((o) => !met(o)).map((o) => o.id);
 }

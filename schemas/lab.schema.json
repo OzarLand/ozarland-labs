@@ -39,7 +39,10 @@
           "id": { "type": "string", "pattern": "^[a-z0-9-]+$" },
           "text": { "type": "string", "minLength": 1 },
           "keep": { "const": true, "description": "Already met at the start: the learner must not break it." },
-          "check": { "$ref": "#/definitions/check" },
+          "check": {
+            "description": "With a list, all of them must hold.",
+            "oneOf": [{ "$ref": "#/definitions/check" }, { "type": "array", "minItems": 2, "items": { "$ref": "#/definitions/check" } }]
+          },
           "question": { "$ref": "#/definitions/question" },
           "hints": { "type": "array", "items": { "type": "string", "minLength": 1 } }
         }

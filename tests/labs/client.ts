@@ -1,12 +1,14 @@
 /** The real client in Node, with the same shell, engine and archive as the page. */
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { loadPyodide } from 'pyodide';
 import { buildCloud } from '../../src/engine/build.ts';
-import type { CloudDescription } from '../../src/engine/build.ts';
+import type { CloudDescription, KollaStart } from '../../src/engine/build.ts';
+import { editFiles } from '../../src/engine/deployed.ts';
 import { operate } from '../../src/engine/hosts.ts';
 import { Cloud } from '../../src/engine/cloud.ts';
 import { OpenStackClient, openrc, openrcFiles } from '../../src/client/runtime.ts';
 import { HOME, Shell } from '../../src/shell/shell.ts';
+import { clientFiles } from '../../tools/kolla-start.ts';
 
 const file = (path: string) => new URL(`../../${path}`, import.meta.url);
 
@@ -15,25 +17,25 @@ export async function startClient(description: CloudDescription) {
   const client = new OpenStackClient(
     {
       python: await loadPyodide({ stdout: () => {}, stderr: () => {} }),
-      archive: new Uint8Array(readFileSync(file('.cache/client/client.zip'))),
-      bootstrap: readFileSync(file('client/bootstrap.py'), 'utf8'),
+      ...clientFiles(true),
     },
     new Cloud(buildCloud(description)),
   );
   return {
     /** A new cloud and a new shell, as when the learner starts over. */
-    fresh(changed = description) {
-      const cloud = new Cloud(buildCloud(changed));
+    fresh(changed = description, kolla?: KollaStart) {
+      const cloud = new Cloud(buildCloud(changed, Date.now(), kolla));
       client.cloud = cloud;
       const shell = new Shell(
         {
-          runClient: async (request) => client.run(request),
+          runClient: async (request) => client.run({ ...request, live: false }),
           advance: async (s) => cloud.advance(s),
           operate: async (host, action, container) => operate(cloud, host, action, container),
+          edit: async (host, files) => editFiles(cloud.state, host, files),
           state: () => cloud.state,
         },
         openrc(cloud),
-        openrcFiles(cloud, HOME),
+        { ...openrcFiles(cloud, HOME), ...kolla?.files },
       );
       return { cloud, shell, run: (line: string, columns = 200) => shell.run(line, columns) };
     },

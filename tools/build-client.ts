@@ -1,7 +1,8 @@
 /**
- * Prepares the real `openstack` client for the browser: `.cache/client/client.zip` and `commands.json`.
+ * Prepares the real `openstack` client for the browser: `.cache/client/client.zip` and `commands.json`. Then the real
+ * `kolla-ansible`: `kolla.zip`.
  *
- * The versions and their hashes are pinned in `client/requirements.txt`. Packages with compiled code come from
+ * The versions and their hashes are pinned in `client/requirements.txt` and `client/kolla-requirements.txt`. Packages with compiled code come from
  * Pyodide, which builds them for WebAssembly; the others come from PyPI. Every file is checked before use.
  */
 import { createHash } from 'node:crypto';
@@ -16,6 +17,8 @@ const OUT = path.join(ROOT, '.cache/client');
 
 /** Built for WebAssembly by Pyodide. Their version is Pyodide's, not the one of the requirements file. */
 const FROM_PYODIDE = ['cffi', 'cryptography', 'msgpack', 'pyyaml', 'wrapt'];
+/** The same, for Ansible. */
+const FOR_ANSIBLE = ['bcrypt', 'jinja2', 'markupsafe'];
 /** `psutil` cannot run in a browser: `client/bootstrap.py` stands in for it. `setuptools` is a build tool. */
 const LEFT_OUT = ['psutil', 'setuptools'];
 
@@ -25,8 +28,8 @@ interface Wheel {
   sha256: string;
 }
 
-function pinned(): { name: string; version: string; hashes: Set<string> }[] {
-  const text = readFileSync(path.join(ROOT, 'client/requirements.txt'), 'utf8').replaceAll('\\\n', ' ');
+function pinned(list: string): { name: string; version: string; hashes: Set<string> }[] {
+  const text = readFileSync(path.join(ROOT, 'client', list), 'utf8').replaceAll('\\\n', ' ');
   return text.split('\n').flatMap((line) => {
     const match = /^([\w.-]+)==(\S+)/.exec(line);
     if (!match) return [];
@@ -55,11 +58,11 @@ async function onPypi({ name, version, hashes }: ReturnType<typeof pinned>[numbe
   return { file: wheel.filename, url: wheel.url, sha256: wheel.digests.sha256 };
 }
 
-function inPyodide(): Wheel[] {
+function inPyodide(names: string[]): Wheel[] {
   const require = createRequire(import.meta.url);
   const lock = require('pyodide/pyodide-lock.json');
   const base = `https://cdn.jsdelivr.net/pyodide/v${require('pyodide/package.json').version}/full`;
-  return FROM_PYODIDE.map((name) => {
+  return names.map((name) => {
     const { file_name, sha256 } = lock.packages[name];
     return { file: file_name, sha256, url: `${base}/${file_name}` };
   });
@@ -77,8 +80,8 @@ async function download({ file, url, sha256 }: Wheel): Promise<string> {
 
 mkdirSync(WHEELS, { recursive: true });
 mkdirSync(OUT, { recursive: true });
-const pure = pinned().filter(({ name }) => !FROM_PYODIDE.includes(name) && !LEFT_OUT.includes(name));
-const wheels = [...(await Promise.all(pure.map(onPypi))), ...inPyodide()];
+const pure = pinned('requirements.txt').filter(({ name }) => !FROM_PYODIDE.includes(name) && !LEFT_OUT.includes(name));
+const wheels = [...(await Promise.all(pure.map(onPypi))), ...inPyodide(FROM_PYODIDE)];
 const files = await Promise.all(wheels.map(download));
 
 const python = await loadPyodide();
@@ -90,3 +93,12 @@ const archive: Uint8Array = python.FS.readFile('/client.zip');
 writeFileSync(path.join(OUT, 'client.zip'), archive);
 writeFileSync(path.join(OUT, 'commands.json'), commands);
 console.log(`client.zip: ${files.length} packages, ${(archive.length / 1e6).toFixed(1)} MB; ${JSON.parse(commands).length} commands`);
+
+const ansible = [...(await Promise.all(pinned('kolla-requirements.txt').map(onPypi))), ...inPyodide(FOR_ANSIBLE)];
+const parts = await Promise.all(ansible.map(download));
+for (const file of parts) python.FS.writeFile(`/wheels/${path.basename(file)}`, new Uint8Array(readFileSync(file)));
+const pack = python.globals.get('pack_kolla');
+pack(python.toPy(parts.map((file) => `/wheels/${path.basename(file)}`)));
+const kolla: Uint8Array = python.FS.readFile('/kolla.zip');
+writeFileSync(path.join(OUT, 'kolla.zip'), kolla);
+console.log(`kolla.zip: ${parts.length} packages, ${(kolla.length / 1e6).toFixed(1)} MB`);

@@ -1,0 +1,96 @@
+/** The files that Kolla-Ansible puts under `/etc/kolla` on a host, and the copies that the containers make of them. */
+import { md5 } from 'js-md5';
+import type { CloudState, Deployment, Host } from './types.ts';
+
+export const ETC = '/etc/kolla';
+/** Where Kolla-Ansible keeps the files of a container on its host. */
+export const folderOf = (container: string) => `${ETC}/${container.replaceAll('_', '-')}`;
+
+export const newDeployment = (hosts: string[]): Deployment => ({
+  texts: {},
+  hosts: Object.fromEntries(hosts.map((name) => [name, { files: {}, folders: [], written: {}, containers: {} }])),
+  created: [],
+  cells: [],
+});
+
+export const textOf = (d: Deployment, sum: string | undefined): string | undefined => (sum === undefined ? undefined : d.texts[sum]);
+
+/** Puts a text in a file of a host. `by_kolla`: this is what a run of Kolla-Ansible wants there. */
+export function writeFile(d: Deployment, host: string, path: string, text: string, by_kolla: boolean): void {
+  const sum = md5(text);
+  d.texts[sum] = text;
+  const { files, written } = d.hosts[host]!;
+  files[path] = sum;
+  if (by_kolla) written[path] = sum;
+}
+
+/** Someone edits the files of a host by hand: `files` are all those under `/etc/kolla`, as they are now. */
+export function editFiles({ deployment }: CloudState, host: string, files: Record<string, string>): void {
+  if (!deployment) return;
+  const place = deployment.hosts[host]!;
+  for (const path of Object.keys(place.files)) if (path.startsWith(`${ETC}/`) && !(path in files)) delete place.files[path];
+  for (const [path, text] of Object.entries(files)) writeFile(deployment, host, path, text, false);
+  tidy(deployment);
+}
+
+/** Forgets the texts that no file holds any more. */
+export function tidy(d: Deployment): void {
+  const used = new Set(Object.values(d.hosts).flatMap((h) => [h.files, h.written, ...Object.values(h.containers).map((c) => c.loaded)].flatMap((m) => Object.values(m))));
+  for (const sum of Object.keys(d.texts)) if (!used.has(sum)) delete d.texts[sum];
+}
+
+/**
+ * What a container copies when it starts (`kolla_set_configs`, with `COPY_ALWAYS`): the files listed in its `config.json`.
+ * Nothing when a file is missing: the container then stops at once.
+ */
+export function filesToLoad(d: Deployment, host: string, container: string): Record<string, string> | undefined {
+  const folder = folderOf(container);
+  const { files } = d.hosts[host]!;
+  const config = textOf(d, files[`${folder}/config.json`]);
+  if (config === undefined) return undefined;
+  const loaded: Record<string, string> = {};
+  let list: { source: string; dest: string; optional?: boolean }[];
+  try {
+    list = JSON.parse(config).config_files ?? [];
+  } catch {
+    return undefined;
+  }
+  for (const { source, dest, optional } of list) {
+    const sum = files[source.replace('/var/lib/kolla/config_files', folder)];
+    if (sum !== undefined) loaded[dest.endsWith('/') ? dest + source.split('/').at(-1) : dest] = sum;
+    else if (!optional) return undefined;
+  }
+  return loaded;
+}
+
+/** A container starts, and reads its files again. False when it cannot. Without `kolla-ansible` in the lab, all is well. */
+export function loadFiles({ deployment }: CloudState, host: Host, container: string): boolean {
+  const kept = deployment?.hosts[host.name]?.containers[container];
+  if (!kept) return true;
+  const loaded = filesToLoad(deployment!, host.name, container);
+  if (loaded) kept.loaded = loaded;
+  return loaded !== undefined;
+}
+
+/** A setting of a file in the format of oslo.config. When it is there twice, the last one counts. */
+export function setting(text: string, section: string, name: string): string | undefined {
+  let here = '';
+  let found: string | undefined;
+  for (const line of text.split('\n')) {
+    if (/^\s*[#;]/.test(line)) continue;
+    const title = /^\[(.+)\]\s*$/.exec(line);
+    if (title) here = title[1]!;
+    const [, key, value] = /^([^\s=:][^=:]*?)\s*[=:]\s*(.*?)\s*$/.exec(line) ?? [];
+    if (here === section && key === name) found = value;
+  }
+  return found;
+}
+
+const NOVA_CONF = '/etc/nova/nova.conf';
+export const RESERVED = 'reserved_host_memory_mb';
+
+/** The text of `nova.conf` that `nova-compute` runs with. */
+export const runningNova = (d: Deployment, host: string): string => textOf(d, d.hosts[host]?.containers.nova_compute?.loaded[NOVA_CONF]) ?? '';
+
+/** The text of `nova.conf` that Kolla-Ansible wrote last for `nova-compute`. */
+export const writtenNova = (d: Deployment, host: string): string => textOf(d, d.hosts[host]?.written[`${folderOf('nova_compute')}/nova.conf`]) ?? '';

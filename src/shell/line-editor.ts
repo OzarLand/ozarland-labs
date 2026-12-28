@@ -22,7 +22,7 @@ export class LineEditor {
   readonly history: string[];
   private readonly hooks: EditorHooks;
   private prompt = '$ ';
-  /** Earlier lines of a command that ends with a backslash. */
+  /** Earlier lines of a command that is not over: they end with a backslash, or give a text after `<<EOF`. */
   private pending = '';
   private text = '';
   private cursor = 0;
@@ -114,7 +114,15 @@ export class LineEditor {
       return;
     }
     const line = this.pending + this.text;
-    if (line.trim() && this.history.at(-1) !== line) this.history.push(line);
+    const end = /<<-?\s*(['"]?)(\w+)\1/.exec(line.split('\n')[0]!)?.[2];
+    if (end && !(line.includes('\n') && this.text === end)) {
+      this.pending = `${line}\n`;
+      this.reset();
+      this.draw();
+      return;
+    }
+    // The editor shows one line: a text of several lines does not come back with the arrows.
+    if (line.trim() && !line.includes('\n') && this.history.at(-1) !== line) this.history.push(line);
     if (this.history.length > 200) this.history.shift();
     this.pending = '';
     this.reset();

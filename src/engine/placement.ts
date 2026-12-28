@@ -8,9 +8,6 @@ import type { CloudState, Flavor, Host, Resources, Server } from './types.ts';
 
 export const computes = (state: CloudState) => state.hosts.filter((h) => h.role === 'compute');
 
-/** Nova keeps some memory for the host itself. */
-export const RESERVED_RAM = 512;
-
 /** What a VM asks for. A flavor without a disk has no `DISK_GB`. */
 export function resourcesOf({ vcpus, ram, disk }: Pick<Flavor, 'vcpus' | 'ram' | 'disk'>): Resources {
   return { VCPU: vcpus, MEMORY_MB: ram, ...(disk ? { DISK_GB: disk } : {}) };
@@ -19,7 +16,7 @@ export function resourcesOf({ vcpus, ram, disk }: Pick<Flavor, 'vcpus' | 'ram' |
 /** What a host offers. Nova counts more virtual processors than there are real ones. */
 export const inventoryOf = (host: Host) => ({
   VCPU: { total: host.vcpus, reserved: 0, allocation_ratio: 4 },
-  MEMORY_MB: { total: host.ram, reserved: RESERVED_RAM, allocation_ratio: 1 },
+  MEMORY_MB: { total: host.ram, reserved: host.reserved_ram, allocation_ratio: 1 },
   DISK_GB: { total: host.disk, reserved: 0, allocation_ratio: 1 },
 });
 type Class = keyof ReturnType<typeof inventoryOf>;

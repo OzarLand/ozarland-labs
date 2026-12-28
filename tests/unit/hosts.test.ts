@@ -40,6 +40,7 @@ const act = (body: unknown) => call('POST', `/servers/${web().id}/action`, body)
 
 function shell(): Shell {
   const lab = {
+    edit: async () => {},
     runClient: async () => ({ stdout: '', stderr: '', code: 0, files: {} }),
     advance: async (seconds: number) => cloud.advance(seconds),
     operate: async (name: string, action: Parameters<typeof operate>[2]) => operate(cloud, name, action),

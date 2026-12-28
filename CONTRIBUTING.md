@@ -57,6 +57,9 @@ the faults. The learner reaches the hosts only when the cloud has `admin: true`.
 Cinder, and `volumes` the disks, whose detach can be left unfinished (`detach`). `leftover_allocations` makes Placement
 count a VM that is no longer there.
 
+`control_hosts` adds the control host, and makes the terminal a deploy host: `/etc/kolla`, the inventory `multinode` and
+the real `kolla-ansible`. The build deploys Nova once on the hosts of the lab, and the learner starts from there.
+
 The learner can go inside a VM that has `open: true`, with a few commands that look at its network. Outside the cloud,
 there are only `mirror.example.com` and a DNS server, `192.0.2.53`.
 
@@ -95,5 +98,8 @@ Change `client/requirements.in`, then write the pinned list again. The date keep
 cd client
 uv pip compile requirements.in --python-version 3.14 --exclude-newer 2026-04-15 --generate-hashes -o requirements.txt
 ```
+
+`kolla-requirements.txt` pins Ansible and Kolla-Ansible. `client/pack.py` keeps only the collections that the roles of
+Nova use; a role that needs another one says so when it runs.
 
 `cryptography`, `cffi`, `msgpack`, `pyyaml` and `wrapt` contain compiled code: they come from Pyodide, in its version.

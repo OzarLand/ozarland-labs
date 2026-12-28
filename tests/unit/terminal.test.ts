@@ -8,7 +8,7 @@ function editor(columns = 80) {
   const line = new LineEditor({
     write: (text) => (screen += text),
     columns: () => columns,
-    complete: (before) => complete(before, ['server list', 'server show', 'subnet list']),
+    complete: (before) => complete(before, { openstack: ['server list', 'server show', 'subnet list'] }),
     submit: (text) => sent.push(text),
   });
   line.start('$ ');
@@ -43,6 +43,13 @@ it('joins lines that end with a backslash, typed or pasted', () => {
   expect(sent).toEqual(['openstack server list']);
 });
 
+it('reads a text of several lines up to its end mark', () => {
+  const { type, sent, line } = editor();
+  type('cat > a.conf <<EOF', '\r', '[DEFAULT]', '\r', '\r', 'debug = True', '\r', 'EOF', '\r');
+  expect(sent).toEqual(['cat > a.conf <<EOF\n[DEFAULT]\n\ndebug = True\nEOF']);
+  expect(line.history).toEqual([]);
+});
+
 it('drops the line on Ctrl-C', () => {
   const { type, sent } = editor();
   type('oops', '\x03', 'ok', '\r');
@@ -60,8 +67,8 @@ it('completes with Tab', () => {
 });
 
 it('completes the client only', () => {
-  expect(complete('ls ', ['server list']).candidates).toEqual([]);
-  expect(complete('echo x | openstack s', ['server list', 'subnet list']).candidates).toEqual(['server', 'subnet']);
+  expect(complete('ls ', { openstack: ['server list'] }).candidates).toEqual([]);
+  expect(complete('echo x | openstack s', { openstack: ['server list', 'subnet list'] }).candidates).toEqual(['server', 'subnet']);
 });
 
 it('cuts a pasted text into lines, and leaves the keys alone', () => {

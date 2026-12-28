@@ -5,7 +5,7 @@ import type { Choice, Objective } from '../checker/check.ts';
 import { openObjectives } from '../checker/check.ts';
 import { viewOf } from '../checker/view.ts';
 import { openrc, openrcFiles } from '../client/runtime.ts';
-import type { CloudChanges, CloudDescription } from '../engine/build.ts';
+import type { CloudChanges, CloudDescription, KollaStart } from '../engine/build.ts';
 import { buildCloud, changeCloud } from '../engine/build.ts';
 import type { HostAction } from '../engine/hosts.ts';
 import { Cloud } from '../engine/cloud.ts';
@@ -27,7 +27,9 @@ interface PageData {
   objectives: Objective[];
   /** Faults that may hide behind the symptom. The page picks one. */
   causes: { id: string; label: string; changes: CloudChanges }[];
-  commands: string[];
+  commands: Record<string, string[]>;
+  /** For a lab where this computer is the deploy host. */
+  kolla?: KollaStart;
   urls: { worker: string; runtime: string; service: string };
   /** Size of the files the worker reads, once unpacked by the browser. */
   download: number;
@@ -41,8 +43,8 @@ const lab: PageData = JSON.parse(find('#lab-data').textContent!);
 const absolute = (url: string) => new URL(url, document.baseURI).href;
 
 function newProgress(cause?: string): Progress {
-  const state = buildCloud(changeCloud(lab.cloud, lab.causes.find((c) => c.id === cause)?.changes));
-  const files = openrcFiles(new Cloud(state), HOME);
+  const state = buildCloud(changeCloud(lab.cloud, lab.causes.find((c) => c.id === cause)?.changes), Date.now(), lab.kolla);
+  const files = { ...openrcFiles(new Cloud(state), HOME), ...lab.kolla?.files };
   return { state, files, history: [], hints: {}, answers: {}, finished: false, ...(cause ? { cause } : {}) };
 }
 
@@ -187,6 +189,9 @@ terminal.loadAddon(fit);
 
 const engine = new Engine({ worker: absolute(lab.urls.worker), runtime: absolute(lab.urls.runtime) }, progress.state, {
   onProgress: showDownload,
+  onOutput: (text) => {
+    if (running && !running.abort.signal.aborted) terminal.write(text);
+  },
   onState(state) {
     progress.state = state;
     showState(state);
@@ -202,6 +207,7 @@ function newShell(): Shell {
     runClient: (request: Parameters<Engine['run']>[0]) => engine.run(request),
     advance: (seconds: number) => engine.advance(seconds),
     operate: (name: string, action: HostAction, container?: string) => engine.operate(name, action, container),
+    edit: (name: string, files: Record<string, string>) => engine.edit(name, files),
     state: () => engine.state,
   };
   return new Shell(host, openrc(new Cloud(engine.state)), progress.files);

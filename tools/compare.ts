@@ -42,7 +42,7 @@ export async function recordSimulation(cloud = emptyCloud()): Promise<Recording>
   const request = { env: openrc(cloud), cwd: '/tmp', home: '/home/learner', stdin: '', files: {}, terminal: false, columns: 80 };
   python.registerJsModule('lab_client', {
     run(args: string) {
-      const { code, stdout, stderr } = client.run({ ...request, args: JSON.parse(args) });
+      const { code, stdout, stderr } = client.run({ ...request, program: 'openstack', folders: [request.home], live: false, args: JSON.parse(args) });
       return JSON.stringify([code, stdout, stderr]);
     },
   });

@@ -16,6 +16,35 @@ export interface Place {
   advice: string;
 }
 
+/** The files of a folder, by full path. The empty `.keep` files only make their folder exist. */
+export async function filesUnder(fs: Bash['fs'], root: string, limit = Infinity): Promise<Record<string, string>> {
+  const files: Record<string, string> = {};
+  let size = 0;
+  const walk = async (folder: string): Promise<void> => {
+    for (const name of (await fs.readdir(folder)).sort()) {
+      const path = `${folder}/${name}`;
+      const stat = await fs.stat(path);
+      if (stat.isDirectory) await walk(path);
+      else if (name !== '.keep' && size + stat.size <= limit) {
+        size += stat.size;
+        files[path] = await fs.readFile(path);
+      }
+    }
+  };
+  if (await fs.exists(root)) await walk(root);
+  return files;
+}
+
+/** Brings a folder from one list of files to another. */
+export async function replaceFiles(fs: Bash['fs'], before: Record<string, string>, after: Record<string, string>): Promise<void> {
+  for (const path of Object.keys(before)) if (!(path in after)) await fs.rm(path, { force: true });
+  for (const [path, text] of Object.entries(after)) {
+    if (before[path] === text) continue;
+    await fs.mkdir(path.slice(0, path.lastIndexOf('/')), { recursive: true });
+    await fs.writeFile(path, text);
+  }
+}
+
 export abstract class RemoteShell {
   readonly name: string;
   readonly user: string;
@@ -66,12 +95,16 @@ export abstract class RemoteShell {
   /** Brings the files up to date, before a command. */
   protected async refresh(): Promise<void> {}
 
+  /** Tells the cloud what the command changed in the files. */
+  protected async report(): Promise<void> {}
+
   async run(line: string, columns: number, signal?: AbortSignal): Promise<ToolResult> {
     await this.refresh();
     const env = { ...this.env, COLUMNS: String(columns) };
     const result = await this.bash.exec(line, { env, cwd: this.cwd, ...(signal ? { signal } : {}) });
     this.env = result.env;
     this.cwd = result.env.PWD ?? this.cwd;
+    await this.report();
     return result;
   }
 }

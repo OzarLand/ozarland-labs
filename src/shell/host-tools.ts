@@ -15,6 +15,8 @@ export interface Machine {
   /** Without a container, on the main agent of the host. */
   act(action: HostAction, container?: string): Promise<void>;
   wait(seconds: number): Promise<void>;
+  /** Gives the host its files of `/etc/kolla`, as they are now. */
+  edit(files: Record<string, string>): Promise<void>;
 }
 
 /** What only this simulation says. */
@@ -57,7 +59,7 @@ ${host.drops_flows ? 'drop_flows_on_start = True\n' : ''}
 firewall_driver = neutron.agent.linux.iptables_firewall.OVSHybridIptablesFirewallDriver
 
 [ovs]
-${host.role === 'network' ? 'bridge_mappings = physnet1:br-ex\n' : ''}datapath_type = system
+${host.role === 'network' || host.role === 'control' ? 'bridge_mappings = physnet1:br-ex\n' : ''}datapath_type = system
 ovsdb_connection = tcp:127.0.0.1:6640
 ovsdb_timeout = 10
 local_ip = ${hostAddress(state, host)}
@@ -68,7 +70,7 @@ const NO_LOG = 'This lab does not write this log.\n';
 export const extraFiles = (m: Machine): Record<string, string> => ({
   ...(m.host.role === 'storage' ? {} : { [`/etc/kolla/neutron-openvswitch-agent/${OVS_FILE}`]: ovsFile(m), '/var/log/kolla/neutron/neutron-openvswitch-agent.log': NO_LOG, '/var/log/kolla/openvswitch/ovs-vswitchd.log': NO_LOG }),
   ...(m.host.role === 'compute' ? { '/var/log/kolla/libvirt/libvirtd.log': NO_LOG } : {}),
-  ...(m.host.role === 'network' ? { '/var/log/kolla/neutron/neutron-metadata-agent.log': NO_LOG } : {}),
+  ...(m.host.role === 'network' || m.host.role === 'control' ? { '/var/log/kolla/neutron/neutron-metadata-agent.log': NO_LOG } : {}),
 });
 
 /** `grep` and `cat` inside the container of the Open vSwitch agent, which has a copy of the file. */
@@ -86,6 +88,24 @@ function readInside(program: string, args: string[], m: Machine): ToolResult {
   return { stdout: lines.join(''), stderr: '', exitCode: lines.length ? 0 : 1 };
 }
 
+/** `cat` and `grep` on the files that a container copied when it started. */
+function readCopies(name: string, program: string, args: string[], m: Machine): ToolResult | undefined {
+  const { deployment } = m.state;
+  const loaded = deployment?.hosts[m.host.name]?.containers[name]?.loaded;
+  const options = args.filter((a) => a.startsWith('-')).join('').replaceAll('-', '');
+  const words = args.filter((a) => !a.startsWith('-'));
+  const wanted = program === 'grep' ? words.shift() : '';
+  const known = program === 'cat' ? !options : program === 'grep' && /^[inEF]*$/.test(options);
+  if (!loaded || !known || wanted === undefined || words.length !== 1) return undefined;
+  const text = deployment.texts[loaded[words[0]!] ?? ''];
+  if (text === undefined) return undefined;
+  if (program === 'cat') return out(text);
+  const pattern = options.includes('F') ? wanted.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : wanted;
+  const match = new RegExp(pattern, options.includes('i') ? 'i' : '');
+  const lines = text.split('\n').flatMap((line, i) => (line && match.test(line) ? [`${options.includes('n') ? `${i + 1}:` : ''}${line}\n`] : []));
+  return { stdout: lines.join(''), stderr: '', exitCode: lines.length ? 0 : 1 };
+}
+
 // ---------------------------------------------------------------- docker
 
 type Known = [name: string, image: string, checked: boolean];
@@ -97,6 +117,13 @@ const COMMON: Known[] = [
   ['cron', 'cron', false],
 ];
 /** Containers with ML2/OVS, and whether they have a health check. */
+/** The agents of Neutron on the host of the routers. */
+const NETWORK: Known[] = [
+  ['neutron_metadata_agent', 'neutron-metadata-agent', true],
+  ['neutron_l3_agent', 'neutron-l3-agent', true],
+  ['neutron_dhcp_agent', 'neutron-dhcp-agent', true],
+  ['neutron_openvswitch_agent', 'neutron-openvswitch-agent', true],
+];
 const CONTAINERS: Record<Host['role'], Known[]> = {
   compute: [
     ['neutron_openvswitch_agent', 'neutron-openvswitch-agent', true],
@@ -105,11 +132,33 @@ const CONTAINERS: Record<Host['role'], Known[]> = {
     ['nova_ssh', 'nova-ssh', true],
     ...COMMON,
   ],
-  network: [
-    ['neutron_metadata_agent', 'neutron-metadata-agent', true],
-    ['neutron_l3_agent', 'neutron-l3-agent', true],
-    ['neutron_dhcp_agent', 'neutron-dhcp-agent', true],
-    ['neutron_openvswitch_agent', 'neutron-openvswitch-agent', true],
+  network: [...NETWORK, ...COMMON],
+  // What `enable_openstack_core` brings, with the groups `control`, `network` and `monitoring` on the same host.
+  control: [
+    ['horizon', 'horizon', true],
+    ['heat_engine', 'heat-engine', true],
+    ['heat_api_cfn', 'heat-api-cfn', true],
+    ['heat_api', 'heat-api', true],
+    ...NETWORK,
+    ['neutron_periodic_worker', 'neutron-server', true],
+    ['neutron_rpc_server', 'neutron-server', true],
+    ['neutron_server', 'neutron-server', true],
+    ['nova_novncproxy', 'nova-novncproxy', true],
+    ['nova_conductor', 'nova-conductor', true],
+    ['nova_metadata', 'nova-api', true],
+    ['nova_api', 'nova-api', true],
+    ['nova_scheduler', 'nova-scheduler', true],
+    ['placement_api', 'placement-api', true],
+    ['glance_api', 'glance-api', true],
+    ['keystone', 'keystone', true],
+    ['keystone_fernet', 'keystone-fernet', true],
+    ['keystone_ssh', 'keystone-ssh', true],
+    ['rabbitmq', 'rabbitmq', true],
+    ['memcached', 'memcached', true],
+    ['mariadb', 'mariadb-server', true],
+    ['keepalived', 'keepalived', false],
+    ['proxysql', 'proxysql', true],
+    ['haproxy', 'haproxy', true],
     ...COMMON,
   ],
   storage: [
@@ -122,7 +171,7 @@ const CONTAINERS: Record<Host['role'], Known[]> = {
 };
 /** The DHCP agent runs one dnsmasq for each network, in a container of its own that outlives it. */
 const containersOf = ({ host, state }: Machine): Known[] => [
-  ...(host.role === 'network'
+  ...(host.role === 'network' || host.role === 'control'
     ? dhcpNetworks(state).map((id): Known => [`neutron_dhcp_agent_dnsmasq_qdhcp-${id}`, 'neutron-dhcp-agent', false])
     : []),
   ...CONTAINERS[host.role],
@@ -156,7 +205,7 @@ function container(m: Machine, name: string) {
   const stopped = isAgent ? host.agent.stopped_at : (helper?.stopped_at ?? null);
   // Some containers restart alone; the other containers started with the host, or long ago.
   const ends = helper?.stops_at ?? 0;
-  const started = isAgent ? host.agent.started_at : helper ? (now < ends ? helper.before : helper.started_at) : Math.max(host.booted_at, now - 15 * 86_400_000);
+  const started = isAgent ? host.agent.started_at : helper ? (now < ends ? helper.before : helper.started_at) : Math.max(host.booted_at, m.state.deployment?.hosts[host.name]?.containers[name]?.started_at ?? now - 15 * 86_400_000);
   let health = '';
   if (running && checked) {
     if (now - started! < HEALTH_CHECK) health = 'starting';
@@ -251,7 +300,7 @@ export async function docker(args: string[], m: Machine): Promise<ToolResult> {
     if (!running) return fail(`Error response from daemon: container ${id} is not running`, 1);
     if (name === 'nova_libvirt' && program === 'virsh') return virsh(programArgs, m);
     if (name === OVS_AGENT) return readInside(program, programArgs, m);
-    return absent(`"${program}" inside the container ${name}`);
+    return readCopies(name, program, programArgs, m) ?? absent(`"${[program, ...programArgs].join(' ')}" inside the container ${name}`);
   }
   if (command === 'inspect') {
     let format = '';
@@ -418,7 +467,7 @@ export function uptime(args: string[], { host, now }: Machine): ToolResult {
 /** The network namespaces, on the network host. */
 export function ip(args: string[], { host, state }: Machine): ToolResult {
   const list = args[0] === 'netns' && (args.length === 1 || (args.length === 2 && /^(list|ls|show)$/.test(args[1]!)));
-  if (!list || host.role !== 'network') return absent(`ip ${args.join(' ')}`);
+  if (!list || (host.role !== 'network' && host.role !== 'control')) return absent(`ip ${args.join(' ')}`);
   const names = [...state.routers.map((r) => `qrouter-${r.id}`), ...dhcpNetworks(state).map((id) => `qdhcp-${id}`)];
   return out(names.map((n, i) => `${n} (id: ${i})\n`).join(''));
 }

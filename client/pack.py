@@ -85,16 +85,63 @@ def command_names():
     return sorted(names)
 
 
-def pack(wheels):
-    unpack(wheels)
-    commands = command_names()
-    trim()
-    compile_all()
+def write(target):
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
         for path in sorted(p for p in ROOT.rglob("*") if p.is_file()):
             info = zipfile.ZipInfo(str(path.relative_to(ROOT)), (2026, 4, 1, 0, 0, 0))
             info.compress_type = zipfile.ZIP_DEFLATED
             archive.writestr(info, path.read_bytes())
-    pathlib.Path("/client.zip").write_bytes(buffer.getvalue())
+    pathlib.Path(target).write_bytes(buffer.getvalue())
+
+
+def pack(wheels):
+    unpack(wheels)
+    commands = command_names()
+    trim()
+    compile_all()
+    write("/client.zip")
     return json.dumps(commands)
+
+
+# The part of each collection that the roles of Kolla-Ansible name, with its licence.
+COLLECTIONS = {
+    "ansible/posix": ["modules/firewalld.py", "modules/sysctl.py"],
+    "ansible/utils": ["filter/ipaddr.py", "module_utils/**/*.py"],
+    "community/crypto": ["modules/openssl_csr*.py", "modules/openssl_privatekey*.py", "modules/x509*.py"],
+    "community/docker": ["modules/docker_image_info.py", "modules/docker_prune.py"],
+    "community/general": ["filter/json_query.py", "modules/modprobe.py"],
+    "containers/podman": ["modules/podman_image_info.py"],
+}
+COLLECTION_FILES = ["LICENSE*", "LICENSES/*", "COPYING*", "README.md", "MANIFEST.json", "meta/*"]
+
+
+def _trim_collections():
+    root = ROOT / "ansible_collections"
+    kept = set()
+    for name, plugins in COLLECTIONS.items():
+        for pattern in [*COLLECTION_FILES, "plugins/plugin_utils/**/*.py", *(f"plugins/{p}" for p in plugins)]:
+            kept.update(path for path in (root / name).glob(pattern) if path.is_file())
+    for path in root.rglob("*"):
+        if path.is_file() and path not in kept:
+            path.unlink()
+
+
+def pack_kolla(wheels):
+    """Ansible and Kolla-Ansible stay as their authors wrote them: Ansible finds its plugins by their source files."""
+    shutil.rmtree(ROOT, ignore_errors=True)
+    for wheel in wheels:
+        with zipfile.ZipFile(wheel) as archive:
+            names = archive.namelist()
+            if wheel.startswith("/wheels/ansible-"):
+                names = [n for n in names if n.startswith(("ansible-", *(f"ansible_collections/{c}/" for c in COLLECTIONS)))]
+            archive.extractall(ROOT, names)
+    for data in ROOT.glob("kolla_ansible-*.data/data/share"):
+        shutil.move(data, ROOT / "share")
+    _trim_collections()
+    unused = ["*.data", "ansible_test", "ansible/galaxy/data", "kolla_ansible/tests", "bin", "share/kolla-ansible/doc", "share/kolla-ansible/tools", "**/tests"]
+    for pattern in unused:
+        for path in list(ROOT.glob(pattern)):
+            if path.exists():
+                drop(path)
+    write("/kolla.zip")
