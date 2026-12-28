@@ -17,9 +17,16 @@ Remove addresses, names and identifiers that belong to your organisation.
 A lab is a folder of `labs/`, without code:
 
 - `lab.yaml`: title, objectives, hints, solution, and attempts that must not pass. [The schema](schemas/lab.schema.json)
-  describes each field.
+  describes each field. `changes` adapts a cloud of `clouds/` to the lab.
 - `start.en.md`: what the learner reads first. Commands in a code block get a button that puts them in the terminal.
 - `end.en.md`: what the learner reads once every objective is met.
+
+An objective is either a `check`, a state of the cloud to reach, or a `question`, something to find out. A question names
+the command that shows its answer, and the tests run it. An objective with `keep: true` is met from the start, and must
+stay so.
+
+To hide a fault, list several `causes`. Each one has its own changes to the cloud, its explanation and its solution. They
+must share the same symptom, and `start.en.md` must not favour one of them.
 
 The rules:
 

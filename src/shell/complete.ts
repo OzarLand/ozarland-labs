@@ -1,6 +1,6 @@
 /** What Tab proposes after `openstack`: the next word of its commands. */
 
-const LOCAL = ['cat', 'clear', 'echo', 'grep', 'help', 'history', 'ls', 'openstack', 'sleep'];
+const LOCAL = ['cat', 'clear', 'echo', 'grep', 'help', 'history', 'ls', 'nc', 'openstack', 'ping', 'sleep', 'source', 'ssh'];
 
 export function complete(before: string, commands: string[]): { word: string; candidates: string[] } {
   const last = before.split(/[|;&]|\$\(/).at(-1)!.trimStart();

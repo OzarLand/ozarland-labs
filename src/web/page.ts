@@ -60,33 +60,44 @@ export interface LabSummary {
 }
 
 export const facts = (lab: LabSummary) =>
-  `${lab.level} · about ${lab.minutes} minutes · OpenStack ${lab.releases.join(', ')}`;
+  (lab.level === 'playground' ? 'no exercise' : `${lab.level} · about ${lab.minutes} minutes`) +
+  ` · OpenStack ${lab.releases.join(', ')}`;
+
+/** Titles of the home page, in order. */
+const LEVELS: Record<string, string> = {
+  beginner: 'Start here',
+  intermediate: 'Something is broken',
+  advanced: 'For experienced operators',
+  playground: 'Do as you like',
+};
+
+const top = (home: string, name: string, more = '') =>
+  `<header class="top"><a class="brand" href="${home}">${name}</a><span class="tag">Beta</span>${more}</header>`;
 
 export function homeBody(labs: LabSummary[]): string {
-  const cards = labs
-    .map(
-      (lab) => `<li><a class="card" href="labs/${lab.id}/">
-<h2>${escape(lab.title)}</h2>
+  const card = (lab: LabSummary) => `<li><a class="card" data-lab="${lab.id}" href="labs/${lab.id}/">
+<h3>${escape(lab.title)}</h3>
 <p>${escape(lab.summary)}</p>
 <p class="facts">${escape(facts(lab))}</p>
-</a></li>`,
-    )
-    .join('\n');
-  return `<header class="top"><a class="brand" href="https://ozarland.com/">OzarLand</a><span class="tag">Prototype</span></header>
+</a></li>`;
+  const groups = Object.entries(LEVELS).flatMap(([level, title]) => {
+    const cards = labs.filter((lab) => lab.level === level).map(card);
+    return cards.length ? [`<h2>${title}</h2>\n<ul class="cards">\n${cards.join('\n')}\n</ul>`] : [];
+  });
+  return `${top('https://ozarland.com/', 'OzarLand')}
 <main class="home prose">
 <h1>OpenStack labs, in your browser</h1>
 <p>Type real <code>openstack</code> commands on a small cloud that lives in this page. Nothing to install, no account, no
 bill.</p>
-<ul class="cards">
-${cards}
-</ul>
+${groups.join('\n')}
 <h2>What is real, and what is not</h2>
 <ul>
 <li><strong>The client is real.</strong> It is <code>python-openstackclient</code>, the one operators use, running in your
 browser.</li>
 <li><strong>The cloud is simulated.</strong> It follows the rules and the messages read in the code of OpenStack. It has
 not been compared with a real cloud yet.</li>
-<li><strong>The VMs are empty.</strong> There is no system inside, so you cannot log in to them.</li>
+<li><strong>The VMs are empty.</strong> <code>ping</code> and <code>ssh</code> tell you if the way to a VM is open, but
+there is no system inside to log in to.</li>
 </ul>
 <p>Your progress stays in this browser. The page sends nothing about you to anyone.</p>
 </main>
@@ -102,37 +113,69 @@ export const footer = (root: string) => `<footer>
 export interface LabPage extends LabSummary {
   start: string;
   end: string;
+  objectives: unknown[];
   solution: string[];
+  causes: { id: string; explain: string; solution: string[] }[];
+  learn_more: { title: string; url: string }[];
+  /** The lab to propose after this one. */
+  next: LabSummary | undefined;
   /** Megabytes to download the first time, as sent over the network. */
   megabytes: number;
   data: unknown;
+}
+
+const commands = (lines: string[]) => `<pre><code>${lines.map(escape).join('\n')}</code></pre>`;
+
+/** The objectives, then the help in the order a learner should ask for it: hints, reading, solution. */
+function exercise(lab: LabPage): string {
+  const links = lab.learn_more.map((l) => `<li><a href="${escape(l.url)}" target="_blank" rel="noopener">${escape(l.title)}</a></li>`);
+  const reading = links.length ? `<details><summary>Read about it in the Academy</summary>\n<ul>${links.join('')}</ul>\n</details>` : '';
+  // With several causes, the script shows the part of the one that is hidden in this cloud.
+  const solutions = lab.causes.length
+    ? lab.causes.map((c) => `<div data-cause="${c.id}" hidden>${commands(c.solution)}</div>`).join('\n')
+    : lab.solution.length
+      ? commands(lab.solution)
+      : '';
+  const next = lab.next
+    ? `<p class="next">Next: <a href="../${lab.next.id}/">${escape(lab.next.title)}</a></p>`
+    : '';
+  const naming = `<div id="naming">
+<h2>It works again. Which cause was it?</h2>
+<div id="causes" class="choices"></div>
+</div>
+<div id="lesson" hidden>
+${lab.causes.map((c) => `<div data-cause="${c.id}" hidden>\n${c.explain}</div>`).join('\n')}
+${lab.end}
+<p><button type="button" class="primary" id="another">Try again with another cause</button></p>
+${next}
+</div>`;
+  return `<h2>Your objectives <span id="count" class="count"></span></h2>
+<ul id="objectives" class="objectives"></ul>
+${reading}
+${solutions && `<details id="solution"><summary>Show the solution</summary>\n${solutions}\n</details>`}
+<section id="end" class="end" hidden>
+${lab.causes.length ? naming : `${lab.end}\n${next}`}
+</section>`;
 }
 
 export function labBody(lab: LabPage): string {
   const root = '../../';
   // `<` is written so that no text of a lab can close the script element.
   const data = JSON.stringify(lab.data).replaceAll('<', '\\u003c');
-  return `<header class="top">
-<a class="brand" href="${root}">OzarLand labs</a><span class="tag">Prototype</span>
-<nav class="tabs"><button type="button" data-show="lab">Lab</button><button type="button" data-show="terminal">Terminal</button></nav>
-</header>
+  const tabs =
+    '<nav class="tabs"><button type="button" data-show="lab">Lab</button><button type="button" data-show="terminal">Terminal</button></nav>';
+  const erase = (id: string, text: string) => `<button type="button" class="link" id="${id}">${text}</button>`;
+  return `${top(root, 'OzarLand labs', tabs)}
 <main class="lab">
 <article class="text prose">
 <h1>${escape(lab.title)}</h1>
 <p class="facts">${escape(facts(lab))}</p>
 ${lab.start}
-<h2>Your objectives <span id="count" class="count"></span></h2>
-<ul id="objectives" class="objectives"></ul>
-<details><summary>Show the solution</summary>
-<pre><code>${lab.solution.map(escape).join('\n')}</code></pre>
-</details>
-<section id="end" class="end" hidden>
-${lab.end}
-</section>
-<p class="again"><button type="button" class="link" id="again">Start over</button>
+${lab.objectives.length ? exercise(lab) : ''}
+<p class="again">${erase('again', 'Start over')}
 <span id="sure" hidden>Erase this cloud and your progress?
-<button type="button" class="link" id="sure-yes">Yes, erase</button>
-<button type="button" class="link" id="sure-no">No</button></span></p>
+${lab.causes.length ? `${erase('sure-yes', 'Yes, with the same cause')} ${erase('sure-other', 'Yes, with another cause')}` : erase('sure-yes', 'Yes, erase')}
+${erase('sure-no', 'No')}</span></p>
 ${footer(root)}
 </article>
 <section class="bench" aria-label="Terminal and cloud">
@@ -140,7 +183,7 @@ ${footer(root)}
 <div class="scroll"><div id="terminal"></div></div>
 <div id="start" class="start">
 <p>The real <code>openstack</code> client starts inside this page.</p>
-<button type="button" id="start-button" class="primary">Start the lab</button>
+<button type="button" id="start-button" class="primary" disabled>Start</button>
 <progress id="start-bar" max="1" value="0" hidden></progress>
 <p id="start-status" class="small">About ${lab.megabytes} MB to download the first time. Your browser keeps it for the next visits.</p>
 <p id="slow" class="slow" hidden>This is slower than usual. The connection may be slow, or the browser may be slowing down

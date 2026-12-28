@@ -1,21 +1,21 @@
 /** The page of a lab: text and objectives on one side, terminal and map on the other. */
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
-import type { Objective } from '../checker/check.ts';
+import type { Choice, Objective } from '../checker/check.ts';
 import { openObjectives } from '../checker/check.ts';
 import { viewOf } from '../checker/view.ts';
-import { openrc } from '../client/runtime.ts';
-import type { CloudDescription } from '../engine/build.ts';
-import { buildCloud } from '../engine/build.ts';
+import { openrc, openrcFiles } from '../client/runtime.ts';
+import type { CloudChanges, CloudDescription } from '../engine/build.ts';
+import { buildCloud, changeCloud } from '../engine/build.ts';
 import { Cloud } from '../engine/cloud.ts';
 import type { CloudState } from '../engine/types.ts';
 import { complete } from '../shell/complete.ts';
 import { LineEditor, keystrokes } from '../shell/line-editor.ts';
-import { Shell } from '../shell/shell.ts';
+import { HOME, Shell } from '../shell/shell.ts';
 import { find, make, rich } from './dom.ts';
 import { Engine } from './engine.ts';
 import { drawMap } from './map.ts';
-import { clearProgress, loadProgress, saveProgress } from './progress.ts';
+import { clearProgress, loadProgress, markDone, saveProgress } from './progress.ts';
 import type { Progress } from './progress.ts';
 
 /** What the build writes in the page. */
@@ -24,6 +24,8 @@ interface PageData {
   version: number;
   cloud: CloudDescription;
   objectives: Objective[];
+  /** Faults that may hide behind the symptom. The page picks one. */
+  causes: { id: string; label: string; changes: CloudChanges }[];
   commands: string[];
   urls: { worker: string; runtime: string; service: string };
   /** Size of the files the worker reads, once unpacked by the browser. */
@@ -37,27 +39,65 @@ const HANGING = 1_500;
 const lab: PageData = JSON.parse(find('#lab-data').textContent!);
 const absolute = (url: string) => new URL(url, document.baseURI).href;
 
-function newProgress(): Progress {
-  return { version: lab.version, state: buildCloud(lab.cloud), files: {}, history: [], hints: {}, finished: false };
+function newProgress(cause?: string): Progress {
+  const state = buildCloud(changeCloud(lab.cloud, lab.causes.find((c) => c.id === cause)?.changes));
+  const files = openrcFiles(new Cloud(state), HOME);
+  return { state, files, history: [], hints: {}, answers: {}, finished: false, ...(cause ? { cause } : {}) };
 }
 
-let progress = loadProgress(lab.id, lab.version) ?? newProgress();
-const save = () => saveProgress(lab.id, progress);
+/** A cause at random, but not the one that the learner has just met. */
+function pickCause(not?: string): string | undefined {
+  const others = lab.causes.filter((c) => c.id !== not);
+  return others[Math.floor(Math.random() * others.length)]?.id;
+}
+
+let progress = loadProgress(lab.id, lab.version) ?? newProgress(pickCause());
+const save = () => saveProgress(lab.id, lab.version, progress);
 
 // ---------------------------------------------------------------- objectives
 
-const list = find('#objectives');
+/** When the exercise is to find something out, the drawing would give the answer away. */
+const isEnquiry = lab.causes.length > 0 || lab.objectives.some((o) => o.question);
 const announce = find('#announce');
-let open = lab.objectives.map((o) => o.id);
+const openNow = (state: CloudState) => openObjectives(viewOf(state), lab.objectives, progress.answers);
+let open = openNow(progress.state);
+
+/** The answers to a question. A wrong one says why, and leaves the others open. */
+function choices(all: Choice[], chosen: number | undefined, choose: (index: number) => void): HTMLElement[] {
+  const answered = chosen !== undefined && all[chosen]?.correct === true;
+  const buttons = all.map(({ text }, i) => {
+    const button = make('button', 'choice', ...rich(text)) as HTMLButtonElement;
+    button.type = 'button';
+    button.disabled = answered;
+    if (i === chosen) button.classList.add(answered ? 'right' : 'wrong');
+    button.setAttribute('aria-pressed', String(i === chosen));
+    button.onclick = () => choose(i);
+    return button;
+  });
+  const why = chosen === undefined ? [] : [make('p', 'why', ...rich(all[chosen]!.why))];
+  return [...buttons, ...why];
+}
 
 function drawObjectives(): void {
-  list.replaceChildren(
+  if (!lab.objectives.length) return;
+  find('#objectives').replaceChildren(
     ...lab.objectives.map((objective) => {
       const met = !open.includes(objective.id);
       const mark = make('span', 'mark', met ? '✓' : '');
       mark.setAttribute('role', 'img');
       mark.setAttribute('aria-label', met ? 'Done' : 'To do');
       const body = make('div', '', make('p', '', ...rich(objective.text)));
+      if (objective.question) {
+        const choose = (index: number) => {
+          progress.answers[objective.id] = index;
+          save();
+          showState(engine.state);
+          drawObjectives();
+        };
+        body.append(
+          make('div', 'choices', ...choices(objective.question.choices, progress.answers[objective.id], choose)),
+        );
+      }
       const shown = progress.hints[objective.id] ?? 0;
       for (const hint of objective.hints.slice(0, shown)) body.append(make('p', 'hint', ...rich(hint)));
       if (!met && shown < objective.hints.length) {
@@ -76,24 +116,46 @@ function drawObjectives(): void {
   const done = lab.objectives.length - open.length;
   find('#count').textContent = `${done} of ${lab.objectives.length}`;
   find('#end').hidden = !progress.finished;
+  drawCauses();
+}
+
+/** After the repair: which cause was it, and how to find it. */
+function drawCauses(): void {
+  if (!lab.causes.length) return;
+  for (const part of document.querySelectorAll<HTMLElement>('[data-cause]')) {
+    part.hidden = part.dataset.cause !== progress.cause;
+  }
+  const all = lab.causes.map(({ id, label }): Choice => {
+    const correct = id === progress.cause;
+    return { text: label, correct, why: correct ? 'Yes.' : 'Not this one. Think of what you had to change to repair it.' };
+  });
+  const choose = (index: number) => {
+    progress.named = index;
+    save();
+    drawCauses();
+  };
+  find('#causes').replaceChildren(...choices(all, progress.named, choose));
+  find('#lesson').hidden = progress.named === undefined || !all[progress.named]?.correct;
 }
 
 function showState(state: CloudState): void {
-  const view = viewOf(state);
-  drawMap(find('#map'), view);
-  const now = openObjectives(view, lab.objectives);
+  const now = openNow(state);
   if (now.join() !== open.join()) {
     const gained = lab.objectives.filter((o) => open.includes(o.id) && !now.includes(o.id));
     open = now;
     const finished = open.length === 0 && !progress.finished;
-    if (open.length === 0) progress.finished = true;
     if (gained.length) announce.textContent = gained.map((o) => `Done: ${o.text.replaceAll('`', '')}`).join(' ');
-    drawObjectives();
     if (finished) {
+      progress.finished = true;
+      markDone(lab.id);
       announce.textContent = 'All the objectives are met. Read what happened below them.';
       find('#toast').hidden = false;
     }
+    drawObjectives();
   }
+  if (isEnquiry && !progress.finished) {
+    find('#map').replaceChildren(make('p', 'empty', 'The drawing of this cloud appears when you have finished. Until then, ask with commands.'));
+  } else drawMap(find('#map'), viewOf(state));
 }
 
 // ---------------------------------------------------------------- terminal
@@ -137,6 +199,7 @@ function newShell(): Shell {
   const host = {
     runClient: (request: Parameters<Engine['run']>[0]) => engine.run(request),
     advance: (seconds: number) => engine.advance(seconds),
+    state: () => engine.state,
   };
   return new Shell(host, openrc(new Cloud(engine.state)), progress.files);
 }
@@ -153,7 +216,9 @@ const editor = new LineEditor(
 );
 
 function prompt(): void {
-  editor.start(`\x1b[33m${shell.place}\x1b[0m $ `);
+  // The administrator can break more: the prompt says so.
+  const who = shell.account === 'admin' ? '\x1b[31madmin\x1b[0m ' : '';
+  editor.start(`${who}\x1b[33m${shell.place}\x1b[0m $ `);
   // One of these keys may send a line: the rest then waits for the next prompt.
   while (ahead.length && !running) editor.feed(ahead.shift()!);
 }
@@ -270,6 +335,8 @@ async function begin(): Promise<void> {
 }
 
 startButton.onclick = () => void begin();
+// The page shows this button before its script is here: a click would be lost until now.
+startButton.disabled = false;
 
 // ---------------------------------------------------------------- the rest of the page
 
@@ -311,23 +378,23 @@ find('#toast').onclick = () => {
 
 const again = find('#again');
 const sure = find('#sure');
-again.onclick = () => {
-  again.hidden = true;
-  sure.hidden = false;
+const ask = (asking: boolean) => {
+  again.hidden = asking;
+  sure.hidden = !asking;
 };
-find('#sure-no').onclick = () => {
-  again.hidden = false;
-  sure.hidden = true;
-};
-find('#sure-yes').onclick = async () => {
-  again.hidden = false;
-  sure.hidden = true;
+again.onclick = () => ask(true);
+find('#sure-no').onclick = () => ask(false);
+
+async function startOver(cause: string | undefined): Promise<void> {
+  ask(false);
   if (running) return;
   clearProgress(lab.id);
-  progress = newProgress();
+  progress = newProgress(cause);
   editor.history.length = 0;
   progress.history = editor.history;
   find('#toast').hidden = true;
+  const solution = document.querySelector<HTMLDetailsElement>('#solution');
+  if (solution) solution.open = false;
   if (document.documentElement.dataset.ready) {
     await engine.replace(progress.state);
     shell = newShell();
@@ -337,14 +404,20 @@ find('#sure-yes').onclick = async () => {
     engine.state = progress.state;
     shell = newShell();
   }
-  open = lab.objectives.map((o) => o.id);
+  open = openNow(progress.state);
+  save();
   showState(progress.state);
   drawObjectives();
-};
-
-if (Object.keys(progress.files).length || progress.state.servers.length || progress.state.keypairs.length) {
-  startButton.textContent = 'Continue the lab';
+  find('.text').scrollTop = 0;
 }
+
+find('#sure-yes').onclick = () => void startOver(progress.cause);
+for (const button of document.querySelectorAll<HTMLElement>('#sure-other, #another')) {
+  button.onclick = () => void startOver(pickCause(progress.cause));
+}
+
+if (progress.history.length) startButton.textContent = 'Continue';
+save();
 drawObjectives();
 showState(progress.state);
 showTab('lab');

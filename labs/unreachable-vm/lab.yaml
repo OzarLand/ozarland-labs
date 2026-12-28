@@ -1,0 +1,121 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 5
+title: A VM that nobody can reach
+summary: The site is down. Follow the packet from your computer to the VM, find where it stops, and repair.
+level: intermediate
+minutes: 15
+releases: ["2026.1"]
+cloud: small-cloud
+changes:
+  title: The shop's cloud
+  security_groups:
+    - name: web
+      description: Web servers
+      rules:
+        - { protocol: icmp }
+        - { protocol: tcp, ports: [22] }
+  servers:
+    - { name: web, image: ubuntu-24.04, flavor: m1.small, network: private, address: 10.0.0.11, host: compute-1, status: ACTIVE, security_groups: [web] }
+    - { name: web-old, image: ubuntu-24.04, flavor: m1.small, network: private, address: 10.0.0.8, host: compute-2, status: ACTIVE, security_groups: [web] }
+    - { name: db, image: ubuntu-24.04, flavor: m1.medium, network: private, address: 10.0.0.20, host: compute-1, status: ACTIVE }
+  floating_ips:
+    - { address: 203.0.113.50, network: public, server: web }
+
+objectives:
+  - id: ping
+    text: "`web` answers to `ping` at the address `203.0.113.50`."
+    check: { resource: server, name: web, where: { floating_ips: 203.0.113.50, reachable: icmp } }
+    hints:
+      - "Follow the packet, one step at a time: the floating IP, the VM it points to, the state of that VM, then its security group."
+      - "Step 1: `openstack server list`. Which VM has the address `203.0.113.50`? In which state is it?"
+      - "Step 2: `openstack server show web -c security_groups`, then `openstack security group rule list` with the name you found. Read the column `IP Range`: from where may packets come?"
+
+  - id: ssh
+    text: "The port 22 of `web` answers at the same address."
+    check: { resource: server, name: web, where: { floating_ips: 203.0.113.50, reachable: tcp/22 } }
+    hints:
+      - "`ping` and `ssh` take the same road, but the security group looks at each protocol apart. `nc -zv 203.0.113.50 22` tests the port."
+
+  - id: keep
+    text: "`db` still runs. The shop needs it."
+    keep: true
+    check: { resource: server, name: db, where: { status: ACTIVE } }
+    hints: []
+
+causes:
+  - id: security-group
+    label: The security group lets nothing in from outside
+    changes:
+      security_groups:
+        - name: web
+          rules:
+            - { protocol: icmp, from: 10.0.0.0/24 }
+            - { protocol: tcp, ports: [22], from: 10.0.0.0/24 }
+    explain: |
+      1. `openstack server list` shows `web` as `ACTIVE`, with the address `203.0.113.50`. The address and the VM are fine.
+      2. `openstack security group rule list web` shows rules for `icmp` and for the port 22. They look right, but the
+         column `IP Range` says `10.0.0.0/24`: only the machines **inside** the cloud may come in.
+
+      **The lesson:** a rule has three parts, the protocol, the port and **from where**. The last one is the easiest to
+      miss. From another VM of the project, everything worked, so the person who wrote these rules saw no problem.
+    solution:
+      - openstack security group rule create --protocol icmp web
+      - openstack security group rule create --protocol tcp --dst-port 22 web
+
+  - id: stopped
+    label: The VM is stopped
+    changes:
+      servers:
+        - { name: web, status: SHUTOFF }
+    explain: |
+      1. `openstack server list` shows `web` with the address `203.0.113.50`, but its status is `SHUTOFF`. There is
+         nobody at the end of the road.
+      2. `openstack server event list web` tells the story: after `create`, someone asked for `stop`.
+
+      **The lesson:** look at the state of the VM before the network. It costs one command. On a real cloud, find out who
+      stopped it, and why, before you start it again: it may have been stopped on purpose.
+    solution:
+      - openstack server start web
+      - sleep 5
+
+  - id: wrong-vm
+    label: The floating IP points to another VM
+    changes:
+      floating_ips:
+        - { address: 203.0.113.50, server: web-old }
+    explain: |
+      1. `ping 203.0.113.50` **answers**. Something is there, but it is not the right machine.
+      2. `openstack server list` shows the address on the line of `web-old`. The packet arrives at the old server.
+
+      **The lesson:** an answer is not a proof that the right machine answers. A floating IP is a sign on the road: anyone
+      who can write to the project can turn it to another VM. Check where it points before anything else.
+    solution:
+      - openstack server remove floating ip web-old 203.0.113.50
+      - openstack server add floating ip web 203.0.113.50
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: only ping is let in
+    cause: security-group
+    commands:
+      - openstack security group rule create --protocol icmp web
+    open: [ssh]
+  - name: the VM gets a second address
+    cause: wrong-vm
+    commands:
+      - openstack floating ip create public
+      - openstack server add floating ip web $(openstack floating ip list --status DOWN -f value -c "Floating IP Address")
+    open: [ping, ssh]
+  - name: a new VM takes the address, and the old one is forgotten
+    cause: stopped
+    commands:
+      - openstack server remove floating ip web 203.0.113.50
+      - openstack server create --image ubuntu-24.04 --flavor m1.small --network private --security-group web --wait web-new
+      - openstack server add floating ip web-new 203.0.113.50
+    open: [ping, ssh]
+
+learn_more:
+  - { title: "A VM that nobody can reach from outside", url: "https://academy.ozarland.com/runbooks/networking/instance-unreachable-from-outside/" }
+  - { title: "Security group rules that are not applied", url: "https://academy.ozarland.com/runbooks/networking/security-group-rules-not-applied/" }

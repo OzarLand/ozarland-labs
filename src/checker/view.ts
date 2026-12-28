@@ -1,6 +1,8 @@
 /** A simple picture of the cloud, with names instead of identifiers. The checks and the map of the page read it. */
-import type { CloudState } from '../engine/types.ts';
+import type { CloudState, Port } from '../engine/types.ts';
 import { serverStatus } from '../engine/compute.ts';
+import { interfacesOf } from '../engine/network.ts';
+import { reach } from '../engine/path.ts';
 
 export interface CloudView {
   keypair: { name: string }[];
@@ -9,48 +11,94 @@ export interface CloudView {
     status: string;
     image: string;
     flavor: string;
+    ram_mb: number;
     key: string;
     networks: string[];
     addresses: string[];
+    floating_ips: string[];
+    has_floating_ip: boolean;
+    /** What answers from the learner's computer, through a floating IP: `icmp`, `tcp/22`. */
+    reachable: string[];
     security_groups: string[];
     fault: string;
   }[];
   network: { name: string; external: boolean; subnets: string[] }[];
   subnet: { name: string; network: string; cidr: string; dhcp: boolean }[];
+  /** `external` is the network of the gateway; `networks` are those plugged in on the inside. */
+  router: { name: string; external: string; networks: string[]; subnets: string[] }[];
+  floating_ip: { name: string; network: string; server: string }[];
+  security_group: { name: string }[];
+  /** Compute hosts, which only the administrator sees. */
+  host: { name: string; enabled: boolean }[];
 }
 
 export type Resource = keyof CloudView;
 
 export function viewOf(state: CloudState): CloudView {
-  const networkName = (id: string) => state.networks.find((n) => n.id === id)?.name ?? '';
+  const project = state.projects[0]!.id;
+  const own = <T extends { project_id: string }>(items: T[]) => items.filter((i) => i.project_id === project);
+  const networkName = (id: string | null) => state.networks.find((n) => n.id === id)?.name ?? '';
+  const floatingOf = (port: Port) => state.floating_ips.filter((f) => f.port_id === port.id).map((f) => f.address);
   return {
-    keypair: state.keypairs.map((k) => ({ name: k.name })),
-    server: state.servers
+    keypair: state.keypairs.filter((k) => k.user_id === state.users[0]!.id).map((k) => ({ name: k.name })),
+    server: own(state.servers)
       .filter((s) => s.task?.name !== 'delete')
       .map((s) => {
         const ports = state.ports.filter((p) => p.device_id === s.id);
+        const flavor = state.flavors.find((f) => f.id === s.flavor_id);
+        const floating_ips = ports.flatMap(floatingOf);
+        const answers = (ask: (ip: string) => string) => floating_ips.some((ip) => ask(ip) === 'answer');
         return {
           name: s.name,
           status: serverStatus(s),
           image: state.images.find((i) => i.id === s.image_id)?.name ?? '',
-          flavor: state.flavors.find((f) => f.id === s.flavor_id)?.name ?? '',
+          flavor: flavor?.name ?? '',
+          ram_mb: flavor?.ram ?? 0,
           key: s.key_name ?? '',
           networks: ports.map((p) => networkName(p.network_id)),
           addresses: ports.flatMap((p) => p.fixed_ips.map((f) => f.ip_address)),
+          floating_ips,
+          has_floating_ip: floating_ips.length > 0,
+          reachable: [
+            ...(answers((ip) => reach(state, ip, 'icmp')) ? ['icmp'] : []),
+            ...(answers((ip) => reach(state, ip, 'tcp', 22)) ? ['tcp/22'] : []),
+          ],
           security_groups: s.security_groups,
           fault: s.fault?.message ?? '',
         };
       }),
-    network: state.networks.map((n) => ({
-      name: n.name,
-      external: n.external,
-      subnets: state.subnets.filter((s) => s.network_id === n.id).map((s) => s.cidr),
-    })),
-    subnet: state.subnets.map((s) => ({
+    network: state.networks
+      .filter((n) => n.external || n.shared || n.project_id === project)
+      .map((n) => ({
+        name: n.name,
+        external: n.external,
+        subnets: state.subnets.filter((s) => s.network_id === n.id).map((s) => s.cidr),
+      })),
+    subnet: own(state.subnets).map((s) => ({
       name: s.name,
       network: networkName(s.network_id),
       cidr: s.cidr,
       dhcp: s.enable_dhcp,
     })),
+    router: own(state.routers).map((r) => {
+      const inside = interfacesOf(state, r);
+      const subnets = inside.flatMap((p) => p.fixed_ips.map((f) => state.subnets.find((s) => s.id === f.subnet_id)!));
+      return {
+        name: r.name,
+        external: networkName(r.external_network_id),
+        networks: inside.map((p) => networkName(p.network_id)),
+        subnets: subnets.map((s) => s.name),
+      };
+    }),
+    floating_ip: own(state.floating_ips).map((f) => {
+      const port = state.ports.find((p) => p.id === f.port_id);
+      return {
+        name: f.address,
+        network: networkName(f.network_id),
+        server: state.servers.find((s) => s.id === port?.device_id)?.name ?? '',
+      };
+    }),
+    security_group: own(state.security_groups).map((g) => ({ name: g.name })),
+    host: state.hosts.map((h) => ({ name: h.name, enabled: h.enabled })),
   };
 }

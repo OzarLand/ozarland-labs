@@ -3,8 +3,18 @@
 Practise OpenStack in your browser: the real `openstack` client, in front of a simulated cloud. Nothing to install, no
 account, no server.
 
-**Status: prototype.** One lab, [Create your first VM](labs/first-vm/). The simulated cloud follows rules and messages
-read in the code of OpenStack 2026.1. It has not been compared with a real cloud yet.
+**Status: beta.** It is online at <https://ozarland.github.io/ozarland-labs/>. The simulated cloud follows rules and
+messages read in the code of OpenStack 2026.1. It has not been compared with a real cloud yet.
+
+| Lab | What you do |
+| --- | --- |
+| [Look around a cloud](labs/look-around/) | Answer five questions about a cloud you have never seen |
+| [Create your first VM](labs/first-vm/) | A key pair, a VM, and what the cloud did for you |
+| [Create a private network and its router](labs/private-network/) | A network, its addresses and its way out |
+| [Reach a VM from outside](labs/floating-ip/) | A floating IP and the security group rules that go with it |
+| [A VM that nobody can reach](labs/unreachable-vm/) | Follow the packet; the page hides one of three faults |
+| [No valid host was found](labs/no-valid-host/) | As the administrator; one of three faults again |
+| [Playground](labs/playground/) | The same cloud, without an exercise |
 
 ## How it works
 
@@ -21,6 +31,8 @@ page ── terminal ── simulated bash ──┐
 - **The cloud is simulated.** [`src/engine/`](src/engine/) answers the API of Keystone, Glance, Nova and Neutron from a
   state kept in memory. A request it does not know gets an error that says so; it never invents an answer.
 - **Objectives look at the cloud, not at the keyboard.** Any way to reach the result is right.
+- **Some labs hide a fault.** The page picks one of several causes with the same symptom, and asks which one it was once
+  the cloud is repaired.
 - **Nothing is sent.** Progress stays in the browser. The site is a set of files on GitHub Pages.
 
 | Folder | What it holds |
@@ -36,9 +48,12 @@ page ── terminal ── simulated bash ──┐
 
 ## What it does not do
 
-- The VMs have no system inside: no `ssh`, no `ping`. The console text and the build times are invented.
-- Key pairs, VMs, networks and subnets can be created. Images, flavors, routers and security groups can only be read.
-  Volumes and floating IPs do not exist yet.
+- The VMs have no system inside. `ping`, `ssh` and `nc -z` follow the packet through the floating IP, the router, the
+  state of the VM and its security groups, then stop: nobody can log in. The console text, the answer times and the
+  build times are invented.
+- Images and flavors can only be read. There are no volumes, no Placement, no load balancers, no Heat, no dashboard and
+  no logs.
+- Networks are IPv4 only. A router has no static routes, and a VM plugs into a network, not into a port made before.
 - On a line with several commands, the errors are shown after the results.
 
 ## Run it on your machine

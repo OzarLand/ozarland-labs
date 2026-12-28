@@ -3,41 +3,75 @@
   "title": "A lab",
   "type": "object",
   "additionalProperties": false,
-  "required": ["format", "version", "title", "summary", "level", "minutes", "releases", "cloud", "objectives", "solution", "wrong_attempts"],
+  "required": ["format", "version", "order", "title", "summary", "level", "minutes", "releases", "cloud"],
   "properties": {
     "format": { "const": 1 },
     "version": { "type": "integer", "minimum": 1, "description": "Raise it when saved progress no longer fits the lab." },
+    "order": { "type": "integer", "minimum": 1, "description": "Place in the list of the home page." },
     "title": { "type": "string", "minLength": 1 },
     "summary": { "type": "string", "minLength": 1 },
-    "level": { "enum": ["beginner", "intermediate", "advanced"] },
+    "level": { "enum": ["beginner", "intermediate", "advanced", "playground"] },
     "minutes": { "type": "integer", "minimum": 1 },
     "releases": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "^20\\d\\d\\.[12]$" } },
     "cloud": { "type": "string", "pattern": "^[a-z0-9-]+$", "description": "A file of clouds/, without .yaml." },
-    "objectives": {
+    "changes": { "$ref": "#/definitions/changes" },
+    "learn_more": {
       "type": "array",
       "minItems": 1,
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "text", "check", "hints"],
+        "required": ["title", "url"],
+        "properties": {
+          "title": { "type": "string", "minLength": 1 },
+          "url": { "type": "string", "pattern": "^https://(academy\\.ozarland\\.com|docs\\.openstack\\.org)/" }
+        }
+      }
+    },
+    "objectives": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "text", "hints"],
+        "oneOf": [{ "required": ["check"] }, { "required": ["question"] }],
         "properties": {
           "id": { "type": "string", "pattern": "^[a-z0-9-]+$" },
           "text": { "type": "string", "minLength": 1 },
+          "keep": { "const": true, "description": "Already met at the start: the learner must not break it." },
           "check": { "$ref": "#/definitions/check" },
-          "hints": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } }
+          "question": { "$ref": "#/definitions/question" },
+          "hints": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+        }
+      }
+    },
+    "causes": {
+      "type": "array",
+      "minItems": 2,
+      "description": "Different faults behind the same symptom. The page picks one; it asks which one it was at the end.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "label", "changes", "explain", "solution"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9-]+$" },
+          "label": { "type": "string", "minLength": 1 },
+          "changes": { "$ref": "#/definitions/changes" },
+          "explain": { "type": "string", "minLength": 1, "description": "How to find this cause, step by step. Markdown." },
+          "solution": { "$ref": "#/definitions/commands" }
         }
       }
     },
     "solution": { "$ref": "#/definitions/commands" },
     "wrong_attempts": {
       "type": "array",
-      "minItems": 1,
       "items": {
         "type": "object",
         "additionalProperties": false,
         "required": ["name", "commands", "open"],
         "properties": {
           "name": { "type": "string" },
+          "cause": { "type": "string" },
           "commands": { "$ref": "#/definitions/commands" },
           "open": { "type": "array", "minItems": 1, "items": { "type": "string" } }
         }
@@ -46,18 +80,47 @@
   },
   "definitions": {
     "commands": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+    "changes": {
+      "type": "object",
+      "description": "Fields of the cloud to replace. In a list, an item is recognised by its name or its address.",
+      "minProperties": 1
+    },
     "check": {
       "type": "object",
       "additionalProperties": false,
       "required": ["resource", "name"],
       "properties": {
-        "resource": { "enum": ["keypair", "server", "network", "subnet"] },
+        "resource": { "enum": ["keypair", "server", "network", "subnet", "router", "floating_ip", "security_group", "host"] },
         "name": { "type": "string" },
         "where": {
           "type": "object",
           "minProperties": 1,
           "additionalProperties": { "type": ["string", "number", "boolean"] }
-        }
+        },
+        "at_least": { "type": "object", "minProperties": 1, "additionalProperties": { "type": "number" } }
+      }
+    },
+    "question": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["choices", "shown_by"],
+      "properties": {
+        "choices": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["text", "why"],
+            "properties": {
+              "text": { "type": "string", "minLength": 1 },
+              "why": { "type": "string", "minLength": 1 },
+              "correct": { "const": true }
+            }
+          }
+        },
+        "shown_by": { "type": "string", "description": "A command whose result holds the answer. The tests run it." },
+        "shows": { "type": "string", "description": "What to find in that result, when it is not the text of the right answer." }
       }
     }
   }

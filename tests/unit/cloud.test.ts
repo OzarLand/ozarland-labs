@@ -1,12 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
-import { buildCloud } from '../../src/engine/build.ts';
+import { buildCloud, changeCloud } from '../../src/engine/build.ts';
+import type { CloudDescription } from '../../src/engine/build.ts';
 import { Cloud } from '../../src/engine/cloud.ts';
 import { fingerprint } from '../../src/engine/compute.ts';
+import { reach } from '../../src/engine/path.ts';
 import { viewOf } from '../../src/checker/view.ts';
 
-const description = parse(readFileSync(new URL('../../clouds/small-cloud.yaml', import.meta.url), 'utf8'));
+const description: CloudDescription = parse(readFileSync(new URL('../../clouds/small-cloud.yaml', import.meta.url), 'utf8'));
 const KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f test';
 
 let cloud: Cloud;
@@ -29,15 +31,20 @@ const create = (over: Record<string, unknown> = {}) =>
   call('POST', '/compute/v2.1/servers', {
     server: { name: 'vm', imageRef: image('cirros'), flavorRef: '2', networks: [{ uuid: network('private') }], ...over },
   });
+const portsOf = (id: string) => cloud.state.ports.filter((p) => p.device_id === id);
 const show = (id: string) => call('GET', `/compute/v2.1/servers/${id}`).body.server;
+
+function signIn(name: string, project: string): void {
+  token = '';
+  const user = { name, domain: { name: 'Default' }, password: 'lab' };
+  const auth = { identity: { methods: ['password'], password: { user } }, scope: { project: { name: project } } };
+  token = call('POST', '/identity/v3/auth/tokens', { auth }).headers['X-Subject-Token']!;
+}
 
 beforeEach(() => {
   // A clock that only moves when the test says so.
-  cloud = new Cloud(buildCloud(description), () => Date.parse('2026-06-01T10:00:00Z'));
-  token = '';
-  const user = { name: 'learner', domain: { name: 'Default' }, password: 'lab' };
-  const auth = { identity: { methods: ['password'], password: { user } }, scope: { project: { name: 'island' } } };
-  token = call('POST', '/identity/v3/auth/tokens', { auth }).headers['X-Subject-Token']!;
+  cloud = new Cloud(buildCloud({ ...description, admin: true }), () => Date.parse('2026-06-01T10:00:00Z'));
+  signIn('learner', 'island');
 });
 
 describe('sign in', () => {
@@ -59,7 +66,7 @@ describe('life of a VM', () => {
     const vm = show(id);
     expect(vm.status).toBe('ACTIVE');
     expect(vm.addresses.private[0].addr).toMatch(/^10\.0\.0\.\d+$/);
-    expect(cloud.state.ports[0]!.status).toBe('ACTIVE');
+    expect(portsOf(id)[0]!.status).toBe('ACTIVE');
   });
 
   it('is deleted after a moment, with its port', () => {
@@ -69,7 +76,7 @@ describe('life of a VM', () => {
     expect(show(id)['OS-EXT-STS:task_state']).toBe('deleting');
     cloud.advance(5);
     expect(call('GET', `/compute/v2.1/servers/${id}`).status).toBe(404);
-    expect(cloud.state.ports).toHaveLength(0);
+    expect(portsOf(id)).toHaveLength(0);
   });
 
   it('stops and starts, and refuses what its state does not allow', () => {
@@ -89,7 +96,8 @@ describe('life of a VM', () => {
   });
 
   it('falls in error when no host has room, and leaves room when a VM goes away', () => {
-    cloud.state.hosts = [{ name: 'compute-1', vcpus: 1, ram: 4096, disk: 40, enabled: true }];
+    // Room for one VM of 2048 MB: the host keeps 512 MB for itself.
+    cloud.state.hosts = [{ name: 'compute-1', vcpus: 1, ram: 4096, disk: 40, enabled: true, disabled_reason: null }];
     const first = create().body.server.id;
     const second = create({ name: 'second' }).body.server.id;
     cloud.advance(10);
@@ -185,6 +193,134 @@ describe('networks', () => {
     const network = { name: 'x', 'router:external': true };
     expect(call('POST', '/network/v2.0/networks', { network }).status).toBe(403);
   });
+});
+
+describe('routers, floating IPs and security groups', () => {
+  const neutron = (method: string, path: string, body?: unknown) => {
+    const answer = call(method, `/network/v2.0/${path}`, body);
+    return { ...answer, error: answer.body?.NeutronError?.message as string | undefined };
+  };
+  const router = () => cloud.state.routers[0]!.id;
+  const subnet = (name: string) => cloud.state.subnets.find((s) => s.name === name)!.id;
+  const address = () =>
+    neutron('POST', 'floatingips', { floatingip: { floating_network_id: network('public') } }).body.floatingip;
+  const activeVm = () => {
+    const { id } = create().body.server;
+    cloud.advance(10);
+    return { id, port: portsOf(id)[0]!.id };
+  };
+  const letIn = (rule: Record<string, unknown>) => {
+    const security_group_id = cloud.state.security_groups[0]!.id;
+    const security_group_rule = { security_group_id, direction: 'ingress', ethertype: 'IPv4', ...rule };
+    return neutron('POST', 'security-group-rules', { security_group_rule });
+  };
+
+  it('needs the address, the running VM and the rule to let a packet in', () => {
+    const vm = activeVm();
+    const ip = address();
+    const ping = () => reach(cloud.state, ip.floating_ip_address, 'icmp');
+    const ssh = () => reach(cloud.state, ip.floating_ip_address, 'tcp', 22);
+    neutron('PUT', `floatingips/${ip.id}`, { floatingip: { port_id: vm.port } });
+    expect([ping(), ssh()]).toEqual(['lost', 'lost']);
+    expect(letIn({ protocol: 'icmp' }).status).toBe(201);
+    expect([ping(), ssh()]).toEqual(['answer', 'lost']);
+    letIn({ protocol: 'tcp', port_range_min: 20, port_range_max: 30 });
+    expect(ssh()).toBe('answer');
+    expect(reach(cloud.state, ip.floating_ip_address, 'tcp', 25)).toBe('refused');
+    call('POST', `/compute/v2.1/servers/${vm.id}/action`, { 'os-stop': null });
+    cloud.advance(10);
+    expect(ping()).toBe('lost');
+    expect(portsOf(vm.id)[0]!.status).toBe('DOWN');
+  });
+
+  it('only lets in the addresses that a rule names', () => {
+    const vm = activeVm();
+    const ip = address();
+    neutron('PUT', `floatingips/${ip.id}`, { floatingip: { port_id: vm.port } });
+    letIn({ protocol: 'icmp', remote_ip_prefix: '10.0.0.0/24' });
+    expect(reach(cloud.state, ip.floating_ip_address, 'icmp')).toBe('lost');
+    letIn({ protocol: 'icmp', remote_ip_prefix: '198.51.100.10/32' });
+    expect(reach(cloud.state, ip.floating_ip_address, 'icmp')).toBe('answer');
+  });
+
+  it('keeps a floating IP when its VM goes away', () => {
+    const vm = activeVm();
+    const ip = address();
+    neutron('PUT', `floatingips/${ip.id}`, { floatingip: { port_id: vm.port } });
+    call('DELETE', `/compute/v2.1/servers/${vm.id}`);
+    cloud.advance(5);
+    expect(neutron('GET', `floatingips/${ip.id}`).body.floatingip).toMatchObject({ port_id: null, status: 'DOWN' });
+  });
+
+  it('refuses a floating IP without a router on the way', () => {
+    const other = neutron('POST', 'networks', { network: { name: 'other' } }).body.network.id;
+    neutron('POST', 'subnets', { subnet: { network_id: other, cidr: '10.9.0.0/24', ip_version: 4 } });
+    const { id } = create({ networks: [{ uuid: other }] }).body.server;
+    cloud.advance(10);
+    const answer = neutron('PUT', `floatingips/${address().id}`, { floatingip: { port_id: portsOf(id)[0]!.id } });
+    expect(answer.status).toBe(404);
+    expect(answer.error).toContain('is not reachable from subnet');
+  });
+
+  it('refuses to unplug what a floating IP needs', () => {
+    const vm = activeVm();
+    neutron('PUT', `floatingips/${address().id}`, { floatingip: { port_id: vm.port } });
+    const inside = neutron('PUT', `routers/${router()}/remove_router_interface`, { subnet_id: subnet('private-subnet') });
+    expect(inside).toMatchObject({ status: 409 });
+    expect(inside.error).toContain('is required by one or more floating IPs.');
+    const outside = neutron('PUT', `routers/${router()}`, { router: { external_gateway_info: {} } });
+    expect(outside).toMatchObject({ status: 409 });
+    expect(neutron('DELETE', `routers/${router()}`).error).toContain('has ports still attached');
+  });
+
+  it('refuses the same rule twice, a port without a protocol, and a group in use', () => {
+    letIn({ protocol: 'tcp', port_range_min: 22, port_range_max: 22 });
+    const again = { protocol: 'tcp', port_range_min: 22, port_range_max: 22, remote_ip_prefix: '0.0.0.0/0' };
+    expect(letIn(again).error).toContain('Security group rule already exists.');
+    expect(letIn({ port_range_min: 22 }).error).toContain('Must also specify protocol if port range is given.');
+    activeVm();
+    expect(neutron('DELETE', `security-groups/${cloud.state.security_groups[0]!.id}`).status).toBe(409);
+  });
+
+  it('hides from a project what belongs to another', () => {
+    const count = () => neutron('GET', 'ports').body.ports.length;
+    const seen = count();
+    signIn('admin', 'admin');
+    expect(count()).toBe(seen + 1); // the port of the router on the external network
+  });
+});
+
+describe('the administrator', () => {
+  const services = () => call('GET', '/compute/v2.1/os-services');
+
+  it('is the only one to see the hosts, and can take them out of the scheduler', () => {
+    expect(services().status).toBe(403);
+    signIn('admin', 'admin');
+    for (const { id } of services().body.services) {
+      const body = { status: 'disabled', disabled_reason: 'test' };
+      expect(call('PUT', `/compute/v2.1/os-services/${id}`, body).body.service.disabled_reason).toBe('test');
+    }
+    signIn('learner', 'island');
+    const { id } = create().body.server;
+    cloud.advance(10);
+    expect(show(id).fault.message).toBe('No valid host was found. ');
+  });
+
+  it('sees the VMs of every project, and a project only its own', () => {
+    create();
+    const list = (query = '') => call('GET', `/compute/v2.1/servers/detail${query}`);
+    expect(list('?all_tenants=1').status).toBe(403);
+    signIn('admin', 'admin');
+    expect(list().body.servers).toHaveLength(0);
+    expect(list('?all_tenants=1').body.servers).toHaveLength(1);
+  });
+});
+
+it('changes some fields of a cloud, and keeps the others', () => {
+  const changed = changeCloud(description, { hosts: [{ name: 'compute-2', disabled: 'x' }], admin: true });
+  expect(changed.hosts).toEqual([description.hosts[0], { ...description.hosts[1], disabled: 'x' }]);
+  expect(changed.admin).toBe(true);
+  expect(description.hosts[1]).not.toHaveProperty('disabled');
 });
 
 it('survives being saved and restored in the middle of a build', () => {

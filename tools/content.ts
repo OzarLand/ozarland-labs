@@ -5,54 +5,131 @@ import { Ajv } from 'ajv';
 import markdownIt from 'markdown-it';
 import { parse } from 'yaml';
 import type { Objective } from '../src/checker/check.ts';
-import type { CloudDescription } from '../src/engine/build.ts';
+import { changeCloud } from '../src/engine/build.ts';
+import type { CloudChanges, CloudDescription } from '../src/engine/build.ts';
 
 export const ROOT = path.resolve(import.meta.dirname, '..');
+
+/** One of the faults that a lab can hide behind the same symptom. */
+export interface Cause {
+  id: string;
+  label: string;
+  changes: CloudChanges;
+  /** In HTML. */
+  explain: string;
+  solution: string[];
+}
 
 export interface Lab {
   id: string;
   version: number;
+  order: number;
   title: string;
   summary: string;
   level: string;
   minutes: number;
   releases: string[];
+  /** The cloud as the learner finds it, without the changes of a cause. */
   cloud: CloudDescription;
   objectives: Objective[];
+  /** Empty when the lab always starts the same way: `solution` then holds the answer. */
+  causes: Cause[];
   solution: string[];
-  wrong_attempts: { name: string; commands: string[]; open: string[] }[];
+  wrong_attempts: { name: string; cause?: string; commands: string[]; open: string[] }[];
+  learn_more: { title: string; url: string }[];
   /** Text of the lab, in HTML. */
   start: string;
   end: string;
 }
+
+/** A lab as its file describes it. */
+type LabFile = Pick<Lab, 'version' | 'order' | 'title' | 'summary' | 'level' | 'minutes' | 'releases'> &
+  Partial<Pick<Lab, 'objectives' | 'causes' | 'solution' | 'wrong_attempts' | 'learn_more'>> & {
+    cloud: string;
+    changes?: CloudChanges;
+  };
 
 // `html: false`: a lab cannot put its own HTML, so neither a script, in the page.
 export const markdown = markdownIt({ html: false, linkify: false });
 const read = (file: string) => readFileSync(path.join(ROOT, file), 'utf8');
 const ajv = new Ajv({ allErrors: true, allowUnionTypes: true });
 
-function readChecked<T>(file: string, schema: string): T {
-  const data = parse(read(file));
+function check(file: string, data: unknown, schema: string): void {
   const validate = ajv.getSchema(schema) ?? ajv.compile({ ...JSON.parse(read(`schemas/${schema}`)), $id: schema });
   if (!validate(data)) throw new Error(`${file}: ${ajv.errorsText(validate.errors, { separator: '\n  ' })}`);
-  return data as T;
 }
 
+function readLab(id: string): Lab {
+  const file = `labs/${id}/lab.yaml`;
+  const wrong = (reason: string) => new Error(`${file}: ${reason}`);
+  const text = parse(read(file)) as LabFile;
+  check(file, text, 'lab.schema.json');
+  const { changes, causes = [], objectives = [], solution = [], wrong_attempts = [], learn_more = [], ...lab } = text;
+
+  const cloud = changeCloud(parse(read(`clouds/${lab.cloud}.yaml`)) as CloudDescription, changes);
+  for (const state of [cloud, ...causes.map((c) => changeCloud(cloud, c.changes))]) {
+    check(file, state, 'cloud.schema.json');
+    checkNames(state, wrong);
+  }
+  if (!lab.releases.includes(cloud.release)) throw wrong(`its cloud plays ${cloud.release}`);
+
+  const ids = objectives.map((o) => o.id);
+  if (new Set(ids).size !== ids.length) throw wrong('two objectives have the same id');
+  for (const { id: name, question } of objectives) {
+    if (question && question.choices.filter((c) => c.correct).length !== 1) throw wrong(`"${name}" needs one right answer`);
+  }
+  // Questions have their answers with them; a state to reach needs a way to reach it.
+  if (causes.length && solution.length) throw wrong('with causes, each one has its own solution');
+  if (!causes.length && !solution.length && objectives.some((o) => o.check)) throw wrong('it needs a solution');
+  for (const { name, open, cause } of wrong_attempts) {
+    for (const o of open) if (!ids.includes(o)) throw wrong(`"${name}" names an unknown objective "${o}"`);
+    if (cause && !causes.some((c) => c.id === cause)) throw wrong(`"${name}" names an unknown cause "${cause}"`);
+  }
+  return {
+    ...lab,
+    id,
+    cloud,
+    objectives,
+    causes: causes.map((c) => ({ ...c, explain: markdown.render(c.explain) })),
+    solution,
+    wrong_attempts,
+    learn_more,
+    start: markdown.render(read(`labs/${id}/start.en.md`)),
+    end: objectives.length ? markdown.render(read(`labs/${id}/end.en.md`)) : '',
+  };
+}
+
+/** Every name that points to something else in the cloud must exist. */
+function checkNames(cloud: CloudDescription, wrong: (reason: string) => Error): void {
+  const names = (items: { name: string }[] = []) => items.map((i) => i.name);
+  const expect = (kind: string, known: string[], name: string | undefined) => {
+    if (name !== undefined && !known.includes(name)) throw wrong(`its cloud has no ${kind} "${name}"`);
+  };
+  const networks = names(cloud.networks);
+  for (const router of cloud.routers ?? []) {
+    for (const name of [router.external, ...router.networks]) expect('network', networks, name);
+  }
+  for (const server of cloud.servers ?? []) {
+    expect('image', names(cloud.images), server.image);
+    expect('flavor', names(cloud.flavors), server.flavor);
+    expect('network', networks, server.network);
+    expect('host', names(cloud.hosts), server.host);
+    expect('key pair', names(cloud.keypairs), server.key);
+    for (const group of server.security_groups ?? []) {
+      expect('security group', ['default', ...names(cloud.security_groups)], group);
+    }
+    if (server.status !== 'ERROR' && !server.address) throw wrong(`the VM "${server.name}" has no address`);
+  }
+  for (const ip of cloud.floating_ips ?? []) {
+    expect('network', networks, ip.network);
+    expect('VM', names(cloud.servers), ip.server);
+  }
+}
+
+/** All the labs, in the order of the home page. */
 export function readLabs(): Lab[] {
   return readdirSync(path.join(ROOT, 'labs'), { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
-    .map(({ name: id }) => {
-      const file = `labs/${id}/lab.yaml`;
-      const lab = readChecked<Omit<Lab, 'cloud'> & { cloud: string }>(file, 'lab.schema.json');
-      const cloud = readChecked<CloudDescription>(`clouds/${lab.cloud}.yaml`, 'cloud.schema.json');
-      const ids = lab.objectives.map((o) => o.id);
-      if (new Set(ids).size !== ids.length) throw new Error(`${file}: two objectives have the same id`);
-      for (const { name, open } of lab.wrong_attempts) {
-        for (const o of open) if (!ids.includes(o)) throw new Error(`${file}: "${name}" names an unknown objective "${o}"`);
-      }
-      if (!lab.releases.includes(cloud.release)) throw new Error(`${file}: its cloud plays ${cloud.release}`);
-      const start = markdown.render(read(`labs/${id}/start.en.md`));
-      const end = markdown.render(read(`labs/${id}/end.en.md`));
-      return { ...lab, id, cloud, start, end };
-    });
+    .map((entry) => readLab(entry.name))
+    .sort((a, b) => a.order - b.order);
 }

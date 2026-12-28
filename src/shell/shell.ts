@@ -1,6 +1,10 @@
 /** The shell of the learner: a simulated bash where `openstack` is the real client. */
 import { Bash, defineCommand } from 'just-bash';
 import type { RunRequest, RunResult } from '../client/runtime.ts';
+import { reach } from '../engine/path.ts';
+import type { CloudState } from '../engine/types.ts';
+import { nc, ping, ssh } from './network-tools.ts';
+import type { NetworkHost } from './network-tools.ts';
 
 export const HOME = '/home/learner';
 /** What the learner's files may weigh when they travel to the client and to the saved progress. */
@@ -10,6 +14,8 @@ export interface ShellHost {
   runClient(request: RunRequest): Promise<RunResult>;
   /** Moves the simulated clock forward. */
   advance(seconds: number): Promise<void>;
+  /** The cloud after the last command. */
+  state(): CloudState;
 }
 
 export interface ShellResult {
@@ -26,10 +32,18 @@ export class Shell {
 
   constructor(host: ShellHost, env: Record<string, string>, files: Record<string, string> = {}) {
     this.env = { ...env, HOME, USER: 'learner' };
+    const outside: NetworkHost = {
+      async reach(address, protocol, port) {
+        // A VM may have finished its start since the last command.
+        await host.advance(0);
+        return reach(host.state(), address, protocol, port);
+      },
+      advance: (seconds) => host.advance(seconds),
+    };
     const absent = (name: string) =>
       defineCommand(name, async () => ({
         stdout: '',
-        stderr: `${name}: not simulated. The VMs of this lab have no system inside: only the cloud around them answers.\n`,
+        stderr: `${name}: not simulated. This terminal is on your computer, outside the cloud, and the VMs have no system inside.\n`,
         exitCode: 1,
       }));
     this.bash = new Bash({
@@ -51,7 +65,10 @@ export class Shell {
           await host.advance(seconds);
           return { stdout: '', stderr: '', exitCode: 0 };
         }),
-        ...['ssh', 'ping', 'scp', 'nova', 'neutron', 'glance', 'virsh', 'docker', 'kubectl', 'systemctl'].map(absent),
+        defineCommand('ping', (args) => ping(args, outside)),
+        defineCommand('ssh', (args) => ssh(args, outside)),
+        defineCommand('nc', (args) => nc(args, outside)),
+        ...['scp', 'nova', 'neutron', 'glance', 'virsh', 'docker', 'kubectl', 'systemctl'].map(absent),
       ],
     });
   }
@@ -59,6 +76,11 @@ export class Shell {
   /** The place shown in the prompt. */
   get place(): string {
     return this.cwd === HOME ? '~' : this.cwd.replace(`${HOME}/`, '~/');
+  }
+
+  /** The OpenStack account that the next command uses. */
+  get account(): string {
+    return this.env.OS_USERNAME ?? '';
   }
 
   async run(line: string, columns: number, signal?: AbortSignal): Promise<ShellResult> {

@@ -2,6 +2,8 @@
 import { ApiError, CLOUD_URL, json, notSimulated } from './http.ts';
 import type { ApiRequest, ApiResponse } from './http.ts';
 import type { Cloud } from './cloud.ts';
+import { filterItems } from './lists.ts';
+import type { Project, User } from './types.ts';
 
 const VERSION = {
   id: 'v3.14',
@@ -39,21 +41,23 @@ function signIn(cloud: Cloud, req: ApiRequest): ApiResponse {
   const { state } = cloud;
   const auth = req.body?.auth;
   const refused = new ApiError(401, 'unauthorized', 'The request you have made requires authentication.');
+  let user: User | undefined;
   const methods: string[] = auth?.identity?.methods ?? [];
   if (methods.includes('password')) {
-    const user = auth.identity.password?.user;
-    const known = user?.id === state.user.id || user?.name === state.user.name;
-    if (!known || user.password !== state.user.password) throw refused;
+    const asked = auth.identity.password?.user;
+    user = state.users.find((u) => u.id === asked?.id || u.name === asked?.name);
+    if (user?.password !== asked?.password) throw refused;
   } else if (methods.includes('token')) {
-    if (!state.tokens.includes(auth.identity.token?.id)) throw refused;
-  } else {
-    throw refused;
+    const token = state.tokens.find((t) => t.id === auth.identity.token?.id);
+    user = state.users.find((u) => u.id === token?.user_id);
   }
-  const project = auth.scope?.project;
-  if (project && project.id !== state.project.id && project.name !== state.project.name) throw refused;
+  if (!user) throw refused;
+  const project = cloud.projectOf(user);
+  const scope = auth.scope?.project;
+  if (scope && scope.id !== project.id && scope.name !== project.name) throw refused;
 
   const token = `lab-${crypto.randomUUID().replaceAll('-', '')}`;
-  state.tokens = [...state.tokens, token].slice(-50);
+  state.tokens = [...state.tokens, { id: token, user_id: user.id }].slice(-50);
   const now = cloud.now();
   const stamp = (ms: number) => new Date(ms).toISOString().replace(/\.\d+Z$/, '.000000Z');
   return json(
@@ -61,10 +65,11 @@ function signIn(cloud: Cloud, req: ApiRequest): ApiResponse {
     {
       token: {
         methods: ['password'],
-        user: { id: state.user.id, name: state.user.name, domain: DOMAIN, password_expires_at: null },
-        project: { id: state.project.id, name: state.project.name, domain: DOMAIN },
+        user: { id: user.id, name: user.name, domain: DOMAIN, password_expires_at: null },
+        project: { id: project.id, name: project.name, domain: DOMAIN },
         is_domain: false,
         roles: [
+          ...(user.admin ? [{ id: 'role-admin', name: 'admin' }] : []),
           { id: 'role-member', name: 'member' },
           { id: 'role-reader', name: 'reader' },
         ],
@@ -84,10 +89,10 @@ export function identity(cloud: Cloud, req: ApiRequest): ApiResponse {
   if (req.method === 'GET' && req.path === '/v3') return json(200, { version: VERSION });
   if (req.method === 'POST' && req.path === '/v3/auth/tokens') return signIn(cloud, req);
 
-  cloud.requireToken(req);
-  const project = {
-    id: state.project.id,
-    name: state.project.name,
+  const caller = cloud.requireToken(req);
+  const projectView = (project: Project) => ({
+    id: project.id,
+    name: project.name,
     domain_id: DOMAIN.id,
     parent_id: DOMAIN.id,
     description: '',
@@ -96,24 +101,48 @@ export function identity(cloud: Cloud, req: ApiRequest): ApiResponse {
     options: {},
     tags: [],
     links: {},
+  });
+  const userView = (user: User) => ({
+    id: user.id,
+    name: user.name,
+    domain_id: DOMAIN.id,
+    enabled: true,
+    default_project_id: user.project_id,
+    options: {},
+    password_expires_at: null,
+    links: {},
+  });
+  const adminOnly = (action: string) => {
+    if (caller.admin) return;
+    throw new ApiError(403, 'forbidden', `You are not authorized to perform the requested action: identity:${action}.`);
   };
-  const refuse = (action: string) =>
-    new ApiError(403, 'forbidden', `You are not authorized to perform the requested action: identity:${action}.`);
-  if (req.method === 'GET') {
-    switch (req.path) {
-      case `/v3/projects/${state.project.id}`:
-        return json(200, { project });
-      case '/v3/auth/projects':
-      case `/v3/users/${state.user.id}/projects`:
-        return json(200, { projects: [project], links: {} });
-      case '/v3/auth/catalog':
-        return json(200, { catalog: catalog(), links: {} });
-      case '/v3/projects':
-        throw refuse('list_projects');
-      case '/v3/users':
-        throw refuse('list_users');
-    }
-    if (req.path.startsWith('/v3/projects/')) throw refuse('get_project');
+  if (req.method !== 'GET') throw notSimulated(req);
+  const [, , kind, id, sub] = req.path.split('/').map(decodeURIComponent);
+  if (kind === 'auth' && id === 'catalog') return json(200, { catalog: catalog(), links: {} });
+  if ((kind === 'auth' && id === 'projects') || (kind === 'users' && id === caller.user.id && sub === 'projects')) {
+    return json(200, { projects: [projectView(caller.project)], links: {} });
   }
+  if (sub) throw notSimulated(req);
+  if (kind === 'projects') {
+    if (!id) {
+      adminOnly('list_projects');
+      return json(200, { projects: filterItems(state.projects.map(projectView), req.query), links: {} });
+    }
+    if (id !== caller.project.id) adminOnly('get_project');
+    const found = state.projects.find((p) => p.id === id);
+    if (!found) throw new ApiError(404, 'notFound', `Could not find project: ${id}.`);
+    return json(200, { project: projectView(found) });
+  }
+  if (kind === 'users') {
+    if (!id) {
+      adminOnly('list_users');
+      return json(200, { users: filterItems(state.users.map(userView), req.query), links: {} });
+    }
+    if (id !== caller.user.id) adminOnly('get_user');
+    const found = state.users.find((u) => u.id === id);
+    if (!found) throw new ApiError(404, 'notFound', `Could not find user: ${id}.`);
+    return json(200, { user: userView(found) });
+  }
+  if (kind === 'domains' && id === DOMAIN.id) return json(200, { domain: { ...DOMAIN, enabled: true, links: {} } });
   throw notSimulated(req);
 }

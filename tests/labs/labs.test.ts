@@ -1,42 +1,56 @@
 /** Plays every lab with the real client: the solution must pass, and shortcuts must not. */
 import { describe, expect, it } from 'vitest';
+import type { Answers } from '../../src/checker/check.ts';
 import { openObjectives } from '../../src/checker/check.ts';
 import { viewOf } from '../../src/checker/view.ts';
+import { changeCloud } from '../../src/engine/build.ts';
 import { readLabs } from '../../tools/content.ts';
 import { startClient } from './client.ts';
 
-for (const lab of readLabs()) {
-  describe(lab.id, async () => {
-    const client = await startClient(lab.cloud);
-    const play = async (commands: string[]) => {
-      const { cloud, run } = client.fresh();
-      const results = [];
-      for (const command of commands) results.push({ command, ...(await run(command)) });
-      cloud.advance(60);
-      return { results, open: openObjectives(viewOf(cloud.state), lab.objectives) };
-    };
-    const all = lab.objectives.map((o) => o.id);
+const labs = readLabs();
+const client = await startClient(labs[0]!.cloud);
 
-    it('starts with every objective open', async () => {
-      expect((await play([])).open).toEqual(all);
-    });
+const DELETE_EVERYTHING = [
+  'for s in $(openstack server list -f value -c ID); do openstack server delete --wait $s; done',
+  'for n in $(openstack network list -f value -c ID); do openstack network delete $n; done',
+];
 
-    it('is solved by its solution, without an error', async () => {
-      const { results, open } = await play(lab.solution);
-      expect(results.filter((r) => r.code !== 0)).toEqual([]);
-      expect(open).toEqual([]);
-    });
+describe.each(labs)('$id', ({ cloud: start, objectives, causes, solution, wrong_attempts }) => {
+  /** Plays the commands on the cloud of the lab, broken by a cause when it has some. */
+  const play = async (commands: string[], cause = causes[0]?.id, answers: Answers = {}) => {
+    const { cloud, run } = client.fresh(changeCloud(start, causes.find((c) => c.id === cause)?.changes));
+    const results = [];
+    for (const command of commands) results.push({ command, ...(await run(command)) });
+    cloud.advance(60);
+    return { results, open: openObjectives(viewOf(cloud.state), objectives, answers) };
+  };
+  const toReach = objectives.filter((o) => !o.keep).map((o) => o.id);
+  const questions = objectives.flatMap((o) => (o.question ? [{ ...o, ...o.question }] : []));
+  const rightAnswers = Object.fromEntries(questions.map((q) => [q.id, q.choices.findIndex((c) => c.correct)]));
+  const ways = causes.length ? causes.map((c) => ({ way: c.id, cause: c.id, commands: c.solution })) : [];
+  if (solution.length || questions.length) ways.push({ way: 'its solution', cause: '', commands: solution });
 
-    it('is not solved by deleting everything', async () => {
-      const { open } = await play([
-        'for s in $(openstack server list -f value -c ID); do openstack server delete $s; done',
-        'for n in $(openstack network list -f value -c ID); do openstack network delete $n; done',
-      ]);
-      expect(open).toEqual(all);
-    });
-
-    it.each(lab.wrong_attempts)('is not solved when $name', async ({ commands, open: expected }) => {
-      expect((await play(commands)).open).toEqual(expected);
-    });
+  it.runIf(objectives.length).each(ways)('starts with every objective open ($way)', async ({ cause }) => {
+    expect((await play([], cause)).open).toEqual(toReach);
   });
-}
+
+  it.each(ways)('is solved without an error ($way)', async ({ cause, commands }) => {
+    const { results, open } = await play(commands, cause, rightAnswers);
+    expect(results.filter((r) => r.code !== 0)).toEqual([]);
+    expect(open).toEqual([]);
+  });
+
+  it.runIf(objectives.length)('is not solved by deleting everything', async () => {
+    expect((await play(DELETE_EVERYTHING)).open).toEqual(expect.arrayContaining(toReach));
+  });
+
+  it.each(wrong_attempts)('is not solved when $name', async ({ commands, cause, open: expected }) => {
+    expect((await play(commands, cause)).open).toEqual(expected);
+  });
+
+  it.each(questions)('shows the answer to the question "$id"', async ({ shown_by, shows, choices }) => {
+    const { results } = await play([shown_by]);
+    expect(results[0]).toMatchObject({ code: 0, stderr: '' });
+    expect(results[0]!.stdout.replace(/ +/g, ' ')).toContain(shows ?? choices.find((c) => c.correct)!.text);
+  });
+});

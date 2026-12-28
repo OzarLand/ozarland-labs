@@ -3,6 +3,7 @@ import type { PyodideInterface } from 'pyodide';
 import type { Cloud } from '../engine/cloud.ts';
 import { CLOUD_URL } from '../engine/http.ts';
 import { LAB_PASSWORD } from '../engine/build.ts';
+import type { User } from '../engine/types.ts';
 
 export interface RunRequest {
   args: string[];
@@ -32,17 +33,32 @@ export interface ClientParts {
   bootstrap: string;
 }
 
-/** The variables an `openrc` file would set. */
-export function openrc(cloud: Cloud): Record<string, string> {
+/** The variables an `openrc` file sets for a user. */
+function variables(cloud: Cloud, user: User): Record<string, string> {
   return {
     OS_AUTH_URL: `${CLOUD_URL}/identity`,
     OS_IDENTITY_API_VERSION: '3',
-    OS_USERNAME: cloud.state.user.name,
+    OS_USERNAME: user.name,
     OS_PASSWORD: LAB_PASSWORD,
-    OS_PROJECT_NAME: cloud.state.project.name,
+    OS_PROJECT_NAME: cloud.projectOf(user).name,
     OS_USER_DOMAIN_NAME: 'Default',
     OS_PROJECT_DOMAIN_NAME: 'Default',
   };
+}
+
+/** What a new terminal knows: it is signed in as the learner. */
+export const openrc = (cloud: Cloud): Record<string, string> => variables(cloud, cloud.state.users[0]!);
+
+/** When the learner is also the administrator, two files to go from one account to the other with `source`. */
+export function openrcFiles(cloud: Cloud, home: string): Record<string, string> {
+  const { users } = cloud.state;
+  if (users.length < 2) return {};
+  return Object.fromEntries(
+    users.map((user) => {
+      const text = Object.entries(variables(cloud, user)).map(([name, value]) => `export ${name}=${value}\n`);
+      return [`${home}/${user.admin ? 'admin-openrc' : 'openrc'}`, text.join('')];
+    }),
+  );
 }
 
 export class OpenStackClient {

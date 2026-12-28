@@ -1,7 +1,7 @@
 /**
- * Plays the first lab in a real browser, as a learner would, on the built site.
+ * Plays labs in a real browser, as a learner would, on the built site.
  *
- *   node tests/browser/first-vm.ts [desktop|phone] [path of a Chromium browser]
+ *   node tests/browser/site.ts [desktop|phone] [path of a Chromium browser]
  *
  * Without a path, it uses the Chrome of the machine.
  */
@@ -42,6 +42,15 @@ const tab = async (which: string) => phone && (await page.click(`[data-show="${w
 const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 const shifted = () => page.evaluate(() => document.documentElement.scrollTop + document.body.scrollTop);
 
+/** Goes from the home page to a lab and starts its terminal. */
+async function openLab(id: string): Promise<void> {
+  await page.goto(url);
+  await page.click(`[data-lab="${id}"]`);
+  await tab('terminal');
+  await page.click('#start-button');
+  await ready();
+}
+
 async function type(command: string): Promise<void> {
   await page.locator('.xterm-helper-textarea').focus();
   await page.keyboard.type(command);
@@ -51,7 +60,8 @@ async function type(command: string): Promise<void> {
 try {
   await page.goto(url);
   await shot('0-home');
-  await page.click('.card');
+  assert.equal(await page.locator('.card').count(), 7);
+  await page.click('[data-lab="first-vm"]');
   await shot('1-lab');
   assert.equal(await met(), 0);
   assert.equal(await overflow(), 0);
@@ -98,6 +108,57 @@ try {
   await page.click('#again');
   await page.click('#sure-yes');
   await page.waitForFunction(() => document.querySelectorAll('#objectives li.met').length === 0);
+
+  // Questions: a wrong answer says why and leaves the others open.
+  await page.goto(url);
+  assert.match(await page.innerText('[data-lab="first-vm"]'), /Done/);
+  await page.click('[data-lab="look-around"]');
+  assert.match(await page.innerText('.bench'), /appears when you have finished/i);
+  const choose = (objective: number, answer: string) =>
+    page.locator('#objectives > li').nth(objective).getByRole('button', { name: answer, exact: true }).click();
+  await choose(0, 'web-2');
+  await page.waitForSelector('.choice.wrong');
+  await shot('6-question');
+  for (const [i, answer] of ['old-tests', '4 GB', 'web-1', '443, for https', '6'].entries()) await choose(i, answer);
+  assert.equal(await met(), 5);
+  assert.ok(await page.isVisible('#end'));
+
+  // A hidden fault: its solution repairs it, then the page asks which one it was.
+  await openLab('unreachable-vm');
+  assert.equal(await met(), 1);
+  const cause = () => page.locator('#solution [data-cause]:not([hidden])').getAttribute('data-cause');
+  const before = await cause();
+  for (const command of await page.locator('#solution [data-cause]:not([hidden]) .command code').allTextContents()) {
+    await type(command);
+  }
+  await page.waitForFunction(() => document.querySelectorAll('#objectives li.met').length === 3);
+  await type('clear');
+  await type('ping -c 2 203.0.113.50');
+  await page.waitForTimeout(800);
+  await shot('7-repaired');
+  await page.click('#toast');
+  assert.ok(!(await page.isVisible('#lesson')));
+  const labels: Record<string, string> = {
+    'security-group': 'The security group lets nothing in from outside',
+    stopped: 'The VM is stopped',
+    'wrong-vm': 'The floating IP points to another VM',
+  };
+  await page.getByRole('button', { name: labels[before!]! }).click();
+  await page.waitForSelector('#lesson');
+  await page.waitForTimeout(500);
+  await shot('8-lesson');
+  assert.equal(await overflow(), 0);
+  await page.click('#another');
+  await page.waitForFunction(() => document.querySelectorAll('#objectives li.met').length === 1);
+  assert.notEqual(await cause(), before);
+
+  // Two accounts in the playground.
+  await openLab('playground');
+  await type('source admin-openrc');
+  await type('openstack compute service list -c Host -c Status');
+  await page.waitForTimeout(1500);
+  await shot('9-playground');
+  assert.equal(await overflow(), 0);
 
   assert.deepEqual(problems, []);
   assert.deepEqual(outside, [], 'the page only talks to its own site');
