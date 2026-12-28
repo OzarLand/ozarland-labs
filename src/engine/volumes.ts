@@ -9,8 +9,9 @@ import type { Caller, Cloud } from './cloud.ts';
 import { conflict, bad, micro, missing, newAction, unknown } from './compute.ts';
 import { ApiError, CLOUD_URL, json, notSimulated } from './http.ts';
 import type { ApiRequest, ApiResponse } from './http.ts';
-import { agentReady, readyAt, serviceUp, storageHost, storageReadyAt, writeLog } from './hosts.ts';
+import { agentReady, deployedStorage, readyAt, serviceUp, storageHost, storageReadyAt, writeLog } from './hosts.ts';
 import { newId } from './ids.ts';
+import { runningNova, setting } from './deployed.ts';
 import { page } from './lists.ts';
 import type { Attachment, CloudState, Host, Server, Volume } from './types.ts';
 
@@ -24,6 +25,8 @@ const TYPE = '__DEFAULT__';
 const LATEST = 71;
 const BROKEN = 'The server has either erred or is incapable of performing the requested operation.';
 
+/** The host whose name the volumes have. */
+const hostOfVolumes = (state: CloudState) => deployedStorage(state)?.host ?? storageHost(state)?.name ?? 'storage';
 const storageReady = (cloud: Cloud) => storageReadyAt(cloud.state) <= cloud.now();
 const iso = (ms: number) => micro(ms).replace('Z', '');
 const refused = (reason: string) => bad(`Invalid volume: ${reason}`);
@@ -69,7 +72,8 @@ function applyStep(state: CloudState, volume: Volume, at: number): void {
   const heard = storageReadyAt(state) <= at;
   switch (task.name) {
     case 'create':
-      volume.status = 'available';
+      // `cinder-scheduler` finds no host for it.
+      volume.status = heard ? 'available' : 'error';
       return end('Success');
     case 'delete':
       state.volumes = state.volumes.filter((v) => v !== volume);
@@ -206,6 +210,7 @@ export function serverVolumes(cloud: Cloud, caller: Caller, server: Server, req:
     const volume = visible(state, caller).find((v) => v.id === volumeId);
     if (!volume) throw missing(`Volume ${volumeId} could not be found.`);
     check('attach_volume');
+    if (state.deployment?.in_service) needWholeCinder(state, server);
     // Nova looks at its own records first: an administrator may have forced the status in Cinder.
     const holders = state.servers.filter((s) => s.mappings.some((m) => m.volume_id === volume.id));
     if (holders.length) throw refused(`volume ${volume.id} is already attached to instances: ${holders.map((s) => s.id).join(' ')}`);
@@ -248,6 +253,24 @@ export function serverVolumes(cloud: Cloud, caller: Caller, server: Server, req:
     return json(202, null);
   }
   throw notSimulated(req);
+}
+
+/** What a VM of this host needs besides the API of Cinder, and that Kolla-Ansible has not deployed. */
+export function lacksForVolumes({ deployment }: Pick<CloudState, 'deployment'>, compute: string): string[] {
+  const { hosts } = deployment!;
+  const runs = (host: string, container: string) => hosts[host]?.containers[container] && !hosts[host]!.containers[container]!.stopped_at;
+  const storage = deployedStorage({ deployment })?.host;
+  return [
+    ...(setting(runningNova(deployment!, compute), 'cinder', 'catalog_info') ? [] : ['the section [cinder] in the nova.conf of nova_compute']),
+    ...(runs(compute, 'iscsid') ? [] : [`the container iscsid on ${compute}`]),
+    ...(storage && runs(storage, 'tgtd') ? [] : ['the container tgtd beside cinder_volume']),
+  ];
+}
+
+/** What Nova does with half of Cinder is not in the simulation, which says so. */
+function needWholeCinder(state: CloudState, server: Server): void {
+  const lacks = lacksForVolumes(state, server.host!);
+  if (lacks.length) throw new ApiError(501, 'notImplemented', `Cinder is not deployed in full, and this simulated cloud does not play what happens then. It lacks ${lacks.join(', ')}.`);
 }
 
 /** Nova asks the agent of the host, waits a minute for its answer, and gives up. */
@@ -309,7 +332,7 @@ function volumeView(state: CloudState, caller: Caller, v: Volume, version: numbe
       device: a.device,
       attached_at: iso(a.attached_at ?? v.updated_at),
     })),
-    ...(caller.admin ? { migration_status: null, 'os-vol-host-attr:host': `${storageHost(state)?.name ?? 'storage'}@lvm-1#lvm-1` } : {}),
+    ...(caller.admin ? { migration_status: null, 'os-vol-host-attr:host': `${hostOfVolumes(state)}@lvm-1#lvm-1` } : {}),
     'os-vol-tenant-attr:tenant_id': v.project_id,
     ...(version >= 13 ? { group_id: null } : {}),
   };
@@ -447,6 +470,8 @@ export function volume(cloud: Cloud, req: ApiRequest): ApiResponse {
 function services(cloud: Cloud, query: URLSearchParams, version: number) {
   const now = cloud.now();
   const host = storageHost(cloud.state);
+  const deployed = cloud.state.deployment?.in_service ? deployedStorage(cloud.state) : undefined;
+  const alive = deployed ? deployed.ready_at <= now : !host || serviceUp(host, now);
   const view = (binary: string, name: string, alive: boolean, at: number) => ({
     binary,
     host: name,
@@ -461,7 +486,7 @@ function services(cloud: Cloud, query: URLSearchParams, version: number) {
   const reported = host && !agentReady(host, now) ? host.agent.last_report : now;
   return [
     view('cinder-scheduler', 'control-1', true, now),
-    view('cinder-volume', `${host?.name ?? 'storage'}@lvm-1`, !host || serviceUp(host, now), reported),
+    view('cinder-volume', `${hostOfVolumes(cloud.state)}@lvm-1`, alive, reported),
   ].filter((s) => (!query.get('host') || s.host.split('@')[0] === query.get('host')) && (!query.get('binary') || s.binary === query.get('binary')));
 }
 
@@ -490,7 +515,7 @@ function createVolume(cloud: Cloud, caller: Caller, req: ApiRequest, version: nu
   const made: Volume = {
     id: newId(), name: name ?? '', description: description ?? null, size, status: 'creating', metadata: metadata ?? {},
     project_id: caller.project.id, user_id: caller.user.id, created_at: now, updated_at: now,
-    task: { name: 'create', step: 'storage', next_at: now + PACE.create },
+    task: { name: 'create', step: 'storage', next_at: now + PACE.create, ...(state.deployment?.in_service && storageReadyAt(state) === Infinity ? { deadline: now + PACE.create } : {}) },
   };
   state.volumes.push(made);
   return json(202, { volume: volumeView(state, caller, made, version) });

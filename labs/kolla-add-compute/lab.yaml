@@ -1,0 +1,118 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 33
+title: One more compute
+summary: The island grows, and Jo has bought a server. Make it a part of the cloud, and disturb nobody.
+level: intermediate
+minutes: 25
+releases: ["2026.1"]
+cloud: island
+changes:
+  new_servers:
+    - { name: compute-3, vcpus: 16, ram_mb: 65536, disk_gb: 1000 }
+  deploy_host:
+    files:
+      new-server.txt: |
+        The new server is in the rack: compute-3.
+
+        - Ubuntu 24.04, 64 GB of memory: more than the two others together.
+        - Two network cards, plugged like those of the other servers.
+        - You can log in with ssh.
+
+        Nothing else is on it. It is yours.
+        Jo
+
+objectives:
+  - id: inventory
+    text: "`compute-3` is in the group `[compute]` of your inventory."
+    check: { resource: deploy, name: deploy, where: { compute: compute-1 compute-2 compute-3, strangers: 0 } }
+    hints:
+      - "The inventory is the file `multinode`. The first lines are the groups with your servers. Add one line, `compute-3`, under `compute-2`: `nano multinode`."
+
+  - id: joined
+    text: "`compute-3` works: its 9 containers are healthy, and Nova and Neutron have it in their lists."
+    check:
+      - { resource: host, name: compute-3, where: { complete: true, sick: "", service: up, in_lists: nova } }
+      - { resource: host, name: compute-3, where: { in_lists: neutron } }
+    hints:
+      - "The same four commands as for the first servers, in the same order: `bootstrap-servers`, `prechecks` with `--use-test-images`, `pull`, `deploy`. Add `--limit compute-3` to each of them."
+      - "`Could not match supplied host pattern` or `no hosts matched` everywhere: Ansible does not find `compute-3`. Look at your inventory: `head -12 multinode`."
+      - "`docker: command not found`, or an error in the first tasks of `pull` or `deploy`: the server is not prepared. `bootstrap-servers` comes first."
+      - "All went well, and the objective stays open? Wait half a minute, then `openstack compute service list`."
+
+  - id: vm
+    text: "A new VM runs on `compute-3`."
+    check: { resource: server, name: first, where: { status: ACTIVE, host: compute-3 } }
+    hints:
+      - "Give it the name `first`: `openstack server create --image cirros --flavor m1.tiny --network demo-net first`. Then `openstack server list --long -c Name -c Host -c Status`."
+      - "Nova chooses the server. Between those that can take the VM, it prefers the one with the most free memory: now, this is `compute-3`."
+
+  - id: limit
+    text: "You wrote `--limit compute-3`. On which other servers did `deploy` do some work?"
+    question:
+      choices:
+        - text: "On `control-1` and `compute-1`"
+          correct: true
+          why: "`--limit` chooses who the run is for, not where each task is done. On `control-1`, the run prepared the database of Neutron and told Nova about the new server. On `compute-1`, it compared the version of libvirt. No container restarted there."
+        - text: "On none: this is what `--limit` means"
+          why: "Search the output for `->`: Ansible writes `compute-3 -> control-1` when a task for `compute-3` is done on `control-1`."
+        - text: "On `control-1` only"
+          why: "Look at the task `Get new Libvirt version`: it ran on `compute-1`, the first server of the group."
+      shown_by: "sed -i '/^compute-2/a compute-3' multinode; kolla-ansible bootstrap-servers -i multinode --limit compute-3 > b.txt 2>/dev/null; kolla-ansible deploy -i multinode --limit compute-3 2>/dev/null | grep '^changed' | grep -o 'compute-3 -> [a-z0-9-]*' | sort -u"
+      shows: compute-3 -> compute-1
+    hints:
+      - "Keep the output of `deploy`: `> deploy.txt`. Then `grep '^changed' deploy.txt | grep -o 'compute-3 -> [a-z0-9-]*' | sort | uniq -c`."
+
+  - id: quiet
+    text: "No container restarts on the three other servers."
+    keep: true
+    check:
+      - { resource: host, name: control-1, where: { touched: "" } }
+      - { resource: host, name: compute-1, where: { touched: "" } }
+      - { resource: host, name: compute-2, where: { touched: "" } }
+    hints: []
+
+  - id: shop
+    text: "`shop` answers all the time."
+    keep: true
+    check: { resource: server, name: shop, where: { status: ACTIVE, interrupted: false, reachable: icmp } }
+    hints: []
+
+solution:
+  - cat new-server.txt
+  - ssh compute-3 docker ps || echo "nothing yet"
+  - sed -i '/^compute-2/a compute-3' multinode
+  - head -12 multinode
+  - ansible -i multinode compute -m ping
+  - kolla-ansible bootstrap-servers -i multinode --limit compute-3 > boot.txt
+  - kolla-ansible prechecks -i multinode --limit compute-3 --use-test-images > checks.txt
+  - kolla-ansible pull -i multinode --limit compute-3 > pull.txt
+  - kolla-ansible deploy -i multinode --limit compute-3 > deploy.txt
+  - tail -4 deploy.txt
+  - "grep '^changed' deploy.txt | grep -o 'compute-3 -> [a-z0-9-]*' | sort | uniq -c"
+  - sleep 40
+  - openstack compute service list
+  - openstack network agent list
+  - openstack server create --image cirros --flavor m1.tiny --network demo-net first
+  - sleep 15
+  - openstack server list --long -c Name -c Host -c Status
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: the server is not prepared
+    commands:
+      - sed -i '/^compute-2/a compute-3' multinode
+      - kolla-ansible deploy -i multinode --limit compute-3 || true
+      - openstack server create --image cirros --flavor m1.tiny --network demo-net first
+      - sleep 30
+    open: [joined, vm, limit]
+  - name: the server is not in the inventory
+    commands:
+      - kolla-ansible bootstrap-servers -i multinode --limit compute-3 || true
+      - kolla-ansible deploy -i multinode --limit compute-3 || true
+    open: [inventory, joined, vm, limit]
+
+learn_more:
+  - { title: "Adding a compute node to a running Kolla-Ansible deployment", url: "https://academy.ozarland.com/deploy/operations/adding-a-compute-node/" }
+  - { title: "Adding and removing hosts, in Kolla-Ansible", url: "https://docs.openstack.org/kolla-ansible/2026.1/user/adding-and-removing-hosts.html" }

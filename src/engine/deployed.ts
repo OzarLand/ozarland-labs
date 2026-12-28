@@ -40,9 +40,13 @@ export function emptyHost(d: Deployment, name: string): void {
 }
 
 /** What the simulation knows of the life of a cloud in service. */
-export const DAILY = ['prechecks', 'pull', 'genconfig', 'reconfigure', 'deploy', 'deploy-containers', 'check', 'bootstrap-servers', 'post-deploy'];
+export const DAILY = ['prechecks', 'pull', 'genconfig', 'reconfigure', 'deploy', 'deploy-containers', 'check', 'bootstrap-servers', 'post-deploy', 'mariadb-backup', 'stop'];
 
 export const TIME_SERVICE = 'systemd-timesyncd';
+
+/** The volume `mariadb_backup` of Docker, on the control host. */
+export const BACKUPS = '/var/lib/docker/volumes/mariadb_backup/_data';
+export const BACKUP_TEXT = 'A real file holds the whole database here, compressed. This one is a stand-in: the lab has no database.\n';
 
 /** The two network interfaces of a host. */
 export const cardsOf = (d: Deployment, host: string): [string, string] => d.hosts[host]?.interfaces ?? d.interfaces;

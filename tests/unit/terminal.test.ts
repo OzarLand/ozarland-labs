@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import { Files } from '../../src/shell/files.ts';
 import { Bash } from 'just-bash';
 import { complete } from '../../src/shell/complete.ts';
+import { ls } from '../../src/shell/ls.ts';
 import { LineEditor, keystrokes } from '../../src/shell/line-editor.ts';
 
 function editor(columns = 80) {
@@ -85,4 +86,13 @@ it('cuts a pasted text into lines, and leaves the keys alone', () => {
   expect(keystrokes('one\r\ntwo\rthree')).toEqual(['one', '\r', 'two', '\r', 'three']);
   expect(keystrokes('\x1b[A')).toEqual(['\x1b[A']);
   expect(keystrokes('\r')).toEqual(['\r']);
+});
+
+it('shows who can read a file with "ls -l"', async () => {
+  const fs = new Files({ '/etc/kolla/clouds.yaml': 'a', '/etc/kolla/globals.yml': 'b', '/home/me/.keep': '' });
+  const bash = new Bash({ fs, cwd: '/home/me', customCommands: [ls()] });
+  const rights = async (command: string) => (await bash.exec(command)).stdout.split('\n').filter((l) => l.startsWith('-')).map((l) => `${l.slice(0, 10)} ${l.split(' ').at(-1)}`);
+  expect(await rights('ls -l /etc/kolla')).toEqual(['-rw------- clouds.yaml', '-rw-r--r-- globals.yml']);
+  expect(await rights('echo x > run.sh; chmod 700 run.sh; ls -l run.sh /etc/kolla')).toEqual(['-rwx------ run.sh', '-rw------- clouds.yaml', '-rw-r--r-- globals.yml']);
+  expect((await bash.exec('ls nothing')).exitCode).toBe(2);
 });

@@ -8,11 +8,14 @@
 import { md5 } from 'js-md5';
 import type { Cloud } from './cloud.ts';
 import { stableId } from './ids.ts';
+import { changeDisk, groupOf } from './lvm.ts';
+import type { LvmAction } from './lvm.ts';
 import { RESERVED, TIME_SERVICE, loadFiles, runningNova, setting } from './deployed.ts';
 import type { CloudState, Helper, Host, LogLine, Server } from './types.ts';
 
 /** What someone can do to a host without the API: on the host itself, or to its power. */
 export type HostAction =
+  | LvmAction
   | 'unit-start'
   | 'unit-stop'
   | 'unit-restart'
@@ -50,6 +53,8 @@ const AGENTS = {
   },
 } as const;
 export const LIBVIRT = 'nova_libvirt';
+/** `cinder_volume_group` of Kolla-Ansible. */
+export const VOLUME_GROUP = 'cinder-volumes';
 export const OVS_AGENT = 'neutron_openvswitch_agent';
 /** `ovs-vswitchd`, which carries the packets of the VMs. */
 export const OVS_SWITCH = 'openvswitch_vswitchd';
@@ -141,9 +146,19 @@ export const serviceUp = (host: Host, now: number) => !host.forced_down && now -
 
 export const storageHost = (state: CloudState): Host | undefined => state.hosts.find((h) => h.role === 'storage');
 
+/** The host where Kolla-Ansible put `cinder-volume`. It looks for its volume group only when it starts, and never works without it. */
+export function deployedStorage({ deployment }: Pick<CloudState, 'deployment'>): { host: string; ready_at: number } | undefined {
+  const [host, place] = Object.entries(deployment?.hosts ?? {}).find(([, h]) => 'cinder_volume' in h.containers) ?? [];
+  if (!host || !place) return undefined;
+  const { stopped_at, started_at } = place.containers.cinder_volume!;
+  const since = groupOf(deployment!, host, VOLUME_GROUP)?.grouped_at ?? Infinity;
+  return { host, ready_at: !stopped_at && (started_at ?? 0) >= since ? (started_at ?? 0) + AGENT_START : Infinity };
+}
+
 /** From when `cinder-volume` takes orders. A cloud without a storage host has it, and nobody sees where. */
 export const storageReadyAt = (state: CloudState): number => {
   const host = storageHost(state);
+  if (state.deployment?.in_service) return deployedStorage(state)?.ready_at ?? Infinity;
   return host ? (readyAt(host) ?? Infinity) : 0;
 };
 
@@ -266,6 +281,16 @@ export const newMachine = (now: number, role: Host['role']): Machine => ({
   journal: [],
   log: [],
 });
+
+/** A server on which no container of OpenStack ever ran. */
+export function neverDeployed(host: Host): void {
+  host.unknown_to_nova = true;
+  host.agent_deleted_at = 0;
+  host.journal = [];
+  host.log = [];
+  Object.assign(host.agent, { started_at: null, stopped_at: null, unit_active: false, last_report: 0 });
+  for (const helper of Object.values(host.helpers)) Object.assign(helper, { started_at: null, stopped_at: 0, journal: [] });
+}
 
 /** How long ago the fault of a lab happened. */
 export const FAULT_AGE = 25 * MINUTE;
@@ -418,16 +443,23 @@ export function operate(cloud: Cloud, name: string, action: HostAction, containe
   const now = cloud.now();
   const { state } = cloud;
   const host = state.hosts.find((h) => h.name === name)!;
+  if (action === 'lvm-pv' || action === 'lvm-vg') return changeDisk(state.deployment!, name, action, container!, now);
   if (container === TIME_SERVICE) {
     state.deployment!.hosts[name]!.clock = action === 'unit-stop' ? 'stopped' : 'running';
     return;
   }
   const kept = state.deployment?.hosts[name]?.containers[container ?? agentOf(host).container];
-  if (kept && /-(re)?start$/.test(action)) kept.started_at = now;
+  if (kept && /-(re)?start$/.test(action)) {
+    kept.started_at = now;
+    delete kept.stopped_at;
+  }
+  if (kept && action === 'unit-stop') kept.stopped_at = now;
   if (container && container !== agentOf(host).container) {
     if (container === OVS_SWITCH && action !== 'unit-start' && helperRuns(host.helpers[container]!, now)) cutNetwork(state, host);
     if (action !== 'unit-stop') loadFiles(state, host, container);
-    return operateHelper(host, container, action, now);
+    // The others are there or not: their work is not simulated.
+    if (host.helpers[container]) operateHelper(host, container, action, now);
+    return;
   }
   const { agent } = host;
   const runs = agentRuns(host, now);
@@ -508,6 +540,7 @@ export function settleHosts(cloud: Pick<Cloud, 'state' | 'now'>): void {
     if (ready === null || ready > now) continue;
     if (host.agent.returning) {
       host.agent.returning = false;
+      delete host.unknown_to_nova;
       writeAgentStart(host, ready - 2 * SECOND);
       tellReserved(cloud.state, host, ready);
       for (const left of host.leftovers.filter((l) => l.reason === 'evacuated')) {

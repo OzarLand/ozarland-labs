@@ -6,6 +6,7 @@ import { hostAddress } from '../engine/hosts.ts';
 import { stableHex } from '../engine/ids.ts';
 import { DOCKER_VERSION, clockStatus } from '../engine/system.ts';
 import { docker as containers, journalctl, systemctl as ofContainers } from './host-tools.ts';
+import { lvmCommands } from './lvm.ts';
 import { fail, out } from './network-tools.ts';
 import type { ToolResult } from './network-tools.ts';
 import type { Machine } from './host-tools.ts';
@@ -80,15 +81,6 @@ function free(args: string[], { host }: Machine): ToolResult {
   );
 }
 
-function lsblk(args: string[], { host }: Machine): ToolResult {
-  if (args.length) return absent(`lsblk ${args.join(' ')}`);
-  return out(`NAME   MAJ:MIN RM  SIZE RO TYPE MOUNTPOINTS
-sda      8:0    0 ${`${host.disk}G`.padStart(5)}  0 disk 
-├─sda1   8:1    0 ${`${host.disk - 1}G`.padStart(5)}  0 part /
-└─sda2   8:2    0    1G  0 part /boot/efi
-`);
-}
-
 const placeOf = ({ host, state }: Machine) => state.deployment!.hosts[host.name]!;
 
 /** Docker, once `bootstrap-servers` has installed it: its images, and the containers of a deployment. */
@@ -154,6 +146,6 @@ export const bareCommands = (machine: () => Machine) => [
   defineCommand('timedatectl', (args) => timedatectl(args, machine())),
   defineCommand('ip', async (args) => ip(args, machine())),
   defineCommand('free', async (args) => free(args, machine())),
-  defineCommand('lsblk', async (args) => lsblk(args, machine())),
+  ...lvmCommands(machine),
   defineCommand('nproc', async (args) => (args.length ? absent(`nproc ${args.join(' ')}`) : out(`${machine().host.vcpus}\n`))),
 ];

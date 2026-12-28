@@ -11,7 +11,8 @@
 a power cut, you look at it in the same order: a broken database makes every service above it look broken.
 
 **Give the command again when it stops in the middle.** What is done stays done, and Ansible goes on. A second `deploy` on a
-good cloud restarts nothing.
+good cloud restarts nothing. Its recap still says `changed`: it also counts small jobs that are done at each run, such as the
+accounts of the services and the tables of the databases. Look at the containers: they have not moved.
 
 **`-t` limits a run to some services**, such as `-t nova`. It is for a cloud that exists. On empty servers, Nova looks for the
 tools and the database that nobody has installed, and fails.

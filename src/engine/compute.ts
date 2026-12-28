@@ -888,6 +888,17 @@ function services({ cloud, state, caller }: Context, req: ApiRequest, id: string
     if (forced_down !== undefined) host.forced_down = forced_down === true;
     return json(200, { service: view(host) });
   }
+  if (req.method === 'DELETE' && id && microversion(req) >= 53) {
+    if (!caller.admin) throw policy('os_compute_api:os-services:delete');
+    const host = computes(state).find((h) => serviceId(h) === id);
+    if (!host) throw notSimulated(req);
+    if (state.servers.some((s) => s.host === host.name)) {
+      throw conflict('Unable to delete compute service that is hosting instances. Migrate or delete the instances first.');
+    }
+    // A service that still runs does not come back alone: it makes its record when it starts.
+    Object.assign(host, { unknown_to_nova: true, enabled: true, disabled_reason: null, forced_down: false });
+    return json(204, null);
+  }
   throw notSimulated(req);
 }
 

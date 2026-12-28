@@ -291,6 +291,10 @@ export interface Host {
   disk: number;
   enabled: boolean;
   disabled_reason: string | null;
+  /** Nova has no record of this compute host: its service never started, or someone deleted it. */
+  unknown_to_nova?: true;
+  /** When someone deleted its network agent from the lists of Neutron. It comes back if it still reports. */
+  agent_deleted_at?: number;
   /** The administrator says that the service is down, whatever it reports. */
   forced_down: boolean;
   /** `broken`: it is off and does not come back on. */
@@ -450,6 +454,8 @@ export interface Deployment {
   hosts: Record<string, DeployedHost>;
   /** What its runs created besides files and containers: databases, accounts, services, settings of the kernel. */
   created: string[];
+  /** The certificates that the lab knows, by the name in their file. */
+  certificates?: Record<string, Certificate>;
   /** The cells of Nova, as `nova-manage cell_v2 list_cells` shows them. */
   cells: { name: string; uuid: string; transport_url: string; database: string }[];
 }
@@ -473,9 +479,27 @@ export interface DeployedHost {
   volumes: string[];
   /** Its network interfaces, when they do not have the names of the others. */
   interfaces?: [string, string];
+  /** The disks that it has besides the one of its system. */
+  disks?: Disk[];
   files: Record<string, string>;
   folders: string[];
   containers: Record<string, DeployedContainer>;
+}
+
+export interface Certificate {
+  subject: string;
+  issuer: string;
+  from: number;
+  to: number;
+}
+
+/** `pv`: LVM may use it. `group`: the volume group that is on it. */
+export interface Disk {
+  name: string;
+  size_gb: number;
+  pv?: boolean;
+  group?: string;
+  grouped_at?: number;
 }
 
 export interface DeployedContainer {
@@ -494,4 +518,6 @@ export interface DeployedContainer {
   created_at?: number;
   /** Its last start, when that was after the start of the lab. */
   started_at: number | null;
+  /** Kolla-Ansible stopped it. */
+  stopped_at?: number;
 }

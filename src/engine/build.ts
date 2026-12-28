@@ -1,8 +1,9 @@
 /** Turns the short description of a cloud (`clouds/*.yaml`) into the full state the engine plays. */
+import { certificatesOf, renewedCertificate } from './certificates.ts';
 import { fingerprint } from './compute.ts';
 import { addDhcpPorts } from './dhcp.ts';
-import { DAILY, ETC, HOME, textOf, writeFile } from './deployed.ts';
-import { FAULT_AGE, newMachine, prepareHost, settleHosts, writeBindingFailure, writeLog } from './hosts.ts';
+import { DAILY, ETC, HOME, emptyHost, newDeployment, textOf, writeFile } from './deployed.ts';
+import { FAULT_AGE, neverDeployed, newMachine, prepareHost, settleHosts, writeBindingFailure, writeLog } from './hosts.ts';
 import type { HostFault } from './hosts.ts';
 import { stableHex, stableId, stableMac } from './ids.ts';
 import { ROUTER_GATEWAY, ROUTER_INTERFACE } from './network.ts';
@@ -38,6 +39,10 @@ export interface DeployHost {
   in_service?: boolean;
   /** Images with a new build in the registry, such as `glance-api`. */
   new_builds?: string[];
+  /** The services answer in HTTPS, with a certificate that ends in some days. The next one is in `~/new-certificate`. */
+  certificate?: { days_left: number };
+  /** Disks that someone plugged into a server since the last deployment. */
+  new_disks?: { host: string; name: string; size_gb: number }[];
   /** A file that someone changed on a server: a text, and what is in its place. */
   edited?: { host: string; file: string; from: string; to: string }[];
   /** Servers whose clock nobody keeps right. */
@@ -79,6 +84,8 @@ export interface CloudDescription {
   storage_hosts?: { name: string; fault?: HostFault }[];
   /** The host of the APIs and of the databases. The computer of the learner is then the deploy host, with `kolla-ansible`. */
   control_hosts?: { name: string; vcpus?: number; ram_mb?: number; disk_gb?: number; fault?: undefined }[];
+  /** Servers that joined the island since the last deployment: nothing is on them yet. */
+  new_servers?: { name: string; vcpus: number; ram_mb: number; disk_gb: number }[];
   /** What is already done there. By default, all of it: Kolla-Ansible has deployed the cloud. */
   deploy_host?: DeployHost;
   flavors: { name: string; id: string; vcpus: number; ram_mb: number; disk_gb: number }[];
@@ -178,16 +185,21 @@ export interface KollaStart {
   files: Record<string, string>;
 }
 
-/** `now` is the time of the learner: what happened to a host happened a while before. */
 /** The deployment of the lab, and what went wrong with its servers since. */
-function deploymentOf({ deploy_host: d = {} }: CloudDescription, { deployment }: KollaStart): Deployment {
+function deploymentOf({ deploy_host: d = {}, new_servers = [] }: CloudDescription, { deployment }: KollaStart, now: number): Deployment {
   const result: Deployment = { ...structuredClone(deployment), strangers: d.strangers ?? [], in_service: d.in_service ?? false, new_builds: d.new_builds ?? [] };
+  if (d.certificate) result.certificates = certificatesOf(now, d.certificate.days_left);
   if (d.in_service) result.commands = d.commands ?? DAILY;
   for (const { host, file, from, to } of d.edited ?? []) {
     const path = `${ETC}/${file}`;
     const text = textOf(result, result.hosts[host]!.files[path]);
     if (!text?.includes(from)) throw new Error(`${path} on ${host} does not hold "${from}".`);
     writeFile(result, host, path, text.replaceAll(from, to));
+  }
+  for (const { host, name, size_gb } of d.new_disks ?? []) (result.hosts[host]!.disks ??= []).push({ name, size_gb });
+  for (const { name } of new_servers) {
+    result.hosts[name] = newDeployment([name]).hosts[name]!;
+    emptyHost(result, name);
   }
   for (const name of d.clock_stopped ?? []) result.hosts[name]!.clock = 'stopped';
   for (const [name, cards] of Object.entries(d.other_interfaces ?? {})) result.hosts[name]!.interfaces = cards;
@@ -200,10 +212,12 @@ export function filesOf({ deploy_host }: CloudDescription, kolla?: KollaStart): 
   const files = { ...kolla?.files };
   // A colleague left them there after the last run.
   if (deploy_host?.in_service) for (const [name, text] of Object.entries(deploy_host.files ?? {})) files[name.startsWith('/') ? name : `${HOME}/${name}`] = text;
+  if (deploy_host?.certificate) for (const [name, text] of Object.entries(renewedCertificate())) files[`${HOME}/new-certificate/${name}`] = text;
   if (deploy_host?.empty_passwords) files[path] = files[path]!.replace(/^(\w+: *)\S.*$/gm, (_, name: string) => name.trimEnd());
   return files;
 }
 
+/** `now` is the time of the learner: what happened to a host happened a while before. */
 export function buildCloud(d: CloudDescription, now = Date.now(), kolla?: KollaStart): CloudState {
   const created_at = CREATED_AT;
   const admins = { id: stableHex('project admin'), name: 'admin' };
@@ -220,9 +234,11 @@ export function buildCloud(d: CloudDescription, now = Date.now(), kolla?: KollaS
     ...(d.network_hosts ?? []).map((h) => ({ vcpus: 8, ram_mb: 16384, disk_gb: 100, disabled: undefined, ...h, role: 'network' as const })),
     ...(d.storage_hosts ?? []).map((h) => ({ vcpus: 8, ram_mb: 16384, disk_gb: 2000, disabled: undefined, ...h, role: 'storage' as const })),
     ...(d.control_hosts ?? []).map((h) => ({ vcpus: 8, ram_mb: 32768, disk_gb: 500, disabled: undefined, ...h, role: 'control' as const })),
+    // The last ones, so that the others keep their addresses.
+    ...(d.new_servers ?? []).map((h) => ({ disabled: undefined, fault: undefined, ...h, role: 'compute' as const })),
   ];
   const state: CloudState = {
-    ...(kolla ? { deployment: deploymentOf(d, kolla) } : {}),
+    ...(kolla ? { deployment: deploymentOf(d, kolla, now) } : {}),
     release: d.release,
     ...(d.outside ? { outside: d.outside } : {}),
     projects: fresh ? [admins, { id: stableHex('project service'), name: 'service' }] : [project, admins],
@@ -443,7 +459,8 @@ export function buildCloud(d: CloudDescription, now = Date.now(), kolla?: KollaS
     });
   }
   addDhcpPorts(state, now);
-  state.hosts.forEach((host, i) => prepareHost(state, host, now, hosts[i]!.fault));
+  for (const { name } of d.new_servers ?? []) neverDeployed(state.hosts.find((h) => h.name === name)!);
+  state.hosts.forEach((host, i) => host.unknown_to_nova || prepareHost(state, host, now, hosts[i]!.fault));
   settleHosts({ state, now: () => now });
   for (const s of d.servers ?? []) {
     const { id, created_at: at } = state.servers.find((v) => v.name === s.name)!;

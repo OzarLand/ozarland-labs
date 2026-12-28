@@ -1,5 +1,5 @@
 /** Plays every lab with the real client: the solution must pass, and shortcuts must not. */
-import { describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Answers } from '../../src/checker/check.ts';
 import { openObjectives } from '../../src/checker/check.ts';
 import { viewOf } from '../../src/checker/view.ts';
@@ -8,11 +8,14 @@ import { readLabs } from '../../tools/content.ts';
 import { kollaStart } from '../../tools/kolla-start.ts';
 import { startClient } from './client.ts';
 
-const labs = readLabs();
+/** `LABS_PART=2/5`: one lab in five, from the second. The checks of GitHub play the parts at the same time. */
+const [part = 1, parts = 1] = (process.env.LABS_PART ?? '1/1').split('/').map(Number);
+const labs = readLabs().filter((_, i) => i % parts === part - 1);
 // A run of Kolla-Ansible takes half a minute.
 vi.setConfig({ testTimeout: 240_000 });
 
-const client = await startClient(labs[0]!.cloud);
+type Client = Awaited<ReturnType<typeof startClient>>;
+const shared = await startClient(labs[0]!.cloud);
 
 const DELETE_EVERYTHING = [
   'for s in $(openstack server list -f value -c ID); do openstack server delete --wait $s; done',
@@ -20,6 +23,13 @@ const DELETE_EVERYTHING = [
 ];
 
 describe.each(labs)('$id', ({ cloud: start, objectives, causes, solution, wrong_attempts }) => {
+  let client = shared;
+  // Each run of Kolla-Ansible keeps some memory: these labs have a client of their own.
+  if (start.control_hosts) {
+    beforeAll(async () => void (client = await startClient(start)));
+    afterAll(() => void (client = undefined as unknown as Client));
+  }
+
   /** Plays the commands on the cloud of the lab, broken by a cause when it has some. */
   const play = async (commands: string[], cause = causes[0]?.id, answers: Answers = {}) => {
     const { cloud, run, shell } = client.fresh(changeCloud(start, causes.find((c) => c.id === cause)?.changes), await kollaStart(start));

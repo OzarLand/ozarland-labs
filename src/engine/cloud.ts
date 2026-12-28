@@ -14,7 +14,7 @@ import { image } from './image.ts';
 import { compute, settleServers } from './compute.ts';
 import { network } from './network.ts';
 import { placement } from './placement-api.ts';
-import { endpoints } from './services.ts';
+import { endpoints, isServed } from './services.ts';
 import { settleVolumes, volume } from './volumes.ts';
 import type { CloudState, Project, User } from './types.ts';
 
@@ -75,7 +75,7 @@ export class Cloud {
   private handleAt(places: Partial<Record<Service, string>>, method: string, url: string, headers: Record<string, string>, body: string | null): ApiResponse {
     const { origin, hostname, port, pathname, search } = new URL(url);
     const service = Object.entries(places).find(([, place]) => place === origin)?.[0];
-    if (!service) {
+    if (!service || !isServed(this.state, service as Service)) {
       const text = `HTTPConnectionPool(host='${hostname}', port=${port || 80}): Max retries exceeded with url: ${pathname} (Caused by NewConnectionError('Failed to establish a new connection: [Errno 111] Connection refused'))`;
       return { status: 0, headers: {}, body: text };
     }

@@ -67,7 +67,8 @@ the examples, or ready. `clouds/three-servers.yaml` is the start of the path abo
 
 `clouds/island.yaml` is the same cloud in use, with VMs: `in_service` runs `deploy` and `post-deploy`, and all the labs on
 this cloud share the result. A lab then adds what happened since: `files` that wait on the deploy host, a file `edited` on a
-server, `new_builds` in the registry, the `fault` of a host.
+server, `new_builds` in the registry, `new_disks` in a server, the `fault` of a host. `new_servers` are bare servers that wait beside the cloud, and that
+`multinode` does not name yet.
 
 A file of `paths/` puts labs in an order. They leave the lists of the home page, and the path gets its own page. A step
 without `lab` is one to come.

@@ -41,7 +41,8 @@ objectives:
       - "`Missing value auth-url` means that no account is loaded: `source /etc/kolla/admin-openrc.sh`."
       - "The last lines of `init-runonce` give the command. On one line: `openstack server create --image cirros --flavor m1.tiny --key-name mykey --network demo-net demo1`."
       - "From outside, the only door is a floating IP. The outside network is called `public1`: `openstack floating ip create public1`, then `openstack server add floating ip demo1` followed by the address you received."
-      - "It has a floating IP, and `ping` loses everything? Compare `openstack subnet show public1-subnet` with `outside.txt`. If the addresses are wrong, the simplest is to start this lab again: the script works only once. If they are right, look at what is let in: `openstack security group rule list default`."
+      - "It has a floating IP, and `ping` loses everything? First, is it `ACTIVE`? `openstack server list`. If it says `BUILD`, wait some seconds and ping again."
+      - "It is `ACTIVE`, and `ping` still loses everything? Compare `openstack subnet show public1-subnet` with `outside.txt`. If the addresses are wrong, the simplest is to start this lab again: the script works only once. If they are right, look at what is let in: `openstack security group rule list default`."
 
   - id: password
     text: "Someone asks for the password of the administrator, and `admin-openrc.sh` is lost. Where is it?"
@@ -49,7 +50,7 @@ objectives:
       choices:
         - text: "In `/etc/kolla/passwords.yml`, on the line `keystone_admin_password`"
           correct: true
-          why: "`kolla-genpwd` wrote it there in lab 4, `deploy` gave it to Keystone, and `post-deploy` only copies it. So `post-deploy` can make the file again. Keep `passwords.yml` in a safe place: it opens the whole cloud."
+          why: "In lab 4, `kolla-genpwd` wrote a long one there. This lab starts with a short one, `lab`: `deploy` gave it to Keystone, and `post-deploy` only copies it. So `post-deploy` can make the file again. Keep `passwords.yml` in a safe place: it opens the whole cloud."
         - text: "In `/etc/kolla/globals.yml`, with the other settings"
           why: "`globals.yml` holds no secret. That is why you can show it to a colleague, or keep its history."
         - text: "Nowhere: `post-deploy` makes a new one each time"

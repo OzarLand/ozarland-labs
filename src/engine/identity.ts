@@ -45,7 +45,7 @@ function catalog(state: CloudState) {
     service('orchestration', 'heat', `${places.identity}/v1/${state.projects[0]!.id}`.replace(':5000', ':8004')),
     service('cloudformation', 'heat-cfn', `${places.identity}/v1`.replace(':5000', ':8000')),
   ];
-  return [...all.filter(({ type }) => type in places), ...heat];
+  return [...all.filter(({ type }) => (type === 'block-storage' ? 'volume' : type) in places), ...heat];
 }
 
 function signIn(cloud: Cloud, req: ApiRequest): ApiResponse {

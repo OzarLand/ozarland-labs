@@ -66,6 +66,21 @@
         }
       }
     },
+    "new_servers": {
+      "type": "array",
+      "description": "Servers that joined the island since the last deployment: nothing is on them yet. With in_service.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "vcpus", "ram_mb", "disk_gb"],
+        "properties": {
+          "name": { "$ref": "#/definitions/name" },
+          "vcpus": { "$ref": "#/definitions/size" },
+          "ram_mb": { "$ref": "#/definitions/size" },
+          "disk_gb": { "$ref": "#/definitions/size" }
+        }
+      }
+    },
     "deploy_host": {
       "type": "object",
       "additionalProperties": false,
@@ -90,6 +105,23 @@
         "deployed": { "type": "boolean", "description": "The cloud is there: deploy has run, and nobody opened it yet." },
         "in_service": { "type": "boolean", "description": "People use it: post-deploy has run too, and the account of the administrator is loaded." },
         "new_builds": { "type": "array", "items": { "$ref": "#/definitions/name" }, "description": "Images with a new build in the registry, under the same tag." },
+        "certificate": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["days_left"],
+          "description": "The services answer in HTTPS. The certificate ends in some days, and the next one is in ~/new-certificate. Needs the settings of TLS in globals.",
+          "properties": { "days_left": { "type": "integer", "minimum": 1, "maximum": 364 } }
+        },
+        "new_disks": {
+          "type": "array",
+          "description": "Disks that someone plugged into a server, and that nothing uses yet.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["host", "name", "size_gb"],
+            "properties": { "host": { "$ref": "#/definitions/name" }, "name": { "type": "string", "pattern": "^sd[b-z]$" }, "size_gb": { "type": "integer", "minimum": 1 } }
+          }
+        },
         "edited": {
           "type": "array",
           "description": "Files that someone changed on a server, under /etc/kolla.",

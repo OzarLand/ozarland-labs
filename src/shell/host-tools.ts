@@ -311,14 +311,16 @@ export async function systemctl(args: string[], m: Machine): Promise<ToolResult>
   let code = 0;
   for (const given of names) {
     const unit = given.endsWith('.service') ? given : `${given}.service`;
-    const name = CONTAINERS[host.role].map(([n]) => n).find((n) => unitOf(n) === unit);
+    const there = m.state.deployment?.hosts[host.name]?.bare ? containersOf(m) : CONTAINERS[host.role];
+    const name = there.map(([n]) => n).find((n) => unitOf(n) === unit);
     if (!name) {
       const what = `${unit}: this lab only knows the units of the containers, such as ${unitOf(agentOf(host).container)}.\n`;
       return { stdout: text, stderr: what, exitCode: command === 'status' ? 4 : 5 };
     }
     const isAgent = name === agentOf(host).container;
     const helper = host.helpers[name];
-    const active = isAgent ? host.agent.unit_active : !helper || helperRuns(helper, now);
+    const kept = m.state.deployment?.hosts[host.name]?.containers[name];
+    const active = isAgent ? host.agent.unit_active : helper ? helperRuns(helper, now) : !kept?.stopped_at;
     const stopping = helper?.stops_at && now < helper.stops_at;
     const waiting = active && isAgent && !agentRuns(host, now);
     const word = stopping ? 'deactivating' : waiting ? 'activating' : active ? 'active' : 'inactive';
@@ -340,6 +342,16 @@ export async function systemctl(args: string[], m: Machine): Promise<ToolResult>
       text += `${lines.join('\n')}\n${last.length ? '\n' : ''}${last.map((l) => `${journalText(host, l)}\n`).join('')}`;
       if (word !== 'active') code = 3;
     } else {
+      // What Kolla-Ansible stopped can start again.
+      if (command === 'start' && kept?.stopped_at && !isAgent && !helper) {
+        await m.act('unit-start', name);
+        continue;
+      }
+      // It looks at its disk again.
+      if (command === 'restart' && name === 'cinder_volume' && !kept?.stopped_at) {
+        await m.act('unit-restart', name);
+        continue;
+      }
       if (!isAgent && (!helper || (command === 'stop' && name === LIBVIRT))) return absent(`systemctl ${command} ${unit}`);
       await m.act(`unit-${command as 'start' | 'stop' | 'restart'}`, isAgent ? undefined : name);
       // It gives the prompt back when the work is over.
