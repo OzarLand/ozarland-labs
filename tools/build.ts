@@ -64,6 +64,8 @@ const styles = await build({
   ...common,
   entryPoints: { 'assets/style': from('src/web/style.css'), 'assets/xterm': from('node_modules/@xterm/xterm/css/xterm.css') },
   entryNames: '[dir]/[name]-[hash]',
+  loader: { '.webp': 'file' },
+  assetNames: 'assets/[name]-[hash]',
 });
 await build({
   ...common,
@@ -77,13 +79,20 @@ const built = (meta: Metafile, name: string) =>
 const style = built(styles.metafile, 'style');
 
 cpSync(from('src/web/favicon.svg'), path.join(SITE, 'assets/favicon.svg'));
+/** A picture of the page itself, named after its content like those of the style. */
+function art(name: string): string {
+  const data = readFileSync(from(`src/web/art/${name}.webp`));
+  const file = `assets/${name}-${createHash('sha256').update(data).digest('hex').slice(0, 8)}.webp`;
+  write(file, data);
+  return file;
+}
 write(
   'index.html',
   layout({
     root: '',
     title: 'OzarLand labs: OpenStack in your browser',
     description: 'Practise OpenStack with the real client on a simulated cloud, in your browser.',
-    body: homeBody(labs),
+    body: homeBody(labs, art),
     bodyClass: 'page-home',
     styles: [style],
     scripts: [built(app.metafile, 'home')],
