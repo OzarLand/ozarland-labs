@@ -1,0 +1,60 @@
+# Contributing
+
+Thank you for helping. The most useful contribution today needs no code.
+
+## Tell us what differs from a real cloud
+
+Run a command of the lab on your own cloud and in the lab. If the answers differ in a way that would mislead a learner,
+open an issue with:
+
+- the command, and both answers;
+- your OpenStack release, and the version of your client (`openstack --version`).
+
+Remove addresses, names and identifiers that belong to your organisation.
+
+## Write or fix a lab
+
+A lab is a folder of `labs/`, without code:
+
+- `lab.yaml`: title, objectives, hints, solution, and attempts that must not pass. [The schema](schemas/lab.schema.json)
+  describes each field.
+- `start.en.md`: what the learner reads first. Commands in a code block get a button that puts them in the terminal.
+- `end.en.md`: what the learner reads once every objective is met.
+
+The rules:
+
+- English, short sentences, one idea per lab.
+- An objective describes a result in the cloud, never a command to type.
+- Hints go from general to precise. The last one is nearly the answer.
+- Say what is different on a real cloud.
+- If the lab needs something the cloud does not simulate, open an issue first.
+
+## Change the simulated cloud
+
+- A rule or a message comes from the code or the documentation of the release the cloud plays. Say where in the pull
+  request (`nova/exception.py`, for example).
+- What is not simulated must be refused with `notSimulated`, or a 501 that names the option.
+- Add a test in `tests/unit/`.
+
+## Before a pull request
+
+```
+npm run typecheck
+npm test
+npm run check-labs
+npm run build
+npm run test:browser
+```
+
+The last one uses the Chrome of your machine.
+
+## Update the client
+
+Change `client/requirements.in`, then write the pinned list again. The date keeps the versions of that time together:
+
+```
+cd client
+uv pip compile requirements.in --python-version 3.14 --exclude-newer 2026-04-15 --generate-hashes -o requirements.txt
+```
+
+`cryptography`, `cffi`, `msgpack`, `pyyaml` and `wrapt` contain compiled code: they come from Pyodide, in its version.

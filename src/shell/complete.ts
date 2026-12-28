@@ -1,0 +1,15 @@
+/** What Tab proposes after `openstack`: the next word of its commands. */
+
+const LOCAL = ['cat', 'clear', 'echo', 'grep', 'help', 'history', 'ls', 'openstack', 'sleep'];
+
+export function complete(before: string, commands: string[]): { word: string; candidates: string[] } {
+  const last = before.split(/[|;&]|\$\(/).at(-1)!.trimStart();
+  const words = last.split(/\s+/);
+  const word = words.at(-1) ?? '';
+  if (words.length <= 1) return { word, candidates: word ? LOCAL.filter((c) => c.startsWith(word)) : [] };
+  if (words[0] !== 'openstack') return { word, candidates: [] };
+  const typed = words.slice(1).join(' ');
+  const done = words.length - 2;
+  const next = commands.filter((c) => c.startsWith(typed)).map((c) => c.split(' ')[done]!);
+  return { word, candidates: [...new Set(next)].sort() };
+}

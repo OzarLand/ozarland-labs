@@ -1,0 +1,114 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "A fictional cloud, as a lab finds it",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["title", "release", "project", "user", "quota", "hosts", "flavors", "images", "networks"],
+  "properties": {
+    "title": { "type": "string" },
+    "release": { "type": "string", "pattern": "^20\\d\\d\\.[12]$" },
+    "project": { "$ref": "#/definitions/name" },
+    "user": { "$ref": "#/definitions/name" },
+    "quota": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["instances", "cores", "ram", "key_pairs", "networks", "subnets"],
+      "properties": {
+        "instances": { "type": "integer" },
+        "cores": { "type": "integer" },
+        "ram": { "type": "integer" },
+        "key_pairs": { "type": "integer" },
+        "networks": { "type": "integer" },
+        "subnets": { "type": "integer" }
+      }
+    },
+    "hosts": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "vcpus", "ram_mb", "disk_gb"],
+        "properties": {
+          "name": { "$ref": "#/definitions/name" },
+          "vcpus": { "$ref": "#/definitions/size" },
+          "ram_mb": { "$ref": "#/definitions/size" },
+          "disk_gb": { "$ref": "#/definitions/size" }
+        }
+      }
+    },
+    "flavors": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "name", "vcpus", "ram_mb", "disk_gb"],
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "$ref": "#/definitions/name" },
+          "vcpus": { "$ref": "#/definitions/size" },
+          "ram_mb": { "$ref": "#/definitions/size" },
+          "disk_gb": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "images": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "size_mb", "disk_mb"],
+        "properties": {
+          "name": { "$ref": "#/definitions/name" },
+          "size_mb": { "$ref": "#/definitions/size" },
+          "disk_mb": { "$ref": "#/definitions/size" },
+          "min_disk_gb": { "type": "integer", "minimum": 0 },
+          "min_ram_mb": { "type": "integer", "minimum": 0 },
+          "os_distro": { "type": "string" },
+          "login": { "type": "string" }
+        }
+      }
+    },
+    "networks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "subnet"],
+        "properties": {
+          "name": { "$ref": "#/definitions/name" },
+          "external": { "type": "boolean" },
+          "subnet": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "cidr"],
+            "properties": {
+              "name": { "$ref": "#/definitions/name" },
+              "cidr": { "type": "string", "pattern": "^[0-9.]+\\.0/\\d+$" },
+              "dns": { "type": "array", "items": { "type": "string" } }
+            }
+          }
+        }
+      }
+    },
+    "routers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "external", "networks"],
+        "properties": {
+          "name": { "$ref": "#/definitions/name" },
+          "external": { "type": "string" },
+          "networks": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "name": { "type": "string", "pattern": "^[A-Za-z0-9._-]+$" },
+    "size": { "type": "integer", "minimum": 1 }
+  }
+}

@@ -1,0 +1,64 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "A lab",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "version", "title", "summary", "level", "minutes", "releases", "cloud", "objectives", "solution", "wrong_attempts"],
+  "properties": {
+    "format": { "const": 1 },
+    "version": { "type": "integer", "minimum": 1, "description": "Raise it when saved progress no longer fits the lab." },
+    "title": { "type": "string", "minLength": 1 },
+    "summary": { "type": "string", "minLength": 1 },
+    "level": { "enum": ["beginner", "intermediate", "advanced"] },
+    "minutes": { "type": "integer", "minimum": 1 },
+    "releases": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "^20\\d\\d\\.[12]$" } },
+    "cloud": { "type": "string", "pattern": "^[a-z0-9-]+$", "description": "A file of clouds/, without .yaml." },
+    "objectives": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "text", "check", "hints"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9-]+$" },
+          "text": { "type": "string", "minLength": 1 },
+          "check": { "$ref": "#/definitions/check" },
+          "hints": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } }
+        }
+      }
+    },
+    "solution": { "$ref": "#/definitions/commands" },
+    "wrong_attempts": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "commands", "open"],
+        "properties": {
+          "name": { "type": "string" },
+          "commands": { "$ref": "#/definitions/commands" },
+          "open": { "type": "array", "minItems": 1, "items": { "type": "string" } }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "commands": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+    "check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["resource", "name"],
+      "properties": {
+        "resource": { "enum": ["keypair", "server", "network", "subnet"] },
+        "name": { "type": "string" },
+        "where": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": { "type": ["string", "number", "boolean"] }
+        }
+      }
+    }
+  }
+}
