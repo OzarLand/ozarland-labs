@@ -82,6 +82,8 @@ export interface Port {
   device_owner: string;
   status: 'ACTIVE' | 'DOWN' | 'BUILD';
   security_group_ids: string[];
+  /** The DHCP service knows it, and answers it. */
+  served: boolean;
   project_id: string;
   created_at: string;
 }
@@ -184,11 +186,15 @@ export interface Server {
   resized_from: 'active' | 'stopped' | null;
   /** It stopped running at least once since the start of the lab. */
   interrupted: boolean;
+  /** It received its address by DHCP when it started. */
+  online: boolean;
   actions: Action[];
 }
 
 export interface Host {
   name: string;
+  /** A `network` host runs no VM: it carries the routers and the DHCP service. */
+  role: 'compute' | 'network';
   vcpus: number;
   ram: number;
   disk: number;
@@ -200,6 +206,8 @@ export interface Host {
   power: 'on' | 'off' | 'broken';
   /** When it last came on, in simulated milliseconds. */
   booted_at: number;
+  /** When it last went off. */
+  off_since: number | null;
   agent: Agent;
   /** VMs that Nova moved away or deleted while nobody on this host could act. */
   leftovers: { id: string; name: string; reason: 'evacuated' | 'deleted' | 'migrated'; running: boolean }[];
@@ -210,11 +218,11 @@ export interface Host {
   /** Its last restart found no VM on it, and Nova sent it nothing new. */
   clean_restart: boolean;
   journal: JournalLine[];
-  /** Lines of nova-compute.log. */
+  /** Lines of the log of its agent. */
   log: LogLine[];
 }
 
-/** `nova-compute`, in its container `nova_compute`, managed by its systemd unit. */
+/** The main agent of a host, in its container, managed by its systemd unit. */
 export interface Agent {
   /** Start of the container, which may be a little in the future; `null` when it is stopped. */
   started_at: number | null;

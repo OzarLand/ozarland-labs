@@ -4,12 +4,13 @@ import { ApiError, CLOUD_URL, json, notSimulated } from './http.ts';
 import type { ApiRequest, ApiResponse } from './http.ts';
 import type { Caller, Cloud } from './cloud.ts';
 import { agentReady, dueAt, hostAddress, instanceName, lastReport, leaveBehind, serviceUp } from './hosts.ts';
+import { getsAddress } from './dhcp.ts';
 import { newId, stableId } from './ids.ts';
 import { page } from './lists.ts';
 import { applyMove, coldMigrate, closeMove, evacuate, listMigrations, liveMigrate, MOVES } from './moves.ts';
 import type { Move } from './moves.ts';
 import { plugServer, unplugServer } from './network.ts';
-import { chooseHost, flavorOf, noValidHost, RESERVED_RAM, usedOn } from './placement.ts';
+import { chooseHost, computes, flavorOf, noValidHost, RESERVED_RAM, usedOn } from './placement.ts';
 import type { CloudState, Flavor, Host, Image, Server, Task, VmState } from './types.ts';
 
 const LATEST = 103;
@@ -85,6 +86,7 @@ function applyStep(cloud: Cloud, server: Server, task: Task, at: number): void {
       } else {
         server.launched_at = at;
         portsTo('ACTIVE');
+        server.online = getsAddress(cloud.state, server, at);
         finish('active');
       }
       return;
@@ -98,9 +100,11 @@ function applyStep(cloud: Cloud, server: Server, task: Task, at: number): void {
       return finish('stopped');
     case 'reboot':
       server.interrupted = true;
+      server.online = getsAddress(cloud.state, server, at);
       portsTo('ACTIVE');
       return finish('active');
     case 'start':
+      server.online = getsAddress(cloud.state, server, at);
       portsTo('ACTIVE');
       return finish('active');
   }
@@ -258,8 +262,8 @@ function serverView(c: Context, server: Server, version: number) {
 /** What a VM has written on its console so far. A few lines, not a real boot. */
 function consoleText(cloud: Cloud, server: Server, image: Image | undefined): string {
   if (!server.launched_at) return '';
-  const lines = [`Booting ${image?.name ?? 'the image'} on ${server.name}`, 'Network: address received by DHCP'];
-  if (server.key_name) lines.push(`Public key "${server.key_name}" received from the metadata service`);
+  const lines = [`Booting ${image?.name ?? 'the image'} on ${server.name}`, server.online ? 'Network: address received by DHCP' : 'Network: no answer to the DHCP requests, no address'];
+  if (server.key_name && server.online) lines.push(`Public key "${server.key_name}" received from the metadata service`);
   lines.push('', image?.login ?? '', `${server.name} login: `);
   return lines.join('\n');
 }
@@ -347,6 +351,7 @@ function createServer(c: Context, req: ApiRequest): ApiResponse {
     metadata: asked.metadata ?? {},
     resized_from: null,
     interrupted: false,
+    online: false,
     actions: [newAction('create', now)],
   }));
   state.servers.push(...servers);
@@ -780,12 +785,12 @@ function services({ cloud, state, caller }: Context, req: ApiRequest, id: string
     if (!caller.admin) throw policy('os_compute_api:os-services:list');
     const host = req.query.get('host');
     const binary = req.query.get('binary') ?? 'nova-compute';
-    const found = binary === 'nova-compute' ? state.hosts.filter((h) => !host || h.name === host) : [];
+    const found = binary === 'nova-compute' ? computes(state).filter((h) => !host || h.name === host) : [];
     return json(200, { services: found.map(view) });
   }
   if (req.method === 'PUT' && id && microversion(req) >= 53) {
     if (!caller.admin) throw policy('os_compute_api:os-services:update');
-    const host = state.hosts.find((h) => serviceId(h) === id);
+    const host = computes(state).find((h) => serviceId(h) === id);
     if (!host) throw missing(`Compute service ${id} could not be found.`);
     const { status, disabled_reason, forced_down, ...rest } = req.body ?? {};
     if (Object.keys(rest).length || ![undefined, 'enabled', 'disabled'].includes(status)) throw notSimulated(req);
@@ -847,19 +852,19 @@ function hypervisors({ cloud, state }: Context, req: ApiRequest, id: string | un
   };
   if (!id || id === 'detail') {
     const pattern = req.query.get('hypervisor_hostname_pattern');
-    const found = state.hosts.filter((h) => !pattern || h.name.includes(pattern));
+    const found = computes(state).filter((h) => !pattern || h.name.includes(pattern));
     if (pattern && !found.length) throw missing(`No hypervisor matching '${pattern}' could be found.`);
     return json(200, { hypervisors: found.map(id ? view : brief) });
   }
   if (id === 'statistics' && version < 88) {
-    const total: Record<string, number> = { count: state.hosts.length };
-    for (const [name, value] of state.hosts.flatMap((h) => Object.entries(view(h)))) {
+    const total: Record<string, number> = { count: computes(state).length };
+    for (const [name, value] of computes(state).flatMap((h) => Object.entries(view(h)))) {
       if (typeof value === 'number' && name !== 'hypervisor_version') total[name] = (total[name] ?? 0) + value;
     }
     return json(200, { hypervisor_statistics: total });
   }
   if (sub) throw notSimulated(req);
-  const host = state.hosts.find((h) => hostId(h) === id);
+  const host = computes(state).find((h) => hostId(h) === id);
   if (!host) throw missing(`Compute host ${id} could not be found.`);
   return json(200, { hypervisor: view(host) });
 }

@@ -8,6 +8,7 @@ import { ApiError, errorResponse } from './http.ts';
 import type { ApiRequest, ApiResponse, Service } from './http.ts';
 import { identity } from './identity.ts';
 import { settleHosts } from './hosts.ts';
+import { settleDhcp } from './dhcp.ts';
 import { image } from './image.ts';
 import { compute, settleServers } from './compute.ts';
 import { network } from './network.ts';
@@ -50,7 +51,9 @@ export class Cloud {
   /** Applies everything that should have happened by now. */
   settle(): void {
     settleHosts(this);
+    settleDhcp(this);
     settleServers(this);
+    settleDhcp(this);
   }
 
   /** Answers one request of the client. */

@@ -48,6 +48,20 @@
         }
       }
     },
+    "network_hosts": {
+      "type": "array",
+      "maxItems": 1,
+      "description": "The host of the routers and of the DHCP service. Its agent is neutron-dhcp-agent.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name"],
+        "properties": {
+          "name": { "$ref": "#/definitions/name" },
+          "fault": { "enum": ["agent-stopped", "agent-cut-off", "no-power"] }
+        }
+      }
+    },
     "flavors": {
       "type": "array",
       "minItems": 1,
@@ -98,7 +112,8 @@
             "properties": {
               "name": { "$ref": "#/definitions/name" },
               "cidr": { "type": "string", "pattern": "^[0-9.]+\\.0/\\d+$" },
-              "dns": { "type": "array", "items": { "type": "string" } }
+              "dns": { "type": "array", "items": { "type": "string" } },
+              "dhcp": { "type": "boolean", "description": "True unless the network is external." }
             }
           }
         }
@@ -168,6 +183,8 @@
           "fault": { "type": "string" },
           "host": { "$ref": "#/definitions/name" },
           "key": { "$ref": "#/definitions/name" },
+          "created_minutes_ago": { "$ref": "#/definitions/size" },
+          "no_address": { "type": "boolean", "description": "It asked for its address when it started, and nobody answered." },
           "security_groups": { "type": "array", "items": { "$ref": "#/definitions/name" } }
         }
       }

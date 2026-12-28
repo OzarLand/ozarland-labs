@@ -159,6 +159,8 @@ it('opens a session on a host for the administrator, and comes back', async () =
   const run = async (line: string) => (await terminal.run(line, 120)).stdout;
   expect(await run('ssh compute-1 hostname')).toBe('compute-1\n');
   expect(terminal.machine).toBe('');
+  // Its options are those of the command, not of ssh.
+  expect(await run('ssh -p 22 compute-1 docker ps -a')).toContain('Exited (0)');
   await run('ssh root@compute-1');
   expect(terminal.machine).toBe('compute-1');
   expect(await run("docker ps -a --filter name='^nova_compute$' --format '{{.Status}}'")).toBe('Exited (0) 25 minutes ago\n');

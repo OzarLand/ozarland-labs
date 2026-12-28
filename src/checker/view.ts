@@ -3,6 +3,7 @@ import { serviceUp } from '../engine/hosts.ts';
 import type { CloudState, Port } from '../engine/types.ts';
 import { serverStatus } from '../engine/compute.ts';
 import { interfacesOf } from '../engine/network.ts';
+import { servesNewPorts } from '../engine/dhcp.ts';
 import { reach } from '../engine/path.ts';
 
 export interface CloudView {
@@ -28,7 +29,8 @@ export interface CloudView {
     /** It stopped running at least once since the start. */
     interrupted: boolean;
   }[];
-  network: { name: string; external: boolean; subnets: string[] }[];
+  /** `dhcp`: a VM created now would get its address. */
+  network: { name: string; external: boolean; subnets: string[]; dhcp: boolean }[];
   subnet: { name: string; network: string; cidr: string; dhcp: boolean }[];
   /** `external` is the network of the gateway; `networks` are those plugged in on the inside. */
   router: { name: string; external: string; networks: string[]; subnets: string[] }[];
@@ -66,8 +68,8 @@ export function viewOf(state: CloudState, now = Date.now() + state.clock_shift):
           floating_ips,
           has_floating_ip: floating_ips.length > 0,
           reachable: [
-            ...(answers((ip) => reach(state, ip, 'icmp')) ? ['icmp'] : []),
-            ...(answers((ip) => reach(state, ip, 'tcp', 22)) ? ['tcp/22'] : []),
+            ...(answers((ip) => reach(state, ip, 'icmp', undefined, now)) ? ['icmp'] : []),
+            ...(answers((ip) => reach(state, ip, 'tcp', 22, now)) ? ['tcp/22'] : []),
           ],
           security_groups: s.security_groups,
           fault: s.fault?.message ?? '',
@@ -82,6 +84,7 @@ export function viewOf(state: CloudState, now = Date.now() + state.clock_shift):
         name: n.name,
         external: n.external,
         subnets: state.subnets.filter((s) => s.network_id === n.id).map((s) => s.cidr),
+        dhcp: servesNewPorts(state, n.id, now),
       })),
     subnet: own(state.subnets).map((s) => ({
       name: s.name,

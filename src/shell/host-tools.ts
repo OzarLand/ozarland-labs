@@ -1,5 +1,6 @@
 /** `docker`, `systemctl`, `journalctl` and `virsh` on a compute host, as Kolla-Ansible leaves it. */
-import { AGENT_UNIT, agentReady, agentRuns, domains, instanceName } from '../engine/hosts.ts';
+import { dhcpNetworks } from '../engine/dhcp.ts';
+import { agentOf, agentReady, agentRuns, domains, instanceName, unitOf } from '../engine/hosts.ts';
 import type { HostAction } from '../engine/hosts.ts';
 import type { CloudState, Host, JournalLine, LogLine } from '../engine/types.ts';
 import { fail, out } from './network-tools.ts';
@@ -43,18 +44,37 @@ function columns(rows: string[][], gap: number): string {
 
 // ---------------------------------------------------------------- docker
 
-const AGENT = 'nova_compute';
-/** Containers of a compute with ML2/OVS, and whether they have a health check. */
-const CONTAINERS: [name: string, image: string, checked: boolean][] = [
-  ['neutron_openvswitch_agent', 'neutron-openvswitch-agent', true],
-  [AGENT, 'nova-compute', true],
-  ['nova_libvirt', 'nova-libvirt', true],
-  ['nova_ssh', 'nova-ssh', true],
+type Known = [name: string, image: string, checked: boolean];
+const COMMON: Known[] = [
   ['openvswitch_vswitchd', 'openvswitch-vswitchd', true],
   ['openvswitch_db', 'openvswitch-db-server', true],
   ['kolla_toolbox', 'kolla-toolbox', false],
   ['fluentd', 'fluentd', false],
   ['cron', 'cron', false],
+];
+/** Containers with ML2/OVS, and whether they have a health check. */
+const CONTAINERS: Record<Host['role'], Known[]> = {
+  compute: [
+    ['neutron_openvswitch_agent', 'neutron-openvswitch-agent', true],
+    ['nova_compute', 'nova-compute', true],
+    ['nova_libvirt', 'nova-libvirt', true],
+    ['nova_ssh', 'nova-ssh', true],
+    ...COMMON,
+  ],
+  network: [
+    ['neutron_metadata_agent', 'neutron-metadata-agent', true],
+    ['neutron_l3_agent', 'neutron-l3-agent', true],
+    ['neutron_dhcp_agent', 'neutron-dhcp-agent', true],
+    ['neutron_openvswitch_agent', 'neutron-openvswitch-agent', true],
+    ...COMMON,
+  ],
+};
+/** The DHCP agent runs one dnsmasq for each network, in a container of its own that outlives it. */
+const containersOf = ({ host, state }: Machine): Known[] => [
+  ...(host.role === 'network'
+    ? dhcpNetworks(state).map((id): Known => [`neutron_dhcp_agent_dnsmasq_qdhcp-${id}`, 'neutron-dhcp-agent', false])
+    : []),
+  ...CONTAINERS[host.role],
 ];
 
 /** A length of time as Docker says it. */
@@ -76,9 +96,10 @@ function ago(ms: number): string {
 
 const HEALTH_CHECK = 30_000;
 
-function container({ host, now }: Machine, name: string) {
-  const [, image, checked] = CONTAINERS.find(([n]) => n === name)!;
-  const isAgent = name === AGENT;
+function container(m: Machine, name: string) {
+  const { host, now } = m;
+  const [, image, checked] = containersOf(m).find(([n]) => n === name)!;
+  const isAgent = name === agentOf(host).container;
   const running = !isAgent || agentRuns(host, now);
   // The agent restarts alone; the other containers started with the host, or long ago.
   const started = isAgent ? host.agent.started_at : Math.max(host.booted_at, now - 15 * 86_400_000);
@@ -133,7 +154,7 @@ function dockerPs(m: Machine, args: string[]): ToolResult {
       quiet ||= option.includes('q');
     } else return absent(`docker ps ${option}`);
   }
-  let found = CONTAINERS.map(([name]) => container(m, name));
+  let found = containersOf(m).map(([name]) => container(m, name));
   for (const filter of filters) {
     const [key, value = ''] = filter.split(/=(.*)/s);
     if (key === 'status') all = true;
@@ -165,7 +186,7 @@ function dockerPs(m: Machine, args: string[]): ToolResult {
 export async function docker(args: string[], m: Machine): Promise<ToolResult> {
   const [command = '', ...rest] = args[0] === 'container' ? args.slice(1) : args;
   if (command === 'ps' || command === 'ls') return dockerPs(m, rest);
-  const known = (name: string) => CONTAINERS.some(([n]) => n === name);
+  const known = (name: string) => containersOf(m).some(([n]) => n === name);
   const noSuch = (name: string) => fail(`Error response from daemon: No such container: ${name}`, 1);
 
   if (command === 'exec') {
@@ -208,14 +229,14 @@ export async function docker(args: string[], m: Machine): Promise<ToolResult> {
   if (command === 'logs') {
     const name = rest.findLast((a) => !a.startsWith('-') && !/^\d+$/.test(a)) ?? '';
     if (!known(name)) return noSuch(name);
-    return out(`This lab keeps no output of the containers. nova-compute writes to /var/log/kolla/nova/nova-compute.log\n`);
+    return out(`This lab keeps no output of the containers. The main agent writes to ${agentOf(m.host).log}\n`);
   }
   if (command === 'start' || command === 'stop' || command === 'restart') {
     const names = rest.filter((a, i) => !a.startsWith('-') && !/^(-t|--time|--timeout)$/.test(rest[i - 1] ?? ''));
     if (!names.length) return fail(`"docker ${command}" requires at least 1 argument.`, 1);
     for (const name of names) {
       if (!known(name)) return noSuch(name);
-      if (name !== AGENT) return absent(`docker ${command} ${name}`);
+      if (name !== agentOf(m.host).container) return absent(`docker ${command} ${name}`);
       await m.act(`container-${command}`);
     }
     return out(names.map((n) => `${n}\n`).join(''));
@@ -224,8 +245,6 @@ export async function docker(args: string[], m: Machine): Promise<ToolResult> {
 }
 
 // ---------------------------------------------------------------- systemctl, journalctl
-
-const unitOf = (name: string) => `kolla-${name}-container.service`;
 
 export async function systemctl(args: string[], m: Machine): Promise<ToolResult> {
   const words = args.filter((a) => !a.startsWith('-'));
@@ -239,12 +258,12 @@ export async function systemctl(args: string[], m: Machine): Promise<ToolResult>
   let code = 0;
   for (const given of names) {
     const unit = given.endsWith('.service') ? given : `${given}.service`;
-    const name = CONTAINERS.map(([n]) => n).find((n) => unitOf(n) === unit);
+    const name = CONTAINERS[host.role].map(([n]) => n).find((n) => unitOf(n) === unit);
     if (!name) {
-      const what = `${unit}: this lab only knows the units of the containers, such as ${AGENT_UNIT}.\n`;
+      const what = `${unit}: this lab only knows the units of the containers, such as ${unitOf(agentOf(host).container)}.\n`;
       return { stdout: text, stderr: what, exitCode: command === 'status' ? 4 : 5 };
     }
-    const isAgent = name === AGENT;
+    const isAgent = name === agentOf(host).container;
     const active = !isAgent || host.agent.unit_active;
     const waiting = active && isAgent && !agentRuns(host, now);
     const word = waiting ? 'activating' : active ? 'active' : 'inactive';
@@ -297,7 +316,7 @@ export function journalctl(args: string[], { host, now }: Machine): ToolResult {
   if (!unit) return absent('The whole journal. Ask for one unit with -u: this');
   if (!unit.endsWith('.service')) unit += '.service';
   // What will happen in a few seconds is already in the list.
-  const lines = unit === AGENT_UNIT ? host.journal.filter((l) => l.at <= now && l.at >= since) : [];
+  const lines = unit === unitOf(agentOf(host).container) ? host.journal.filter((l) => l.at <= now && l.at >= since) : [];
   const kept = count === Infinity ? lines : lines.slice(-count || lines.length);
   if (!kept.length) return out('-- No entries --\n');
   return out(kept.map((l) => `${journalText(host, l)}\n`).join(''));
@@ -330,6 +349,14 @@ export function uptime(args: string[], { host, now }: Machine): ToolResult {
   if (args.length) return absent(`uptime ${args.join(' ')}`);
   const long = hours ? `${String(hours).padStart(2)}:${pad(rest)}` : `${rest} min`;
   return out(` ${clock(new Date(now))} up ${days ? `${many(days, 'day')[0]}, ` : ''}${long},  1 user\n`);
+}
+
+/** The network namespaces, on the network host. */
+export function ip(args: string[], { host, state }: Machine): ToolResult {
+  const list = args[0] === 'netns' && (args.length === 1 || (args.length === 2 && /^(list|ls|show)$/.test(args[1]!)));
+  if (!list || host.role !== 'network') return absent(`ip ${args.join(' ')}`);
+  const names = [...state.routers.map((r) => `qrouter-${r.id}`), ...dhcpNetworks(state).map((id) => `qdhcp-${id}`)];
+  return out(names.map((n, i) => `${n} (id: ${i})\n`).join(''));
 }
 
 // ---------------------------------------------------------------- virsh

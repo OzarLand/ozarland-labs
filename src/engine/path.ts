@@ -1,5 +1,6 @@
 /** Follows a packet from the learner's computer, outside the cloud, to a VM. It answers yes or no, never how fast. */
-import { runsOn } from './hosts.ts';
+import { networkHost } from './dhcp.ts';
+import { isRunning, isUp } from './hosts.ts';
 import { parseCidr, toNumber } from './ipv4.ts';
 import { ROUTER_GATEWAY } from './network.ts';
 import type { CloudState, SecurityGroupRule } from './types.ts';
@@ -13,7 +14,16 @@ export type Outcome = 'answer' | 'refused' | 'lost';
 /** The only service that runs in the VMs of the labs. */
 const LISTENING = [22];
 
-export function reach(state: CloudState, address: string, protocol: 'icmp' | 'tcp', port?: number): Outcome {
+export function reach(
+  state: CloudState,
+  address: string,
+  protocol: 'icmp' | 'tcp',
+  port?: number,
+  now = Date.now() + state.clock_shift,
+): Outcome {
+  // The routers live on the network host.
+  const node = networkHost(state);
+  if (node && !isUp(node, now)) return 'lost';
   const isGateway = state.ports.some(
     (p) => p.device_owner === ROUTER_GATEWAY && p.fixed_ips.some((f) => f.ip_address === address),
   );
@@ -25,9 +35,7 @@ export function reach(state: CloudState, address: string, protocol: 'icmp' | 'tc
   const router = state.routers.find((r) => r.id === floating.router_id);
   if (!router?.admin_state_up) return 'lost';
   const server = state.servers.find((s) => s.id === target.device_id);
-  if (server?.vm_state !== 'active') return 'lost';
-  const host = state.hosts.find((h) => h.name === server.host);
-  if (host && !runsOn(state, host, server.id)) return 'lost';
+  if (!server?.online || !isRunning(state, server)) return 'lost';
   const rules = state.security_groups.filter((g) => target.security_group_ids.includes(g.id)).flatMap((g) => g.rules);
   if (!rules.some((rule) => letsIn(rule, protocol, port))) return 'lost';
   return protocol === 'icmp' || LISTENING.includes(port!) ? 'answer' : 'refused';
