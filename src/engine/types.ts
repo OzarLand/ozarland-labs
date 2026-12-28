@@ -56,6 +56,8 @@ export interface Router {
   description: string;
   admin_state_up: boolean;
   external_network_id: string | null;
+  /** Its VMs without a floating IP go out with the address of the router. */
+  enable_snat: boolean;
   project_id: string;
   created_at: string;
 }
@@ -188,6 +190,10 @@ export interface Server {
   interrupted: boolean;
   /** It received its address by DHCP when it started. */
   online: boolean;
+  /** The DNS servers that came with this address. */
+  dns: string[];
+  /** The learner has an account inside, and may log in. */
+  open: boolean;
   actions: Action[];
 }
 

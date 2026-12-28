@@ -212,7 +212,7 @@ const editor = new LineEditor(
   {
     write: (text) => terminal.write(text),
     columns: () => terminal.cols,
-    complete: (before) => complete(before, lab.commands, shell.machine !== ''),
+    complete: (before) => complete(before, lab.commands, shell.machine?.user),
     submit: (line) => void execute(line),
   },
   progress.history,
@@ -221,7 +221,9 @@ const editor = new LineEditor(
 function prompt(): void {
   // The administrator can break more: the prompt says so.
   const who = shell.account === 'admin' ? '\x1b[31madmin\x1b[0m ' : '';
-  if (shell.machine) editor.start(`\x1b[31mroot@${shell.machine}\x1b[0m:\x1b[33m${shell.place}\x1b[0m# `);
+  const there = shell.machine;
+  if (there?.user === 'root') editor.start(`\x1b[31mroot@${there.name}\x1b[0m:\x1b[33m${shell.place}\x1b[0m# `);
+  else if (there) editor.start(`\x1b[32m${there.user}@${there.name}\x1b[0m:\x1b[33m${shell.place}\x1b[0m$ `);
   else editor.start(`${who}\x1b[33m${shell.place}\x1b[0m $ `);
   // One of these keys may send a line: the rest then waits for the next prompt.
   while (ahead.length && !running) editor.feed(ahead.shift()!);

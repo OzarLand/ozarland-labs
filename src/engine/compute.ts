@@ -4,7 +4,7 @@ import { ApiError, CLOUD_URL, json, notSimulated } from './http.ts';
 import type { ApiRequest, ApiResponse } from './http.ts';
 import type { Caller, Cloud } from './cloud.ts';
 import { agentReady, dueAt, hostAddress, instanceName, lastReport, leaveBehind, serviceUp } from './hosts.ts';
-import { getsAddress } from './dhcp.ts';
+import { askAddress } from './dhcp.ts';
 import { newId, stableId } from './ids.ts';
 import { page } from './lists.ts';
 import { applyMove, coldMigrate, closeMove, evacuate, listMigrations, liveMigrate, MOVES } from './moves.ts';
@@ -86,7 +86,7 @@ function applyStep(cloud: Cloud, server: Server, task: Task, at: number): void {
       } else {
         server.launched_at = at;
         portsTo('ACTIVE');
-        server.online = getsAddress(cloud.state, server, at);
+        askAddress(cloud.state, server, at);
         finish('active');
       }
       return;
@@ -100,11 +100,11 @@ function applyStep(cloud: Cloud, server: Server, task: Task, at: number): void {
       return finish('stopped');
     case 'reboot':
       server.interrupted = true;
-      server.online = getsAddress(cloud.state, server, at);
+      askAddress(cloud.state, server, at);
       portsTo('ACTIVE');
       return finish('active');
     case 'start':
-      server.online = getsAddress(cloud.state, server, at);
+      askAddress(cloud.state, server, at);
       portsTo('ACTIVE');
       return finish('active');
   }
@@ -352,6 +352,8 @@ function createServer(c: Context, req: ApiRequest): ApiResponse {
     resized_from: null,
     interrupted: false,
     online: false,
+    dns: [],
+    open: false,
     actions: [newAction('create', now)],
   }));
   state.servers.push(...servers);

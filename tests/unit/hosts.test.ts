@@ -158,18 +158,18 @@ it('opens a session on a host for the administrator, and comes back', async () =
   const terminal = shell();
   const run = async (line: string) => (await terminal.run(line, 120)).stdout;
   expect(await run('ssh compute-1 hostname')).toBe('compute-1\n');
-  expect(terminal.machine).toBe('');
+  expect(terminal.machine).toBeNull();
   // Its options are those of the command, not of ssh.
   expect(await run('ssh -p 22 compute-1 docker ps -a')).toContain('Exited (0)');
   await run('ssh root@compute-1');
-  expect(terminal.machine).toBe('compute-1');
+  expect(terminal.machine?.name).toBe('compute-1');
   expect(await run("docker ps -a --filter name='^nova_compute$' --format '{{.Status}}'")).toBe('Exited (0) 25 minutes ago\n');
   expect(await run('docker exec nova_libvirt virsh list | grep -c running')).toBe('2\n');
   await run('sudo systemctl start kolla-nova_compute-container.service && sleep 6');
   expect(await run('systemctl is-active kolla-nova_compute-container.service')).toBe('active\n');
   expect(await run('tail -n 1 /var/log/kolla/nova/nova-compute.log')).toMatch(/ 7 INFO nova\.service \[-\] Starting compute node/);
   await run('exit');
-  expect(terminal.machine).toBe('');
+  expect(terminal.machine).toBeNull();
   expect(up()).toBe(true);
 });
 

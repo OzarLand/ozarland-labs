@@ -9,7 +9,7 @@
 import type { Cloud } from './cloud.ts';
 import { bad, conflict, micro, missing, policy, startTask, taskState, unknown } from './compute.ts';
 import type { Context } from './compute.ts';
-import { getsAddress } from './dhcp.ts';
+import { askAddress } from './dhcp.ts';
 import { hostAddress, leaveBehind, runsOn, serviceUp } from './hosts.ts';
 import { ApiError, json } from './http.ts';
 import type { ApiRequest, ApiResponse } from './http.ts';
@@ -101,7 +101,7 @@ export function applyMove(
       source.leftovers.push({ id: server.id, name: server.name, reason: 'migrated', running: false });
       source.cut_off_vms = source.cut_off_vms.filter((id) => id !== server.id);
       server.resized_from = from;
-      if (from === 'active') server.online = getsAddress(state, server, at);
+      if (from === 'active') askAddress(state, server, at);
       server.host = task.host!;
       server.launched_at = at;
       note('finished');
@@ -113,7 +113,7 @@ export function applyMove(
       forget(record.source);
       if (task.name === 'revert') {
         server.host = record.source;
-        if (before === 'active') server.online = getsAddress(state, server, at);
+        if (before === 'active') askAddress(state, server, at);
       }
       server.resized_from = null;
       note(task.name === 'confirm' ? 'confirmed' : 'reverted');

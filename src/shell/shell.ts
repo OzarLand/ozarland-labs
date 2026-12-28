@@ -3,13 +3,15 @@ import { Bash, defineCommand } from 'just-bash';
 import type { RunRequest, RunResult } from '../client/runtime.ts';
 import { hostAddress, isUp } from '../engine/hosts.ts';
 import type { HostAction } from '../engine/hosts.ts';
-import { reach } from '../engine/path.ts';
+import { lookUp, reach, reachFrom } from '../engine/path.ts';
 import type { CloudState } from '../engine/types.ts';
 import { HostShell } from './host-shell.ts';
 import { ipmitool } from './host-tools.ts';
 import type { Machine } from './host-tools.ts';
-import { nc, ping, ssh } from './network-tools.ts';
-import type { NetworkHost } from './network-tools.ts';
+import { NO_NAME, nc, ping, ssh } from './network-tools.ts';
+import type { Destination, NetworkHost } from './network-tools.ts';
+import type { RemoteShell } from './remote-shell.ts';
+import { NotSimulated, VmShell, isOpen } from './vm-shell.ts';
 
 export const HOME = '/home/learner';
 /** What the learner's files may weigh when they travel to the client and to the saved progress. */
@@ -37,9 +39,9 @@ export class Shell {
   /** Applies what happened in the cloud since the last command. */
   private readonly settle: () => Promise<void>;
   private cwd = HOME;
-  /** The compute host where the learner is logged in. */
-  private remote: HostShell | null = null;
-  private readonly machines = new Map<string, HostShell>();
+  /** The machines where the learner is logged in, one from the other. The last one runs the commands. */
+  private sessions: RemoteShell[] = [];
+  private readonly machines = new Map<string, RemoteShell>();
   private screen = { terminal: true, columns: 80 };
 
   constructor(host: ShellHost, env: Record<string, string>, files: Record<string, string> = {}) {
@@ -55,6 +57,42 @@ export class Shell {
       const found = find(name);
       return found && { host: found, state: host.state(), now: now(), act: (action) => host.operate(name, action) };
     };
+    const sleep = (seconds: number) => host.advance(seconds);
+    const login = async (key: string, open: () => RemoteShell, command: string, welcome: string) => {
+      const shell = this.machines.get(key) ?? open();
+      this.machines.set(key, shell);
+      if (command) return shell.run(command, this.screen.columns);
+      this.sessions.push(shell);
+      return { stdout: `${welcome}\n`, stderr: '', exitCode: 0 };
+    };
+    /** The VM behind an address, when the learner may log in. */
+    const vm = (address: string): Destination | undefined => {
+      const state = host.state();
+      const floating = state.floating_ips.find((f) => f.address === address);
+      const port = state.ports.find((p) => (floating ? p.id === floating.port_id : p.fixed_ips.some((f) => f.ip_address === address)));
+      const id = port?.device_id;
+      const guest = () => ({ state: host.state(), server: host.state().servers.find((s) => s.id === id) });
+      const { server } = guest();
+      if (!server || !isOpen(guest())) return undefined;
+      const network: NetworkHost = {
+        async reach(to, protocol, port) {
+          await host.advance(0);
+          const outcome = reachFrom(host.state(), guest().server!, to, protocol, port, now());
+          if (outcome !== 'unknown') return outcome;
+          throw new NotSimulated(`nobody has the address ${to} in this simulation. Outside, there are only mirror.example.com and the DNS server 192.0.2.53.`);
+        },
+        advance: sleep,
+        resolve(name) {
+          const found = lookUp(host.state(), guest().server!, name, now());
+          if ('address' in found) return found;
+          if (found.failure === 'unknown') throw new NotSimulated('this VM asks its names to a DNS server that is not simulated.');
+          return { failure: found.failure === 'no-name' ? NO_NAME : 'Temporary failure in name resolution' };
+        },
+        at: vm,
+      };
+      const open = () => new VmShell(server.name, guest, network, sleep);
+      return { network, login: (command) => login(server.id, open, command, `You are in the VM ${server.name}. "exit" brings you back.`) };
+    };
     const outside: NetworkHost = {
       async reach(address, protocol, port) {
         // A VM may have finished its start since the last command.
@@ -68,21 +106,20 @@ export class Shell {
       advance: (seconds) => host.advance(seconds),
       resolve(name) {
         const found = find(name);
-        return found && hostAddress(host.state(), found);
+        return found ? { address: hostAddress(host.state(), found) } : { failure: NO_NAME };
       },
-      login: async (name, command) => {
-        const shell =
-          this.machines.get(name) ?? new HostShell(name, () => machine(name)!, (seconds) => host.advance(seconds));
-        this.machines.set(name, shell);
-        if (command) return shell.run(command, this.screen.columns);
-        this.remote = shell;
-        return { stdout: `You are root on ${name}. "exit" brings you back.\n`, stderr: '', exitCode: 0 };
+      at(address) {
+        const state = host.state();
+        const name = state.hosts.find((h) => find(h.name) && hostAddress(state, h) === address)?.name;
+        if (!name) return vm(address);
+        const open = () => new HostShell(name, () => machine(name)!, sleep);
+        return { login: (command) => login(name, open, command, `You are root on ${name}. "exit" brings you back.`) };
       },
     };
     const absent = (name: string) =>
       defineCommand(name, async () => ({
         stdout: '',
-        stderr: `${name}: not simulated. This terminal is on your computer, outside the cloud. The VMs have no system inside; where a lab makes you the administrator, "ssh compute-1" opens a compute host.\n`,
+        stderr: `${name}: not simulated. This terminal is on your computer, outside the cloud. A VM has a system inside only where the lab says so; where it makes you the administrator, "ssh compute-1" opens a compute host.\n`,
         exitCode: 1,
       }));
     this.bash = new Bash({
@@ -113,15 +150,19 @@ export class Shell {
     });
   }
 
+  private get remote(): RemoteShell | undefined {
+    return this.sessions.at(-1);
+  }
+
   /** The place shown in the prompt. */
   get place(): string {
     if (this.remote) return this.remote.place;
     return this.cwd === HOME ? '~' : this.cwd.replace(`${HOME}/`, '~/');
   }
 
-  /** The compute host where the next command runs, or nothing on the learner's computer. */
-  get machine(): string {
-    return this.remote?.name ?? '';
+  /** Where the next command runs, and who runs it. Nothing on the learner's computer. */
+  get machine(): { name: string; user: string } | null {
+    return this.remote ?? null;
   }
 
   /** The OpenStack account that the next command uses. */
@@ -140,15 +181,16 @@ export class Shell {
     return { stdout: result.stdout, stderr: result.stderr, code: result.exitCode };
   }
 
-  private async runRemote(remote: HostShell, line: string, columns: number, signal?: AbortSignal): Promise<ShellResult> {
+  private async runRemote(remote: RemoteShell, line: string, columns: number, signal?: AbortSignal): Promise<ShellResult> {
     if (/^\s*(exit|logout)\s*$/.test(line)) {
-      this.remote = null;
+      this.sessions.pop();
       return { stdout: `logout\nConnection to ${remote.name} closed.\n`, stderr: '', code: 0 };
     }
     await this.settle();
     const { stdout, stderr, exitCode } = await remote.run(line, columns, signal);
     if (!remote.connected) {
-      this.remote = null;
+      // The sessions opened from there go with it.
+      this.sessions = this.sessions.slice(0, this.sessions.indexOf(remote));
       const lost = `Connection to ${remote.name} closed by remote host.\nConnection to ${remote.name} closed.\n`;
       return { stdout, stderr: stderr + lost, code: 255 };
     }
