@@ -29,9 +29,21 @@ function answers(state: CloudState, port: Port, at: number): boolean {
   });
 }
 
-/** A VM starts and asks for its address. */
-export const getsAddress = (state: CloudState, server: Server, at: number): boolean =>
-  state.ports.filter((p) => p.device_id === server.id).some((p) => answers(state, p, at));
+/**
+ * A VM starts and asks for its address. The DNS servers of the subnet come with it.
+ * Without any, Neutron says nothing, and dnsmasq gives its own address.
+ */
+export function askAddress(state: CloudState, server: Server, at: number): void {
+  const port = state.ports.find((p) => p.device_id === server.id && answers(state, p, at));
+  server.online = port !== undefined;
+  server.dns = port ? dnsOf(state, port) : [];
+}
+
+export const dnsOf = (state: CloudState, port: Port): string[] =>
+  port.fixed_ips.flatMap(({ subnet_id }) => {
+    const given = state.subnets.find((s) => s.id === subnet_id)?.dns_nameservers ?? [];
+    return given.length ? given : (dhcpPort(state, subnet_id)?.fixed_ips.map((f) => f.ip_address) ?? []);
+  });
 
 /** A VM created now on this network would get its address. */
 export function servesNewPorts(state: CloudState, network_id: string, now: number): boolean {

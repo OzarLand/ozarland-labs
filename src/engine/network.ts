@@ -221,7 +221,7 @@ const routerView = (state: CloudState) => (r: Router) => {
     admin_state_up: r.admin_state_up,
     status: 'ACTIVE',
     external_gateway_info: r.external_network_id
-      ? { network_id: r.external_network_id, external_fixed_ips: gateway?.fixed_ips ?? [], enable_snat: true }
+      ? { network_id: r.external_network_id, external_fixed_ips: gateway?.fixed_ips ?? [], enable_snat: r.enable_snat }
       : null,
     routes: [],
     availability_zones: ['nova'],
@@ -461,6 +461,7 @@ const routers: Collection<Router> = {
       description: asked.description ?? '',
       admin_state_up: asked.admin_state_up ?? true,
       external_network_id: null,
+      enable_snat: true,
       ...born(c),
     };
     setGateway(c, router, asked.external_gateway_info);
@@ -488,12 +489,20 @@ function setGateway(c: Context, router: Router, info: Asked | null | undefined):
   const { state } = c;
   const wanted: string | null = info?.network_id ?? null;
   if (wanted) {
-    onlyKnown(info!, ['network_id']);
+    onlyKnown(info!, ['network_id', 'enable_snat']);
     const network = networks.items(c).find((n) => n.id === wanted);
     if (!network) throw missing('Network', String(wanted));
     if (!network.external) throw bad('router', `Network ${wanted} is not an external network`);
   }
-  if (wanted === router.external_network_id) return;
+  if (info?.enable_snat !== undefined && !c.caller.admin) {
+    throw forbidden('(rule:update_router and rule:update_router:external_gateway_info:enable_snat)');
+  }
+  // Not said is the default, even when it was off before.
+  const enable_snat = info?.enable_snat ?? true;
+  if (wanted === router.external_network_id) {
+    router.enable_snat = enable_snat;
+    return;
+  }
   if (router.external_network_id && state.floating_ips.some((f) => f.router_id === router.id)) {
     throw inUse(
       'RouterExternalGatewayInUseByFloatingIp',
@@ -503,6 +512,7 @@ function setGateway(c: Context, router: Router, info: Asked | null | undefined):
   }
   state.ports = state.ports.filter((p) => !(p.device_id === router.id && p.device_owner === ROUTER_GATEWAY));
   router.external_network_id = wanted;
+  router.enable_snat = enable_snat;
   const subnet = state.subnets.find((s) => s.network_id === wanted);
   if (!wanted || !subnet) return;
   const ip_address = freeAddress(state, subnet);

@@ -60,7 +60,7 @@ async function type(command: string): Promise<void> {
 try {
   await page.goto(url);
   await shot('0-home');
-  assert.equal(await page.locator('.card').count(), 10);
+  assert.equal(await page.locator('.card').count(), 11);
   await page.click('[data-lab="first-vm"]');
   await shot('1-lab');
   assert.equal(await met(), 0);
@@ -194,6 +194,19 @@ try {
   await page.waitForFunction(() => document.querySelectorAll('#objectives li.met').length === 3, null, { timeout: 40_000 });
   await page.waitForTimeout(1500);
   await shot('9-no-address');
+  assert.equal(await overflow(), 0);
+
+  // Inside a VM, reached through another one.
+  await openLab('no-internet');
+  for (const command of ['ssh ubuntu@203.0.113.50', 'ssh 10.0.0.20', 'ping -c 2 10.0.0.1', 'resolvectl dns']) await type(command);
+  await page.waitForTimeout(1500);
+  await shot('9-no-internet-vm');
+  await type('exit');
+  await type('exit');
+  for (const command of await page.locator('#solution [data-cause]:not([hidden]) .command code').allTextContents()) await type(command);
+  await page.waitForFunction(() => document.querySelectorAll('#objectives li.met').length === 3, null, { timeout: 40_000 });
+  await page.waitForTimeout(1500);
+  await shot('9-no-internet');
   assert.equal(await overflow(), 0);
 
   // Two accounts in the playground.

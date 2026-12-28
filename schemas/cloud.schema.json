@@ -129,7 +129,8 @@
           "name": { "$ref": "#/definitions/name" },
           "external": { "$ref": "#/definitions/name" },
           "address": { "$ref": "#/definitions/address" },
-          "networks": { "type": "array", "items": { "$ref": "#/definitions/name" } }
+          "networks": { "type": "array", "items": { "$ref": "#/definitions/name" } },
+          "snat": { "type": "boolean", "description": "False: only the VMs with a floating IP go out." }
         }
       }
     },
@@ -142,9 +143,10 @@
         "properties": {
           "name": { "$ref": "#/definitions/name" },
           "description": { "type": "string" },
+          "lets_out": { "type": "boolean", "description": "False: the two rules that let everything out were deleted." },
           "rules": {
             "type": "array",
-            "description": "What is let in. Everything is let out.",
+            "description": "What is let in. Everything is let out, unless `lets_out` is false.",
             "items": {
               "type": "object",
               "additionalProperties": false,
@@ -185,6 +187,8 @@
           "key": { "$ref": "#/definitions/name" },
           "created_minutes_ago": { "$ref": "#/definitions/size" },
           "no_address": { "type": "boolean", "description": "It asked for its address when it started, and nobody answered." },
+          "dns": { "type": "array", "items": { "$ref": "#/definitions/address" }, "description": "The DNS servers it received at its start, when they are not those of the subnet." },
+          "open": { "type": "boolean", "description": "The learner may log in. Only for an Ubuntu VM." },
           "security_groups": { "type": "array", "items": { "$ref": "#/definitions/name" } }
         }
       }

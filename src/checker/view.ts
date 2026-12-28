@@ -4,7 +4,7 @@ import type { CloudState, Port } from '../engine/types.ts';
 import { serverStatus } from '../engine/compute.ts';
 import { interfacesOf } from '../engine/network.ts';
 import { servesNewPorts } from '../engine/dhcp.ts';
-import { reach } from '../engine/path.ts';
+import { downloads, reach } from '../engine/path.ts';
 
 export interface CloudView {
   keypair: { name: string }[];
@@ -21,6 +21,8 @@ export interface CloudView {
     has_floating_ip: boolean;
     /** What answers from the learner's computer, through a floating IP: `icmp`, `tcp/22`. */
     reachable: string[];
+    /** It fetches a file from the Internet, by the name of the machine that holds it. */
+    downloads: boolean;
     security_groups: string[];
     fault: string;
     /** Nova is in charge of it: the service of its host is up. */
@@ -71,6 +73,7 @@ export function viewOf(state: CloudState, now = Date.now() + state.clock_shift):
             ...(answers((ip) => reach(state, ip, 'icmp', undefined, now)) ? ['icmp'] : []),
             ...(answers((ip) => reach(state, ip, 'tcp', 22, now)) ? ['tcp/22'] : []),
           ],
+          downloads: downloads(state, s, now),
           security_groups: s.security_groups,
           fault: s.fault?.message ?? '',
           managed: state.hosts.some((h) => h.name === s.host && serviceUp(h, now)),

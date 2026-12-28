@@ -1,0 +1,162 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 10
+title: A VM that cannot reach the Internet
+summary: One VM downloads, its neighbour does not. Go inside, test the way out link by link, and repair the one that is broken.
+level: advanced
+minutes: 25
+releases: ["2026.1"]
+cloud: small-cloud
+changes:
+  title: The shop's cloud
+  admin: true
+  security_groups:
+    - name: web
+      description: Web servers
+      rules:
+        - { protocol: icmp }
+        - { protocol: tcp, ports: [22] }
+    - name: jobs
+      description: Night jobs, reached from inside only
+      rules:
+        - { protocol: icmp, from: 10.0.0.0/24 }
+        - { protocol: tcp, ports: [22], from: 10.0.0.0/24 }
+  servers:
+    - { name: shop, image: ubuntu-24.04, flavor: m1.small, network: private, address: 10.0.0.11, host: compute-1, status: ACTIVE, security_groups: [web], dns: [192.0.2.53], open: true }
+    - { name: batch, image: ubuntu-24.04, flavor: m1.small, network: private, address: 10.0.0.20, host: compute-2, status: ACTIVE, security_groups: [jobs], created_minutes_ago: 40, open: true }
+  floating_ips:
+    - { address: 203.0.113.50, network: public, server: shop }
+
+objectives:
+  - id: downloads
+    text: "`batch` fetches `https://mirror.example.com/`."
+    check: { resource: server, name: batch, where: { status: ACTIVE, downloads: true } }
+    hints:
+      - "Go inside: `ssh ubuntu@203.0.113.50`, then `ssh 10.0.0.20`. Run the four tests of the table, in order. Which one fails first?"
+      - "Even the gateway, `10.0.0.1`, does not answer? The packet does not leave the VM. `openstack security group rule list jobs`: is there a rule in the direction `egress`?"
+      - "The gateway answers, and nothing beyond? Look at the router: `openstack router show router1 -c external_gateway_info`. With `enable_snat` false, only the VMs that have a floating IP go out."
+      - "Only the name fails? In `batch`, `resolvectl dns` says which server it asks. Compare with `shop`, then with `openstack subnet show private-subnet -c dns_nameservers`."
+      - "The repairs: `openstack security group rule create --egress --protocol any jobs`, or, as the administrator, `openstack router set --external-gateway public --enable-snat router1`, or `openstack subnet set --no-dns-nameservers --dns-nameserver 192.0.2.53 private-subnet`. A VM receives its DNS servers when it starts: after the last one, `openstack server reboot batch`."
+
+  - id: inside
+    text: "`batch` has no floating IP."
+    keep: true
+    check: { resource: server, name: batch, where: { has_floating_ip: false } }
+    hints: []
+
+  - id: shop
+    text: "`shop` never stops, and it still answers."
+    keep: true
+    check: { resource: server, name: shop, where: { interrupted: false, reachable: icmp, downloads: true } }
+    hints: []
+
+causes:
+  - id: egress
+    label: The security group let nothing out
+    changes:
+      security_groups:
+        - { name: jobs, lets_out: false }
+    explain: |
+      1. In `batch`, even the gateway `10.0.0.1` did not answer.
+      2. `openstack security group rule list jobs` showed two rules, both `ingress`. A new group has two more, which let
+         everything **out**. Someone had deleted them.
+
+      You could still open `batch` with `ssh`: a security group lets the answers through, whatever its rules say. It only
+      stopped what `batch` started by itself.
+
+      **The lesson:** a security group has two directions. "I can get in" says nothing about the way out.
+    solution:
+      - ssh -J ubuntu@203.0.113.50 ubuntu@10.0.0.20 ip route
+      - openstack security group rule list jobs
+      - openstack security group rule create --egress --protocol any jobs
+      - ssh -J ubuntu@203.0.113.50 ubuntu@10.0.0.20 ping -c 2 10.0.0.1
+      - ssh -J ubuntu@203.0.113.50 ubuntu@10.0.0.20 curl -I https://mirror.example.com/
+
+  - id: snat
+    label: The router did not lend its address
+    changes:
+      routers:
+        - { name: router1, snat: false }
+    explain: |
+      1. In `batch`, the gateway `10.0.0.1` answered. Nothing answered beyond it, not even the DNS server.
+      2. `openstack router show router1` showed a gateway on `public`, but `enable_snat` was `false`.
+
+      `10.0.0.20` means nothing on the Internet, so no answer could come back. With SNAT, the router puts its own address on
+      the packets of the VMs. `shop` did not need it: it goes out with its floating IP.
+
+      **The lesson:** when only the VMs **without** a floating IP are cut off, look at the SNAT of the router. A floating IP
+      on `batch` would have hidden the fault, and opened a door.
+    solution:
+      - ssh -J ubuntu@203.0.113.50 ubuntu@10.0.0.20 ping -c 2 10.0.0.1
+      - openstack router show router1 -c external_gateway_info
+      - source admin-openrc
+      - openstack router set --external-gateway public --enable-snat router1
+      - ssh -J ubuntu@203.0.113.50 ubuntu@10.0.0.20 ping -c 2 192.0.2.53
+      - ssh -J ubuntu@203.0.113.50 ubuntu@10.0.0.20 curl -I https://mirror.example.com/
+
+  - id: dns
+    label: The subnet gave a DNS server that no longer exists
+    changes:
+      networks:
+        - { name: private, subnet: { name: private-subnet, cidr: 10.0.0.0/24, dns: [10.0.0.53] } }
+    explain: |
+      1. In `batch`, the gateway answered, and `192.0.2.53` too. Only the name `mirror.example.com` failed.
+      2. `resolvectl dns` said `10.0.0.53` in `batch`, and `192.0.2.53` in `shop`.
+      3. `openstack subnet show private-subnet` gave `10.0.0.53` too. No VM has this address.
+
+      `shop` had received its DNS server before the change. `batch` came after.
+
+      **The lesson:** a VM receives its DNS servers with its address. After a change on the subnet, the VMs that already run
+      keep the old value until they ask again.
+    solution:
+      - ssh -J ubuntu@203.0.113.50 ubuntu@10.0.0.20 ping -c 2 192.0.2.53
+      - ssh -J ubuntu@203.0.113.50 ubuntu@10.0.0.20 resolvectl dns
+      - ssh ubuntu@203.0.113.50 resolvectl dns
+      - openstack subnet show private-subnet -c dns_nameservers
+      - openstack subnet set --no-dns-nameservers --dns-nameserver 192.0.2.53 private-subnet
+      - openstack server reboot batch
+      - sleep 10
+      - ssh -J ubuntu@203.0.113.50 ubuntu@10.0.0.20 getent hosts mirror.example.com
+      - ssh -J ubuntu@203.0.113.50 ubuntu@10.0.0.20 curl -I https://mirror.example.com/
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: only the port of the site is let out, and the names stay locked in
+    cause: egress
+    commands:
+      - openstack security group rule create --egress --protocol tcp --dst-port 443 jobs
+    open: [downloads]
+  - name: one more rule lets packets in
+    cause: egress
+    commands:
+      - openstack security group rule create --ingress --protocol tcp --dst-port 443 jobs
+    open: [downloads]
+  - name: a floating IP hides the fault
+    cause: snat
+    commands:
+      - openstack floating ip create public
+      - openstack server add floating ip batch $(openstack floating ip list --status DOWN -f value -c "Floating IP Address")
+    open: [inside]
+  - name: the VM is restarted
+    cause: snat
+    commands:
+      - openstack server reboot batch
+      - sleep 10
+    open: [downloads]
+  - name: the subnet is repaired, and the VM is forgotten
+    cause: dns
+    commands:
+      - openstack subnet set --no-dns-nameservers --dns-nameserver 192.0.2.53 private-subnet
+    open: [downloads]
+  - name: every VM is restarted, and the subnet is not read
+    cause: dns
+    commands:
+      - openstack server reboot batch
+      - openstack server reboot shop
+      - sleep 10
+    open: [downloads, shop]
+
+learn_more:
+  - { title: "Security group rules that are not applied", url: "https://academy.ozarland.com/runbooks/networking/security-group-rules-not-applied/" }
+  - { title: "An instance unreachable from outside", url: "https://academy.ozarland.com/runbooks/networking/instance-unreachable-from-outside/" }

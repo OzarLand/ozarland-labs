@@ -18,6 +18,7 @@ messages read in the code of OpenStack 2026.1. It has not been compared with a r
 | [A compute host is down](labs/compute-down/) | On the host itself: containers, services, logs. One of three faults, and one of them needs an evacuation |
 | [Empty a host before its maintenance](labs/drain-host/) | Live migration, cold migration, a restart, and back in service. One of three situations |
 | [New VMs get no address](labs/no-address/) | From the console of a VM to the DHCP agent, on the network host. One of three faults |
+| [A VM that cannot reach the Internet](labs/no-internet/) | Inside the VM: test the way out link by link. One of three faults |
 | [Playground](labs/playground/) | The same cloud, without an exercise |
 
 ## How it works

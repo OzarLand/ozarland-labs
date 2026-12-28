@@ -39,9 +39,9 @@ export interface CloudDescription {
   }[];
   networks: { name: string; external?: boolean; subnet: { name: string; cidr: string; dns?: string[]; dhcp?: boolean } }[];
   /** `address` is the one the router takes on the external network. */
-  routers?: { name: string; external: string; address: string; networks: string[] }[];
+  routers?: { name: string; external: string; address: string; networks: string[]; snat?: boolean }[];
   /** The group `default` always exists, as in any project. */
-  security_groups?: { name: string; description?: string; rules: RuleDescription[] }[];
+  security_groups?: { name: string; description?: string; rules: RuleDescription[]; lets_out?: boolean }[];
   keypairs?: { name: string; public_key: string }[];
   servers?: {
     name: string;
@@ -58,6 +58,10 @@ export interface CloudDescription {
     created_minutes_ago?: number;
     /** It asked for its address when it started, and nobody answered. */
     no_address?: boolean;
+    /** The DNS servers it received, when they are not those of the subnet. */
+    dns?: string[];
+    /** The learner may log in. Only for an Ubuntu VM. */
+    open?: boolean;
   }[];
   floating_ips?: { address: string; network: string; server?: string }[];
 }
@@ -155,6 +159,7 @@ export function buildCloud(d: CloudDescription, now = Date.now()): CloudState {
       description: '',
       admin_state_up: true,
       external_network_id: networkId(r.external),
+      enable_snat: r.snat ?? true,
       project_id: project.id,
       created_at,
     })),
@@ -190,8 +195,9 @@ export function buildCloud(d: CloudDescription, now = Date.now()): CloudState {
       project_id: project.id,
       created_at,
       rules: [
-        rule(`${g.name} out 4`, { direction: 'egress' }),
-        rule(`${g.name} out 6`, { direction: 'egress', ethertype: 'IPv6' }),
+        ...(g.lets_out === false
+          ? []
+          : [rule(`${g.name} out 4`, { direction: 'egress' }), rule(`${g.name} out 6`, { direction: 'egress', ethertype: 'IPv6' })]),
         ...g.rules.map((r) =>
           rule(`${g.name} ${JSON.stringify(r)}`, {
             protocol: r.protocol ?? null,
@@ -257,6 +263,8 @@ export function buildCloud(d: CloudDescription, now = Date.now()): CloudState {
       resized_from: null,
       interrupted: false,
       online: !s.no_address,
+      dns: s.no_address ? [] : (s.dns ?? d.networks.find((n) => n.name === s.network)!.subnet.dns ?? []),
+      open: s.open ?? false,
       actions: [
         {
           request_id: `req-${stableId(`request ${s.name}`)}`,

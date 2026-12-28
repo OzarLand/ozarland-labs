@@ -1,9 +1,9 @@
-/** Follows a packet from the learner's computer, outside the cloud, to a VM. It answers yes or no, never how fast. */
+/** Follows a packet, from the learner's computer to a VM or from a VM to the world. It answers yes or no, never how fast. */
 import { networkHost } from './dhcp.ts';
 import { isRunning, isUp } from './hosts.ts';
 import { parseCidr, toNumber } from './ipv4.ts';
-import { ROUTER_GATEWAY } from './network.ts';
-import type { CloudState, SecurityGroupRule } from './types.ts';
+import { DHCP_PORT, ROUTER_GATEWAY, ROUTER_INTERFACE } from './network.ts';
+import type { CloudState, Port, Router, SecurityGroupRule, Server } from './types.ts';
 
 /** Address of the learner's computer on the simulated Internet. */
 export const HOME_ADDRESS = '198.51.100.10';
@@ -11,22 +11,33 @@ export const HOME_ADDRESS = '198.51.100.10';
 /** `lost`: no answer ever comes. `refused`: the VM answers that nothing listens on this port. */
 export type Outcome = 'answer' | 'refused' | 'lost';
 
+type Protocol = 'icmp' | 'tcp' | 'udp';
+
 /** The only service that runs in the VMs of the labs. */
 const LISTENING = [22];
+
+/** The machines of the simulated Internet, and the ports that answer. There is nobody else. */
+export const MIRROR = 'mirror.example.com';
+const INTERNET: Record<string, { name?: string; ports: number[] }> = {
+  '192.0.2.53': { ports: [53] },
+  '198.51.100.80': { name: MIRROR, ports: [80, 443] },
+};
+
+/** What the other side answers, once the packet is there. */
+const received = (protocol: Protocol, port: number | undefined, open: number[]): Outcome =>
+  protocol === 'icmp' || open.includes(port!) ? 'answer' : 'refused';
 
 export function reach(
   state: CloudState,
   address: string,
-  protocol: 'icmp' | 'tcp',
+  protocol: Protocol,
   port?: number,
   now = Date.now() + state.clock_shift,
+  from = HOME_ADDRESS,
 ): Outcome {
   // The routers live on the network host.
-  const node = networkHost(state);
-  if (node && !isUp(node, now)) return 'lost';
-  const isGateway = state.ports.some(
-    (p) => p.device_owner === ROUTER_GATEWAY && p.fixed_ips.some((f) => f.ip_address === address),
-  );
+  if (!routersWork(state, now)) return 'lost';
+  const isGateway = state.ports.some((p) => p.device_owner === ROUTER_GATEWAY && hasAddress(p, address));
   if (isGateway) return protocol === 'icmp' ? 'answer' : 'lost';
   // Private addresses exist only inside the cloud: from outside, the floating IP is the only door.
   const floating = state.floating_ips.find((f) => f.address === address);
@@ -34,23 +45,131 @@ export function reach(
   if (!target) return 'lost';
   const router = state.routers.find((r) => r.id === floating.router_id);
   if (!router?.admin_state_up) return 'lost';
-  const server = state.servers.find((s) => s.id === target.device_id);
-  if (!server?.online || !isRunning(state, server)) return 'lost';
-  const rules = state.security_groups.filter((g) => target.security_group_ids.includes(g.id)).flatMap((g) => g.rules);
-  if (!rules.some((rule) => letsIn(rule, protocol, port))) return 'lost';
-  return protocol === 'icmp' || LISTENING.includes(port!) ? 'answer' : 'refused';
+  return arrive(state, target, protocol, port, { address: from });
 }
 
-function letsIn(rule: SecurityGroupRule, protocol: string, port: number | undefined): boolean {
-  if (rule.direction !== 'ingress' || rule.ethertype !== 'IPv4') return false;
-  // A rule that names a group only lets in the VMs of that group.
-  if (rule.remote_group_id) return false;
-  if (rule.protocol && rule.protocol !== protocol) return false;
-  if (rule.remote_ip_prefix) {
-    const range = parseCidr(rule.remote_ip_prefix);
-    const from = toNumber(HOME_ADDRESS);
-    if (!range || from < range.first || from > range.last) return false;
+/** From a VM. `unknown`: nobody has this address in the simulation, so nobody can tell. */
+export function reachFrom(
+  state: CloudState,
+  server: Server,
+  address: string,
+  protocol: Protocol,
+  port?: number,
+  now = Date.now() + state.clock_shift,
+): Outcome | 'unknown' {
+  const own = state.ports.find((p) => p.device_id === server.id);
+  if (!own || !server.online || !isRunning(state, server)) return 'lost';
+  if (hasAddress(own, address)) return received(protocol, port, LISTENING);
+  const subnet = state.subnets.find((s) => s.id === own.fixed_ips[0]?.subnet_id);
+  const range = subnet && parseCidr(subnet.cidr);
+  if (!subnet || !range) return 'lost';
+  const router = routerOf(state, own);
+  const inside = state.ports.find((p) => hasAddress(p, address) && p.device_owner !== ROUTER_GATEWAY && near(state, own, router, p));
+  const outside = INTERNET[address];
+  const ours = state.floating_ips.some((f) => f.address === address) || state.ports.some((p) => p.device_owner === ROUTER_GATEWAY && hasAddress(p, address));
+  const neighbour = toNumber(address) >= range.first && toNumber(address) <= range.last;
+  if (!inside && !outside && !ours && !neighbour) return 'unknown';
+
+  // An answer is always let in: only the way out is looked at here.
+  if (!allows(state, own, 'egress', protocol, port, { address })) return 'lost';
+  if (inside) {
+    // Another network is behind the router.
+    if (inside.network_id !== own.network_id && !(router && routerWorks(state, router, now))) return 'lost';
+    if (inside.device_owner === ROUTER_INTERFACE) {
+      return routersWork(state, now) && protocol === 'icmp' ? 'answer' : 'lost';
+    }
+    // The DHCP service also answers the names, and what it knows of them is not simulated.
+    if (inside.device_owner === DHCP_PORT) return protocol === 'icmp' ? 'answer' : 'unknown';
+    return arrive(state, inside, protocol, port, { address: own.fixed_ips[0]!.ip_address, port: own });
   }
-  if (protocol !== 'tcp' || rule.port_range_min === null) return true;
-  return port! >= rule.port_range_min && port! <= (rule.port_range_max ?? rule.port_range_min);
+  if (neighbour) return 'lost';
+  const source = router && routerWorks(state, router, now) && sourceOutside(state, own, router);
+  if (!source) return 'lost';
+  return outside ? received(protocol, port, outside.ports) : reach(state, address, protocol, port, now, source);
+}
+
+/** The address of a name, asked by a VM to the DNS servers that it received when it started. */
+export function lookUp(state: CloudState, server: Server, name: string, now?: number): { address: string } | { failure: 'no-server' | 'no-name' | 'unknown' } {
+  const answers = server.dns.map((dns) => reachFrom(state, server, dns, 'udp', 53, now));
+  if (!answers.includes('answer')) return { failure: answers.includes('unknown') ? 'unknown' : 'no-server' };
+  const found = Object.entries(INTERNET).find(([, machine]) => machine.name === name);
+  return found ? { address: found[0] } : { failure: 'no-name' };
+}
+
+/** A VM can fetch a file from the Internet, by the name of the machine that holds it. */
+export function downloads(state: CloudState, server: Server, now?: number): boolean {
+  const found = lookUp(state, server, MIRROR, now);
+  return 'address' in found && reachFrom(state, server, found.address, 'tcp', 443, now) === 'answer';
+}
+
+const hasAddress = (port: Port, address: string) => port.fixed_ips.some((f) => f.ip_address === address);
+
+const routersWork = (state: CloudState, now: number) => {
+  const node = networkHost(state);
+  return !node || isUp(node, now);
+};
+const routerWorks = (state: CloudState, router: Router, now: number) => router.admin_state_up && routersWork(state, now);
+
+/** The router that holds the gateway address of the VM. */
+function routerOf(state: CloudState, port: Port): Router | undefined {
+  const gateways = state.subnets.filter((s) => port.fixed_ips.some((f) => f.subnet_id === s.id)).map((s) => s.gateway_ip);
+  const plug = state.ports.find(
+    (p) => p.device_owner === ROUTER_INTERFACE && p.network_id === port.network_id && gateways.some((ip) => ip && hasAddress(p, ip)),
+  );
+  return state.routers.find((r) => r.id === plug?.device_id);
+}
+
+/** Two ports on the same network, or on two networks of the same router. */
+const near = (state: CloudState, own: Port, router: Router | undefined, other: Port) =>
+  own.network_id === other.network_id ||
+  (router !== undefined &&
+    state.ports.some((p) => p.device_id === router.id && p.device_owner === ROUTER_INTERFACE && p.network_id === other.network_id));
+
+/** The public address that a VM wears outside: its floating IP, or else the one of the router, when it shares it. */
+function sourceOutside(state: CloudState, port: Port, router: Router): string | undefined {
+  const floating = state.floating_ips.find((f) => f.port_id === port.id && f.router_id === router.id);
+  if (floating) return floating.address;
+  if (!router.external_network_id || !router.enable_snat) return undefined;
+  return state.ports.find((p) => p.device_id === router.id && p.device_owner === ROUTER_GATEWAY)?.fixed_ips[0]?.ip_address;
+}
+
+/** The other end of a packet: its address, and its port when it is a VM of the cloud. */
+interface Peer {
+  address: string;
+  port?: Port;
+}
+
+/** The packet is at the door of a VM. */
+function arrive(state: CloudState, target: Port, protocol: Protocol, port: number | undefined, from: Peer): Outcome {
+  const server = state.servers.find((s) => s.id === target.device_id);
+  if (!server?.online || !isRunning(state, server)) return 'lost';
+  if (!allows(state, target, 'ingress', protocol, port, from)) return 'lost';
+  return received(protocol, port, LISTENING);
+}
+
+/** One rule that agrees is enough. */
+function allows(
+  state: CloudState,
+  own: Port,
+  direction: SecurityGroupRule['direction'],
+  protocol: Protocol,
+  port: number | undefined,
+  peer: Peer,
+): boolean {
+  const rules = state.security_groups.filter((g) => own.security_group_ids.includes(g.id)).flatMap((g) => g.rules);
+  return rules.some((rule) => {
+    if (rule.direction !== direction || rule.ethertype !== 'IPv4') return false;
+    if (rule.protocol && rule.protocol !== protocol) return false;
+    if (rule.remote_group_id) {
+      const other = peer.port ?? state.ports.find((p) => p.device_owner.startsWith('compute:') && hasAddress(p, peer.address));
+      if (!other?.security_group_ids.includes(rule.remote_group_id)) return false;
+    }
+    if (rule.remote_ip_prefix) {
+      const range = parseCidr(rule.remote_ip_prefix);
+      const address = toNumber(peer.address);
+      if (!range || address < range.first || address > range.last) return false;
+    }
+    if (protocol === 'icmp' || rule.port_range_min === null) return true;
+    return port! >= rule.port_range_min && port! <= (rule.port_range_max ?? rule.port_range_min);
+  });
 }
