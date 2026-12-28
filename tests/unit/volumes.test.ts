@@ -126,3 +126,31 @@ it('refuses to delete an attachment that Nova uses, and frees the volumes of a d
   cloud.advance(10);
   expect(data()).toMatchObject({ status: 'available', server: '', in_vm: '' });
 });
+
+it('evacuates a VM with its volume, only when Cinder answers', () => {
+  start({ hosts: [{ name: 'compute-1', fault: 'no-power' }] });
+  operate(cloud, 'storage-1', 'unit-stop');
+  const evacuate = () => {
+    const user = cloud.state.users.find((u) => u.admin)!;
+    cloud.state.tokens = [{ id: 'token', user_id: user.id }];
+    const headers = { 'X-Auth-Token': 'token', 'X-OpenStack-Nova-API-Version': '2.95' };
+    return cloud.handle('POST', `http://cloud.lab/compute/v2.1/servers/${id('one')}/action`, headers, '{"evacuate":{}}').status;
+  };
+  const one = () => cloud.state.servers.find((s) => s.name === 'one')!;
+  expect(evacuate()).toBe(200);
+  cloud.advance(200);
+  expect(one().task?.name).toBe('evacuate');
+  cloud.advance(200);
+  expect(one()).toMatchObject({ vm_state: 'error', host: 'compute-1', fault: { message: 'ClientException' } });
+  expect(cloud.state.migrations.at(-1)!.status).toBe('failed');
+  expect(data()).toMatchObject({ status: 'in-use', server: 'one' });
+  operate(cloud, 'storage-1', 'unit-start');
+  cloud.advance(20);
+  const before = one().mappings[0]!.attachment_id;
+  expect(evacuate()).toBe(200);
+  cloud.advance(20);
+  // A VM in error comes back running: Nova only stops the others.
+  expect(one()).toMatchObject({ vm_state: 'active', host: 'compute-2', fault: null });
+  expect(one().mappings[0]!.attachment_id).not.toBe(before);
+  expect(data()).toMatchObject({ status: 'in-use', server: 'one', in_vm: 'one' });
+});

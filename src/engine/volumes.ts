@@ -9,7 +9,7 @@ import type { Caller, Cloud } from './cloud.ts';
 import { conflict, bad, micro, missing, newAction, unknown } from './compute.ts';
 import { ApiError, CLOUD_URL, json, notSimulated } from './http.ts';
 import type { ApiRequest, ApiResponse } from './http.ts';
-import { agentReady, readyAt, serviceUp, writeLog } from './hosts.ts';
+import { agentReady, readyAt, serviceUp, storageHost, storageReadyAt, writeLog } from './hosts.ts';
 import { newId } from './ids.ts';
 import { page } from './lists.ts';
 import type { Attachment, CloudState, Host, Server, Volume } from './types.ts';
@@ -17,20 +17,13 @@ import type { Attachment, CloudState, Host, Server, Volume } from './types.ts';
 const SECOND = 1000;
 const PACE = { create: 3 * SECOND, delete: 3 * SECOND, plug: 3 * SECOND };
 /** Nova asks five times, and Cinder waits a minute for `cinder-volume` each time. */
-const INSIST = 300 * SECOND;
+export const INSIST = 300 * SECOND;
 /** Defaults of Cinder. */
 const QUOTA = { volumes: 10, gigabytes: 1000 };
 const TYPE = '__DEFAULT__';
 const LATEST = 71;
 const BROKEN = 'The server has either erred or is incapable of performing the requested operation.';
 
-export const storageHost = (state: CloudState): Host | undefined => state.hosts.find((h) => h.role === 'storage');
-
-/** From when `cinder-volume` takes orders. A cloud without a storage host has it, and nobody sees where. */
-const storageReadyAt = (state: CloudState): number => {
-  const host = storageHost(state);
-  return host ? (readyAt(host) ?? Infinity) : 0;
-};
 const storageReady = (cloud: Cloud) => storageReadyAt(cloud.state) <= cloud.now();
 const iso = (ms: number) => micro(ms).replace('Z', '');
 const refused = (reason: string) => bad(`Invalid volume: ${reason}`);
@@ -156,6 +149,27 @@ export function unplugVolumes(state: CloudState, server: Server): void {
 export function rebuildDisks(state: CloudState, server: Server): void {
   server.mappings = server.mappings.filter((m) => state.attachments.some((a) => a.id === m.attachment_id));
   server.disks = server.mappings.map(({ volume_id, device }) => ({ volume_id, device }));
+}
+
+/**
+ * An evacuation gives each volume a new attachment, then closes the old one: `cinder-volume` must answer for that.
+ * `false`: it did not, and the new attachment stays there, reserved (Nova, `_do_rebuild_instance`).
+ */
+export function moveVolumes(state: CloudState, server: Server, dest: Host, at: number): boolean {
+  const heard = storageReadyAt(state) <= at;
+  for (const mapping of server.mappings) {
+    const old = state.attachments.find((a) => a.id === mapping.attachment_id);
+    const record: Attachment = { id: newId(), volume_id: mapping.volume_id, server_id: server.id, device: mapping.device, status: 'reserved', attached_at: null };
+    state.attachments.push(record);
+    if (!heard) {
+      writeRefusal(dest, at, mapping.attachment_id, `None ${server.actions.at(-1)?.request_id ?? '-'}`);
+      return false;
+    }
+    state.attachments = state.attachments.filter((a) => a !== old);
+    Object.assign(record, { status: 'attached', attached_at: at });
+    mapping.attachment_id = record.id;
+  }
+  return true;
 }
 
 // ---------------------------------------------------------------- the volumes of a VM, asked to Nova

@@ -20,6 +20,7 @@ messages read in the code of OpenStack 2026.1. It has not been compared with a r
 | [New VMs get no address](labs/no-address/) | From the console of a VM to the DHCP agent, on the network host. One of three faults |
 | [A VM that cannot reach the Internet](labs/no-internet/) | Inside the VM: test the way out link by link. One of three faults |
 | [A volume stuck in detaching](labs/stuck-volume/) | Cinder, Nova and the hypervisor disagree. Find who is right, then repair. One of three faults |
+| [The island is down](labs/island-down/) | After a storm, four things are broken at once. Look at everything, then repair in the right order |
 | [Playground](labs/playground/) | The same cloud, without an exercise |
 
 ## How it works

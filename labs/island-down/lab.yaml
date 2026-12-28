@@ -1,0 +1,159 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 12
+title: The island is down
+summary: The storm went through the village, and several things broke at once. Look at everything first, then repair in the right order.
+level: advanced
+minutes: 45
+releases: ["2026.1"]
+cloud: small-cloud
+changes:
+  title: The village's cloud
+  admin: true
+  hosts:
+    - { name: compute-1, fault: no-power }
+    - { name: compute-2, fault: agent-cut-off }
+  network_hosts:
+    - { name: network-1, fault: agent-cut-off }
+  storage_hosts:
+    - { name: storage-1, fault: agent-stopped }
+  security_groups:
+    - name: web
+      description: Web servers
+      rules:
+        - { protocol: icmp }
+        - { protocol: tcp, ports: [22] }
+  servers:
+    - { name: library, image: ubuntu-24.04, flavor: m1.small, network: private, address: 10.0.0.11, host: compute-1, status: ACTIVE, security_groups: [web] }
+    - { name: school, image: ubuntu-24.04, flavor: m1.small, network: private, address: 10.0.0.12, host: compute-2, status: ACTIVE, security_groups: [web] }
+    - { name: market, image: ubuntu-24.04, flavor: m1.small, network: private, status: ERROR, fault: "No valid host was found. ", created_minutes_ago: 10, security_groups: [web] }
+  volumes:
+    - { name: archives, size: 50, server: library }
+  floating_ips:
+    - { address: 203.0.113.50, network: public, server: library }
+    - { address: 203.0.113.51, network: public, server: school }
+    - { address: 203.0.113.52, network: public }
+
+objectives:
+  - id: agent
+    text: "Nova is in charge of `compute-2` again."
+    check: { resource: host, name: compute-2, where: { service: up } }
+    hints:
+      - "Look at everything before you repair anything. As the administrator: `openstack compute service list`, `openstack network agent list` and `openstack volume service list`. Then `ping` each host."
+      - "`compute-2` answers, and `school` too. So only the agent is sick. `ssh compute-2 docker ps --filter name=nova_compute`, then the end of `/var/log/kolla/nova/nova-compute.log`."
+      - "The agent runs, but it lost RabbitMQ. A start does nothing to a service that already runs: `ssh compute-2 systemctl restart kolla-nova_compute-container.service`, then `sleep 10`."
+
+  - id: addresses
+    text: "A VM created now on `private` would get its address."
+    check: { resource: network, name: private, where: { dhcp: true } }
+    hints:
+      - "`openstack network agent list` shows `XXX` in front of one agent. On which host is it?"
+      - "It lost RabbitMQ too, at the same minute. `ssh network-1 systemctl restart kolla-neutron_dhcp_agent-container.service`"
+
+  - id: library
+    text: "`library` is `ACTIVE`, it answers to `ping` at `203.0.113.50`, and the service of its host is `up`."
+    check: { resource: server, name: library, where: { status: ACTIVE, reachable: icmp, managed: true } }
+    hints:
+      - "Its host does not answer. Is the power off, or is it only a cable? `ipmitool -H compute-1-bmc power status`, then `power on`."
+      - "The machine is broken, so `library` has to be built again on another host. Is there one ready to take it? And `library` has a volume: is Cinder ready to move it? `openstack volume service list`"
+      - "`cinder-volume` was stopped: `ssh storage-1 systemctl start kolla-cinder_volume-container.service`, then `sleep 10`."
+      - "Now `openstack server evacuate`, with the ID of `library`, as the administrator. Wait fifteen seconds. If it is `SHUTOFF`, start it: `openstack server start`, with the same ID."
+      - "`library` is in `ERROR`? `openstack server show`, with its ID, gives the reason in `fault`. A short word such as `ClientException` hides the refusal of another service: the end of `/var/log/kolla/nova/nova-compute.log`, on `compute-2`, says more. Repair what it needed, then evacuate it again: Nova accepts that."
+
+  - id: archives
+    text: "`library` still has its volume, `archives`."
+    keep: true
+    check: { resource: volume, name: archives, where: { status: in-use, server: library, in_vm: library } }
+    hints: []
+
+  - id: market
+    text: "A VM named `market` is `ACTIVE`, and it answers to `ping` at `203.0.113.52`."
+    check: { resource: server, name: market, where: { status: ACTIVE, reachable: icmp } }
+    hints:
+      - "`openstack server show market -c status -c fault` gives the reason. When it was created, no host was ready to take it."
+      - "Nova does not try again by itself. Once a host is `up` and the DHCP agent is alive, delete `market` and create it again, from your own account."
+      - "`openstack server create --image ubuntu-24.04 --flavor m1.small --network private --security-group web --wait market`, then `openstack server add floating ip market 203.0.113.52`"
+
+  - id: school
+    text: "`school` never stops, and it still answers."
+    keep: true
+    check: { resource: server, name: school, where: { interrupted: false, reachable: icmp } }
+    hints: []
+
+  - id: once
+    text: "No VM ever ran on two hosts at once."
+    keep: true
+    check: { resource: host, name: compute-2, where: { ran_twice: false } }
+    hints: []
+
+solution:
+  - source admin-openrc
+  - openstack compute service list
+  - openstack network agent list
+  - openstack volume service list
+  - openstack server list --all-projects --long -c ID -c Name -c Status -c Host
+  - ping -c 1 compute-2
+  - ipmitool -H compute-1-bmc power status
+  - ssh compute-2 tail -n 3 /var/log/kolla/nova/nova-compute.log
+  - ssh compute-2 systemctl restart kolla-nova_compute-container.service
+  - ssh network-1 systemctl restart kolla-neutron_dhcp_agent-container.service
+  - ssh storage-1 systemctl start kolla-cinder_volume-container.service
+  - sleep 20
+  - openstack compute service set --disable --disable-reason "No power since the storm" compute-1 nova-compute
+  - openstack server evacuate $(openstack server list --all-projects --name library -f value -c ID)
+  - sleep 15
+  - openstack server start $(openstack server list --all-projects --name library -f value -c ID)
+  - sleep 5
+  - source openrc
+  - ping -c 2 203.0.113.50
+  - openstack server show market -c status -c fault
+  - openstack server delete --wait market
+  - openstack server create --image ubuntu-24.04 --flavor m1.small --network private --security-group web --wait market
+  - openstack server add floating ip market 203.0.113.52
+  - ping -c 2 203.0.113.52
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: the VMs are repaired before the services
+    commands:
+      - source admin-openrc
+      - openstack server evacuate $(openstack server list --all-projects --name library -f value -c ID)
+      - sleep 15
+      - source openrc
+      - openstack server delete market
+      - openstack server create --image ubuntu-24.04 --flavor m1.small --network private --security-group web market
+      - sleep 15
+    open: [agent, addresses, library, market]
+  - name: the storage is forgotten, so the evacuation fails
+    commands:
+      - ssh compute-2 systemctl restart kolla-nova_compute-container.service
+      - ssh network-1 systemctl restart kolla-neutron_dhcp_agent-container.service
+      - sleep 20
+      - source admin-openrc
+      - openstack server evacuate $(openstack server list --all-projects --name library -f value -c ID)
+      - sleep 400
+      - openstack server start $(openstack server list --all-projects --name library -f value -c ID)
+      - sleep 5
+    open: [library, market]
+  - name: market is created while nobody gives the addresses
+    commands:
+      - ssh compute-2 systemctl restart kolla-nova_compute-container.service
+      - sleep 20
+      - openstack server delete --wait market
+      - openstack server create --image ubuntu-24.04 --flavor m1.small --network private --security-group web --wait market
+      - openstack server add floating ip market 203.0.113.52
+      - ssh network-1 systemctl restart kolla-neutron_dhcp_agent-container.service
+      - sleep 20
+    open: [library, market]
+  - name: compute-2 is restarted, and school with it
+    commands:
+      - ssh compute-2 reboot
+      - sleep 90
+    open: [addresses, library, market, school]
+
+learn_more:
+  - { title: "A compute host is lost: fence before you evacuate", url: "https://academy.ozarland.com/runbooks/recovery/compute-host-failure-fence-before-evacuate/" }
+  - { title: "VM creation fails everywhere: check what the services share", url: "https://academy.ozarland.com/runbooks/diagnostics/vm-creation-fails-platform-wide-check-shared-dependencies/" }
+  - { title: "RabbitMQ: partition, alarm and timeouts", url: "https://academy.ozarland.com/runbooks/recovery/rabbitmq-partition-or-alarm-rpc-timeouts/" }
+  - { title: "The village of LUMO", url: "https://academy.ozarland.com/village/" }
