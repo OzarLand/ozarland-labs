@@ -12,6 +12,30 @@ open an issue with:
 
 Remove addresses, names and identifiers that belong to your organisation.
 
+## Record a real cloud
+
+One recording checks more than thirty answers of the simulated cloud at once. You need the `openstack` command, signed in
+to a **test** project, and Python 3.9 or later:
+
+```
+curl -O https://raw.githubusercontent.com/OzarLand/ozarland-labs/main/tools/record.py
+python3 record.py --release 2026.1 --image cirros --flavor m1.tiny --external public
+```
+
+Give your own image, flavor and external network. The script shows what it will do and waits for your yes. It creates a
+network, a router, a security group, a key pair, a floating IP and a VM, all named `ozl-rec-…`, then removes
+them. If something is left, it says what, and how to remove it.
+
+It sends nothing. The file `recording.json` keeps the names of the fields, a few values that are the same everywhere, and
+the error messages without addresses, identifiers and account names. **Read it before you share it**, then open a pull
+request that adds it to `recordings/`, or attach it to an issue.
+
+To compare a recording with the simulated cloud:
+
+```
+npm run compare -- recordings/your-file.json
+```
+
 ## Write or fix a lab
 
 A lab is a folder of `labs/`, without code:
