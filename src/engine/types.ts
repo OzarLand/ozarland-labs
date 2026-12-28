@@ -142,6 +142,21 @@ export interface Task {
   deadline?: number;
 }
 
+/** Amounts of the resources that Placement counts. */
+export interface Resources {
+  VCPU: number;
+  MEMORY_MB: number;
+  DISK_GB?: number;
+}
+
+/** What a consumer, a VM or a move, holds on each host. It stands as long as Nova writes nothing new for it. */
+export interface Allocation {
+  consumer: string;
+  /** What Nova had written, when this took its place. */
+  base: string;
+  held: Record<string, Resources>;
+}
+
 /** One line of `openstack server migration list`. */
 export interface Migration {
   id: number;
@@ -351,6 +366,10 @@ export interface CloudState {
   servers: Server[];
   volumes: Volume[];
   attachments: Attachment[];
+  /** What Placement counts, when it is not what Nova wrote. */
+  allocations: Allocation[];
+  /** Grows with each change made by hand in Placement. */
+  placement_generation: number;
   migrations: Migration[];
   hosts: Host[];
 }

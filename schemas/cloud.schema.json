@@ -76,6 +76,20 @@
         }
       }
     },
+    "leftover_allocations": {
+      "type": "array",
+      "description": "Room that Placement still counts on a host for a VM that is on another host, or, when the name is not the one of a VM, that no longer exists.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "host", "flavor"],
+        "properties": {
+          "name": { "$ref": "#/definitions/name" },
+          "host": { "$ref": "#/definitions/name" },
+          "flavor": { "$ref": "#/definitions/name" }
+        }
+      }
+    },
     "volumes": {
       "type": "array",
       "items": {

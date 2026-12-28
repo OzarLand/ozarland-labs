@@ -17,7 +17,7 @@ Guidance for Claude Code sessions working in this repository.
 - Labs hold data only (YAML, Markdown). No code, no HTML.
 - The simulated cloud never invents an answer: what it does not know is refused with an error 501 that says so.
 - Rules and messages of the cloud are read in the code of the release it plays (2026.1: Nova 33.0.2, Neutron 28.0.2,
-  Glance 32.0.0, Keystone 29.0.2, Cinder 28.3.0).
+  Glance 32.0.0, Keystone 29.0.2, Cinder 28.3.0, Placement 15.0.0).
 - No lab runs by the maintainers: what has not been compared with a real cloud is said plainly.
 - The page talks to no other site, sets no account and collects nothing.
 

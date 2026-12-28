@@ -20,6 +20,7 @@ messages read in the code of OpenStack 2026.1. It has not been compared with a r
 | [New VMs get no address](labs/no-address/) | From the console of a VM to the DHCP agent, on the network host. One of three faults |
 | [A VM that cannot reach the Internet](labs/no-internet/) | Inside the VM: test the way out link by link. One of three faults |
 | [A volume stuck in detaching](labs/stuck-volume/) | Cinder, Nova and the hypervisor disagree. Find who is right, then repair. One of three faults |
+| [The cloud says it is full](labs/ghost-allocations/) | A host is almost empty and gets no VM: Placement counts one that is not there. One of two faults |
 | [The island is down](labs/island-down/) | After a storm, four things are broken at once. Look at everything, then repair in the right order |
 | [Playground](labs/playground/) | The same cloud, without an exercise |
 
@@ -60,7 +61,8 @@ page ── terminal ── simulated bash ──┐
   state of the VM and its security groups, then stop: nobody can log in. The console text, the answer times and the
   build times are invented.
 - Images and flavors can only be read. Volumes are empty disks that a VM takes and gives back,
-  without snapshots or images. There is no Placement, no load balancers, no Heat, no dashboard.
+  without snapshots or images. In Placement, only the allocations
+  can be changed. There are no load balancers, no Heat, no dashboard.
 - On a compute host, only `nova-compute` lives, and on a storage host only `cinder-volume`: its container, its unit,
   its log, its place in the journal. The other containers are listed, and refuse any order. The layout is the one of Kolla-Ansible 22.2.0 with Docker on Ubuntu; the
   exact text of `docker`, `systemctl` and `virsh` is rebuilt by hand and has not been compared with a real host.

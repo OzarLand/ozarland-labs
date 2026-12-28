@@ -74,12 +74,12 @@ def compile_all():
 def command_names():
     """The commands the terminal completes with Tab."""
     names = set()
-    for path in ROOT.glob("python_openstackclient-*.dist-info/entry_points.txt"):
+    for path in [*ROOT.glob("python_openstackclient-*.dist-info/entry_points.txt"), *ROOT.glob("osc_placement-*.dist-info/entry_points.txt")]:
         parser = configparser.ConfigParser(delimiters=("=",), strict=False)
         parser.optionxform = str
         parser.read_string(path.read_text())
         for section in parser.sections():
-            kept = ("compute.v2", "image.v2", "network.v2", "identity.v3", "common", "volume.v3")
+            kept = ("compute.v2", "image.v2", "network.v2", "identity.v3", "common", "volume.v3", "placement.v1")
             if section.startswith("openstack.") and section.endswith(kept):
                 names.update(option.replace("_", " ") for option in parser.options(section))
     return sorted(names)
