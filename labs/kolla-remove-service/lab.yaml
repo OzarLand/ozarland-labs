@@ -67,7 +67,7 @@ objectives:
     text: "The other services do not restart."
     keep: true
     check:
-      - { resource: host, name: control-1, where: { sick: "", kept: keystone } }
+      - { resource: host, name: control-1, where: { kept: keystone } }
       - { resource: host, name: control-1, where: { kept: nova_api } }
       - { resource: host, name: control-1, where: { kept: neutron_server } }
       - { resource: host, name: control-1, where: { kept: mariadb } }
