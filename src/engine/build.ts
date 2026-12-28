@@ -1,5 +1,6 @@
 /** Turns the short description of a cloud (`clouds/*.yaml`) into the full state the engine plays. */
 import { fingerprint } from './compute.ts';
+import { addDhcpPorts } from './dhcp.ts';
 import { newMachine, prepareHost } from './hosts.ts';
 import type { HostFault } from './hosts.ts';
 import { stableHex, stableId, stableMac } from './ids.ts';
@@ -24,6 +25,8 @@ export interface CloudDescription {
   admin?: boolean;
   quota: CloudState['quota'];
   hosts: { name: string; vcpus: number; ram_mb: number; disk_gb: number; disabled?: string; fault?: HostFault }[];
+  /** The hosts of the routers and of the DHCP service. Without one, the cloud has them, and nobody sees where. */
+  network_hosts?: { name: string; fault?: HostFault }[];
   flavors: { name: string; id: string; vcpus: number; ram_mb: number; disk_gb: number }[];
   images: {
     name: string;
@@ -34,7 +37,7 @@ export interface CloudDescription {
     os_distro?: string;
     login?: string;
   }[];
-  networks: { name: string; external?: boolean; subnet: { name: string; cidr: string; dns?: string[] } }[];
+  networks: { name: string; external?: boolean; subnet: { name: string; cidr: string; dns?: string[]; dhcp?: boolean } }[];
   /** `address` is the one the router takes on the external network. */
   routers?: { name: string; external: string; address: string; networks: string[] }[];
   /** The group `default` always exists, as in any project. */
@@ -52,6 +55,9 @@ export interface CloudDescription {
     address?: string;
     key?: string;
     security_groups?: string[];
+    created_minutes_ago?: number;
+    /** It asked for its address when it started, and nobody answered. */
+    no_address?: boolean;
   }[];
   floating_ips?: { address: string; network: string; server?: string }[];
 }
@@ -97,6 +103,10 @@ export function buildCloud(d: CloudDescription, now = Date.now()): CloudState {
   const owner = (external?: boolean) => (external ? admins.id : project.id);
   const subnetId = (network: string) => stableId(`subnet of ${network}`);
   const networkId = (network: string) => stableId(`network ${network}`);
+  const hosts = [
+    ...d.hosts.map((h) => ({ ...h, role: 'compute' as const })),
+    ...(d.network_hosts ?? []).map((h) => ({ vcpus: 8, ram_mb: 16384, disk_gb: 100, disabled: undefined, ...h, role: 'network' as const })),
+  ];
   const state: CloudState = {
     release: d.release,
     projects: [project, admins],
@@ -133,7 +143,7 @@ export function buildCloud(d: CloudDescription, now = Date.now()): CloudState {
       network_id: networkId(n.name),
       cidr: n.subnet.cidr,
       gateway_ip: n.subnet.cidr.replace(/\.\d+\/\d+$/, '.1'),
-      enable_dhcp: !n.external,
+      enable_dhcp: n.subnet.dhcp ?? !n.external,
       dns_nameservers: n.subnet.dns ?? [],
       project_id: owner(n.external),
       created_at,
@@ -160,8 +170,9 @@ export function buildCloud(d: CloudDescription, now = Date.now()): CloudState {
     })),
     servers: [],
     migrations: [],
-    hosts: d.hosts.map((h) => ({
+    hosts: hosts.map((h) => ({
       name: h.name,
+      role: h.role,
       vcpus: h.vcpus,
       ram: h.ram_mb,
       disk: h.disk_gb,
@@ -205,6 +216,7 @@ export function buildCloud(d: CloudDescription, now = Date.now()): CloudState {
       device_owner: '',
       status: 'ACTIVE',
       security_group_ids: [],
+      served: true,
       project_id: project.id,
       created_at,
       ...over,
@@ -219,8 +231,8 @@ export function buildCloud(d: CloudDescription, now = Date.now()): CloudState {
     }
   }
 
-  const at = Date.parse(created_at);
   for (const s of d.servers ?? []) {
+    const at = s.created_minutes_ago ? now - s.created_minutes_ago * 60_000 : Date.parse(created_at);
     const id = stableId(`server ${s.name}`);
     const groups = s.security_groups ?? ['default'];
     const failed = s.status === 'ERROR';
@@ -244,6 +256,7 @@ export function buildCloud(d: CloudDescription, now = Date.now()): CloudState {
       metadata: {},
       resized_from: null,
       interrupted: false,
+      online: !s.no_address,
       actions: [
         {
           request_id: `req-${stableId(`request ${s.name}`)}`,
@@ -269,6 +282,7 @@ export function buildCloud(d: CloudDescription, now = Date.now()): CloudState {
     addPort(s.name, s.network, s.address!, {
       device_id: id,
       device_owner: 'compute:nova',
+      served: !s.no_address,
       status: s.status === 'ACTIVE' ? 'ACTIVE' : 'DOWN',
       security_group_ids: state.security_groups
         .filter((g) => g.project_id === project.id && groups.includes(g.name))
@@ -291,7 +305,8 @@ export function buildCloud(d: CloudDescription, now = Date.now()): CloudState {
       created_at,
     });
   }
-  state.hosts.forEach((host, i) => prepareHost(state, host, now, d.hosts[i]!.fault));
+  addDhcpPorts(state, now);
+  state.hosts.forEach((host, i) => prepareHost(state, host, now, hosts[i]!.fault));
   return state;
 }
 

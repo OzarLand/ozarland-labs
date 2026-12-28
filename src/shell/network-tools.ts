@@ -20,13 +20,13 @@ export const out = (stdout: string): ToolResult => ({ stdout, stderr: '', exitCo
 export const fail = (stderr: string, exitCode: number): ToolResult => ({ stdout: '', stderr: `${stderr}\n`, exitCode });
 const isAddress = (text: string) => /^\d{1,3}(\.\d{1,3}){3}$/.test(text);
 
-/** Splits options from the rest. `valued` lists the letters that take a value. */
-function parse(args: string[], valued: string): { options: Record<string, string>; rest: string[] } {
+/** Splits options from the rest. `valued` lists the letters that take a value. After `most` words, all is taken as it is. */
+function parse(args: string[], valued: string, most = Infinity): { options: Record<string, string>; rest: string[] } {
   const options: Record<string, string> = {};
   const rest: string[] = [];
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
-    if (!/^-[A-Za-z]/.test(arg)) {
+    if (rest.length >= most || !/^-[A-Za-z]/.test(arg)) {
       rest.push(arg);
       continue;
     }
@@ -65,7 +65,7 @@ export async function ping(args: string[], host: NetworkHost): Promise<ToolResul
 }
 
 export async function ssh(args: string[], host: NetworkHost): Promise<ToolResult> {
-  const { options, rest } = parse(args, 'BbcDEeFIiJLlmOopQRSWw');
+  const { options, rest } = parse(args, 'BbcDEeFIiJLlmOopQRSWw', 2);
   const target = rest[0];
   if (!target) return fail('usage: ssh [-i key] [-p port] user@address', 255);
   const name = target.slice(target.lastIndexOf('@') + 1);

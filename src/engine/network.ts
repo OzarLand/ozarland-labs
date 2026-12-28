@@ -4,6 +4,7 @@ import type { ApiRequest, ApiResponse } from './http.ts';
 import type { Caller, Cloud } from './cloud.ts';
 import { newId, newMac } from './ids.ts';
 import { overlaps, parseCidr, toNumber, toText } from './ipv4.ts';
+import { agents, dhcpAgents, l3Agents } from './agents.ts';
 import { filterItems } from './lists.ts';
 import type {
   CloudState,
@@ -17,6 +18,7 @@ import type {
   Subnet,
 } from './types.ts';
 
+export const DHCP_PORT = 'network:dhcp';
 export const ROUTER_INTERFACE = 'network:router_interface';
 export const ROUTER_GATEWAY = 'network:router_gateway';
 
@@ -40,14 +42,14 @@ const invalid = (message: string) => new ApiError(400, 'InvalidInput', `Invalid 
 const bad = (resource: string, message: string) =>
   new ApiError(400, 'BadRequest', `Bad ${resource} request: ${message}.`);
 const inUse = (kind: string, message: string) => new ApiError(409, kind, message);
-const forbidden = (rule: string) => new ApiError(403, 'PolicyNotAuthorized', `${rule} is disallowed by policy`);
+export const forbidden = (rule: string) => new ApiError(403, 'PolicyNotAuthorized', `${rule} is disallowed by policy`);
 const unknown = (message: string) => new ApiError(501, 'NotImplemented', message);
 const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d+Z$/, 'Z');
 
 // ---------------------------------------------------------------- addresses and ports
 
 /** An address of the subnet that nobody uses. The network address, the broadcast and the gateway stay out. */
-function freeAddress(state: CloudState, subnet: Subnet): string | null {
+export function freeAddress(state: CloudState, subnet: Subnet): string | null {
   const range = parseCidr(subnet.cidr)!;
   const taken = takenAddresses(state, subnet);
   const first = range.first + 1;
@@ -74,7 +76,7 @@ function takenAddresses(state: CloudState, subnet: Subnet): Set<string> {
 const noMoreAddresses = (id: string) =>
   inUse('IpAddressGenerationFailure', `No more IP addresses available on network ${id}.`);
 
-function newPort(network_id: string, over: Partial<Port>): Port {
+export function newPort(network_id: string, over: Partial<Port>): Port {
   return {
     id: newId(),
     name: '',
@@ -85,6 +87,7 @@ function newPort(network_id: string, over: Partial<Port>): Port {
     device_owner: '',
     status: 'DOWN',
     security_group_ids: [],
+    served: false,
     project_id: '',
     created_at: '',
     ...over,
@@ -282,7 +285,7 @@ const groupView = (g: SecurityGroup) => ({
 type Asked = Record<string, any>;
 
 /** Everything a request needs to know. */
-interface Context {
+export interface Context {
   cloud: Cloud;
   state: CloudState;
   caller: Caller;
@@ -354,7 +357,7 @@ const networks: Collection<Network> = {
   },
   remove({ state, ...c }, network) {
     if (!owns({ state, ...c }, network)) throw forbidden('rule:delete_network');
-    const ports = state.ports.filter((p) => p.network_id === network.id).map((p) => p.id);
+    const ports = state.ports.filter((p) => p.network_id === network.id && p.device_owner !== DHCP_PORT).map((p) => p.id);
     if (ports.length) {
       throw inUse(
         'NetworkInUse',
@@ -362,6 +365,7 @@ const networks: Collection<Network> = {
           `There are one or more ports still in use on the network, id for these ports is: ${ports.join(',')}.`,
       );
     }
+    state.ports = state.ports.filter((p) => p.network_id !== network.id);
     state.subnets = state.subnets.filter((s) => s.network_id !== network.id);
     state.networks = state.networks.filter((n) => n !== network);
   },
@@ -408,12 +412,13 @@ const subnets: Collection<Subnet> = {
     Object.assign(subnet, asked);
   },
   remove({ state }, subnet) {
-    if (state.ports.some((p) => p.fixed_ips.some((f) => f.subnet_id === subnet.id))) {
+    if (state.ports.some((p) => p.device_owner !== DHCP_PORT && p.fixed_ips.some((f) => f.subnet_id === subnet.id))) {
       throw inUse(
         'SubnetInUse',
         `Unable to complete operation on subnet ${subnet.id}: One or more ports have an IP allocation from this subnet.`,
       );
     }
+    state.ports = state.ports.filter((p) => !p.fixed_ips.some((f) => f.subnet_id === subnet.id));
     state.subnets = state.subnets.filter((s) => s !== subnet);
   },
 };
@@ -806,6 +811,7 @@ export function network(cloud: Cloud, req: ApiRequest): ApiResponse {
     if (!found) throw new ApiError(404, 'HTTPNotFound', 'The resource could not be found.');
     return json(200, { extension: found });
   }
+  if (kind === 'agents' && req.method === 'GET' && !sub) return agents(c, req, id);
   if (kind === 'quotas' && id && req.method === 'GET') return quotas(c, id, sub);
 
   const collection = Object.hasOwn(COLLECTIONS, kind) ? COLLECTIONS[kind] : undefined;
@@ -828,6 +834,8 @@ export function network(cloud: Cloud, req: ApiRequest): ApiResponse {
       if (sub === 'add_router_interface') return addInterface(c, item, req.body ?? {});
       if (sub === 'remove_router_interface') return removeInterface(c, item, req.body ?? {});
     }
+    if (kind === 'networks' && sub === 'dhcp-agents' && req.method === 'GET') return dhcpAgents(c, item);
+    if (kind === 'routers' && sub === 'l3-agents' && req.method === 'GET') return l3Agents(c);
     throw notSimulated(req);
   }
   if (req.method === 'GET') return json(200, { [one]: view(item) });

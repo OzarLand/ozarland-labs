@@ -1,0 +1,172 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 9
+title: New VMs get no address
+summary: A new VM is ACTIVE, and nobody can reach it. The old ones work. Find who should have given it its address.
+level: advanced
+minutes: 25
+releases: ["2026.1"]
+cloud: small-cloud
+changes:
+  title: The shop's cloud
+  admin: true
+  network_hosts:
+    - { name: network-1 }
+  security_groups:
+    - name: web
+      description: Web servers
+      rules:
+        - { protocol: icmp }
+        - { protocol: tcp, ports: [22] }
+  servers:
+    - { name: shop, image: ubuntu-24.04, flavor: m1.small, network: private, address: 10.0.0.11, host: compute-1, status: ACTIVE, security_groups: [web] }
+    - { name: shop-2, image: ubuntu-24.04, flavor: m1.small, network: private, address: 10.0.0.12, host: compute-2, status: ACTIVE, security_groups: [web], created_minutes_ago: 10, no_address: true }
+  floating_ips:
+    - { address: 203.0.113.50, network: public, server: shop }
+    - { address: 203.0.113.51, network: public, server: shop-2 }
+
+objectives:
+  - id: next
+    text: "A VM created now on `private` would get its address."
+    check: { resource: network, name: private, where: { dhcp: true } }
+    hints:
+      - "A VM asks for its address when it starts. Did `shop-2` get an answer? `openstack console log show`, with its ID."
+      - "On this cloud, the DHCP agent of Neutron gives the addresses. Is it alive? `openstack network agent list`. `Alive` shows `:-)` or `XXX`."
+      - "An agent that is not alive: go to its host, `ssh network-1`. `docker ps -a` says if `neutron_dhcp_agent` is stopped, or runs without being healthy. `tail /var/log/kolla/neutron/neutron-dhcp-agent.log` says what it wrote last."
+      - "A stopped agent is started: `systemctl start kolla-neutron_dhcp_agent-container.service`. An agent that runs but reaches nobody is restarted: `systemctl restart`, and the same name."
+      - "The agent is alive? Then look at what it was asked to do: `openstack subnet show private-subnet`. `enable_dhcp` must be `True`. If not: `openstack subnet set --dhcp private-subnet`"
+
+  - id: shop-2
+    text: "`shop-2` answers to `ping` at `203.0.113.51`."
+    check: { resource: server, name: shop-2, where: { status: ACTIVE, reachable: icmp } }
+    hints:
+      - "Repair the service first. `shop-2` asked for its address when it started, and gave up. It does not ask again by itself."
+      - "Make it start again: `openstack server reboot`, with its ID, wait ten seconds, then `ping -c 2 203.0.113.51`."
+
+  - id: shop
+    text: "`shop` never stops, and it still answers."
+    keep: true
+    check: { resource: server, name: shop, where: { interrupted: false, reachable: icmp } }
+    hints: []
+
+causes:
+  - id: stopped
+    label: The DHCP agent was stopped
+    changes:
+      network_hosts:
+        - { name: network-1, fault: agent-stopped }
+    explain: |
+      1. The console of `shop-2` said that nobody answered its DHCP requests. Nova could not know: for Nova, the VM runs.
+      2. `openstack network agent list` showed `XXX` for the DHCP agent, and `:-)` for all the others.
+      3. On `network-1`, `docker ps -a` showed `neutron_dhcp_agent` as `Exited (0)`. Next to it, the container of `dnsmasq`
+         was still `Up`: it went on answering the VMs it knew. Nobody was there to tell it about `shop-2`.
+
+      **The lesson:** when only the **new** VMs fail, look for the service that learns about them.
+    solution:
+      - ping -c 2 203.0.113.50
+      - source admin-openrc
+      - openstack console log show $(openstack server list --all-projects --name shop-2 -f value -c ID)
+      - openstack network agent list
+      - ssh network-1 docker ps -a
+      - ssh network-1 systemctl start kolla-neutron_dhcp_agent-container.service
+      - sleep 15
+      - openstack network agent list --agent-type dhcp
+      - openstack server reboot $(openstack server list --all-projects --name shop-2 -f value -c ID)
+      - sleep 10
+      - ping -c 2 203.0.113.51
+
+  - id: cut-off
+    label: The DHCP agent ran, but it had lost RabbitMQ
+    changes:
+      network_hosts:
+        - { name: network-1, fault: agent-cut-off }
+    explain: |
+      1. The console of `shop-2` said that nobody answered its DHCP requests. Nova could not know: for Nova, the VM runs.
+      2. `openstack network agent list` showed `XXX` for the DHCP agent, and `:-)` for all the others.
+      3. On `network-1`, the container was `Up`, but `(unhealthy)`. Its log ended with `AMQP server … is unreachable`, then
+         `Failed reporting state!`.
+
+      Neutron tells the agent about each new port through RabbitMQ. The agent never heard of `shop-2`.
+
+      **The lesson:** `systemctl start` does nothing to a service that already runs. Read its state before you choose.
+    solution:
+      - ping -c 2 203.0.113.50
+      - source admin-openrc
+      - openstack console log show $(openstack server list --all-projects --name shop-2 -f value -c ID)
+      - openstack network agent list
+      - ssh network-1 docker ps --filter name=neutron_dhcp_agent
+      - ssh network-1 tail -n 5 /var/log/kolla/neutron/neutron-dhcp-agent.log
+      - ssh network-1 systemctl restart kolla-neutron_dhcp_agent-container.service
+      - sleep 15
+      - openstack network agent list --agent-type dhcp
+      - openstack server reboot $(openstack server list --all-projects --name shop-2 -f value -c ID)
+      - sleep 10
+      - ping -c 2 203.0.113.51
+
+  - id: disabled
+    label: DHCP was turned off on the subnet
+    changes:
+      networks:
+        - { name: private, subnet: { name: private-subnet, cidr: 10.0.0.0/24, dns: [192.0.2.53], dhcp: false } }
+    explain: |
+      1. The console of `shop-2` said that nobody answered its DHCP requests.
+      2. `openstack network agent list` showed every agent alive. The service was well: it did what it was asked.
+      3. `openstack subnet show private-subnet` showed `enable_dhcp` as `False`. So there was no `dnsmasq` for this network on
+         `network-1`.
+
+      `shop` went on, because it had received its address before. Its next start would have failed too.
+
+      **The lesson:** agents that are all alive do not end the search. Then read the settings of the network.
+    solution:
+      - ping -c 2 203.0.113.50
+      - source admin-openrc
+      - openstack console log show $(openstack server list --all-projects --name shop-2 -f value -c ID)
+      - openstack network agent list
+      - openstack subnet show private-subnet
+      - openstack subnet set --dhcp private-subnet
+      - openstack server reboot $(openstack server list --all-projects --name shop-2 -f value -c ID)
+      - sleep 10
+      - ping -c 2 203.0.113.51
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: only the VM is restarted
+    cause: stopped
+    commands:
+      - openstack server reboot shop-2
+      - sleep 10
+    open: [next, shop-2]
+  - name: the agent is repaired, and the VM is forgotten
+    cause: stopped
+    commands:
+      - ssh network-1 systemctl start kolla-neutron_dhcp_agent-container.service
+      - sleep 15
+    open: [shop-2]
+  - name: a service that already runs is started
+    cause: cut-off
+    commands:
+      - ssh network-1 systemctl start kolla-neutron_dhcp_agent-container.service
+      - sleep 15
+      - openstack server reboot shop-2
+      - sleep 10
+    open: [next, shop-2]
+  - name: the agent is restarted, and the subnet is not read
+    cause: disabled
+    commands:
+      - ssh network-1 systemctl restart kolla-neutron_dhcp_agent-container.service
+      - sleep 15
+      - openstack server reboot shop-2
+      - sleep 10
+    open: [next, shop-2]
+  - name: every VM is restarted
+    cause: disabled
+    commands:
+      - openstack server reboot shop
+      - openstack server reboot shop-2
+      - sleep 10
+    open: [next, shop-2, shop]
+
+learn_more:
+  - { title: "A new instance gets no IP address", url: "https://academy.ozarland.com/runbooks/networking/new-instance-gets-no-ip-dhcp-agents-down/" }
+  - { title: "Where the logs are, and how to read a line", url: "https://academy.ozarland.com/runbooks/logs/where-openstack-logs-are-and-how-to-read-a-line/" }

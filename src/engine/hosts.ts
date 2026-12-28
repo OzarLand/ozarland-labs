@@ -1,5 +1,6 @@
 /**
- * The compute hosts seen from the inside: power, the agent `nova-compute`, its log and the journal of systemd.
+ * The hosts seen from the inside: power, their agent (`nova-compute`, or `neutron-dhcp-agent` on a network node), its log
+ * and the journal of systemd.
  *
  * Layout and names are those of Kolla-Ansible 22.2.0 with Docker; the messages come from Nova 33.0.2 and
  * oslo.messaging. How long a start or a power-on takes is invented.
@@ -24,7 +25,22 @@ export type HostAction =
 /** The fault a lab puts on a host. */
 export type HostFault = 'agent-stopped' | 'agent-cut-off' | 'no-power';
 
-export const AGENT_UNIT = 'kolla-nova_compute-container.service';
+/** The agent of a host that a lab can break, and where it writes. */
+const AGENTS = {
+  compute: {
+    container: 'nova_compute',
+    log: '/var/log/kolla/nova/nova-compute.log',
+    started: ['nova.service', 'Starting compute node (version 33.0.2)'],
+  },
+  network: {
+    container: 'neutron_dhcp_agent',
+    log: '/var/log/kolla/neutron/neutron-dhcp-agent.log',
+    started: ['neutron.agent.dhcp.agent', 'DHCP agent started'],
+  },
+} as const;
+export const agentOf = (host: Host) => AGENTS[host.role];
+export const unitOf = (container: string) => `kolla-${container}-container.service`;
+const unitOfAgent = (host: Host) => unitOf(agentOf(host).container);
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
 const DAY = 24 * 60 * MINUTE;
@@ -85,6 +101,13 @@ export function domains(state: CloudState, host: Host): { id: string; running: b
   ];
 }
 
+/** A VM that runs on the host where Nova has it. */
+export function isRunning(state: CloudState, server: Server): boolean {
+  const active = server.vm_state === 'active' || (server.vm_state === 'resized' && server.resized_from === 'active');
+  const host = state.hosts.find((h) => h.name === server.host);
+  return active && (!host || runsOn(state, host, server.id));
+}
+
 export const runsOn = (state: CloudState, host: Host, id: string) =>
   host.power === 'on' && domains(state, host).some((d) => d.id === id && d.running);
 
@@ -99,29 +122,32 @@ const periodic = (host: Host, seed: string) => `None req-${stableId(`${host.name
 function systemd(host: Host, at: number, ...lines: string[]): void {
   for (const text of lines) host.journal.push({ at, from: 'systemd[1]', text });
 }
-const UNIT = `${AGENT_UNIT} - docker ${AGENT_UNIT}`;
+const described = (host: Host) => `${unitOfAgent(host)} - docker ${unitOfAgent(host)}`;
 
 function writeStart(host: Host, at: number): void {
-  systemd(host, at, `Started ${UNIT}.`);
+  systemd(host, at, `Started ${described(host)}.`);
 }
 
 function writeStop(host: Host, at: number): void {
-  systemd(host, at, `Stopping ${UNIT}...`);
-  host.journal.push({ at: at + SECOND, from: 'docker[48123]', text: 'nova_compute' });
-  systemd(host, at + SECOND, `${AGENT_UNIT}: Deactivated successfully.`, `Stopped ${UNIT}.`);
+  systemd(host, at, `Stopping ${described(host)}...`);
+  host.journal.push({ at: at + SECOND, from: 'docker[48123]', text: agentOf(host).container });
+  systemd(host, at + SECOND, `${unitOfAgent(host)}: Deactivated successfully.`, `Stopped ${described(host)}.`);
 }
 
-const writeAgentStart = (host: Host, at: number) =>
-  log(host, at, 'INFO', 'nova.service', 'Starting compute node (version 33.0.2)');
+function writeAgentStart(host: Host, at: number): void {
+  const [logger, text] = agentOf(host).started;
+  log(host, at, 'INFO', logger, text);
+}
 
 // ---------------------------------------------------------------- building
 
-type Machine = Pick<Host, 'forced_down' | 'power' | 'booted_at' | 'agent' | 'leftovers' | 'cut_off_vms' | 'ran_twice' | 'clean_restart' | 'journal' | 'log'>;
+type Machine = Pick<Host, 'forced_down' | 'power' | 'booted_at' | 'off_since' | 'agent' | 'leftovers' | 'cut_off_vms' | 'ran_twice' | 'clean_restart' | 'journal' | 'log'>;
 
 export const newMachine = (now: number): Machine => ({
   forced_down: false,
   power: 'on',
   booted_at: now - 20 * DAY,
+  off_since: null,
   agent: {
     started_at: now - 15 * DAY,
     stopped_at: null,
@@ -162,14 +188,13 @@ export function prepareHost(state: CloudState, host: Host, now: number, fault?: 
       unreachable(since, '[Errno 104] Connection reset by peer', 1);
       unreachable(since + 2 * SECOND, '[Errno 111] Connection refused', 2);
       unreachable(since + 5 * SECOND, '[Errno 111] Connection refused', 4);
-      log(
-        host,
-        since + 70 * SECOND,
-        'WARNING',
-        'nova.servicegroup.drivers.db',
-        'Lost connection to nova-conductor for reporting service status.',
-        periodic(host, 'report'),
-      );
+      if (host.role === 'network') {
+        const lost = `oslo_messaging.exceptions.MessagingTimeout: Timed out waiting for a reply to message ID ${stableId(`${host.name} lost`).replaceAll('-', '')}`;
+        log(host, since + 60 * SECOND, 'ERROR', 'neutron.agent.dhcp.agent', `Failed reporting state!: ${lost}`, periodic(host, 'report'));
+        return;
+      }
+      const text = 'Lost connection to nova-conductor for reporting service status.';
+      log(host, since + 70 * SECOND, 'WARNING', 'nova.servicegroup.drivers.db', text, periodic(host, 'report'));
       return;
     }
     case 'no-power':
@@ -205,6 +230,7 @@ function cutPower(state: CloudState, host: Host, now: number): void {
   for (const left of host.leftovers) left.running = false;
   stopAgent(host, now);
   host.power = 'off';
+  host.off_since = now;
 }
 
 export function operate(cloud: Cloud, name: string, action: HostAction): void {
@@ -238,8 +264,8 @@ export function operate(cloud: Cloud, name: string, action: HostAction): void {
       stopAgent(host, now);
       // The unit has `Restart=always`: a container stopped behind its back comes back.
       if (agent.unit_active) {
-        systemd(host, now, `${AGENT_UNIT}: Deactivated successfully.`);
-        systemd(host, now + UNIT_RESTART, `${AGENT_UNIT}: Scheduled restart job, restart counter is at 1.`, `Started ${UNIT}.`);
+        systemd(host, now, `${unitOfAgent(host)}: Deactivated successfully.`);
+        systemd(host, now + UNIT_RESTART, `${unitOfAgent(host)}: Scheduled restart job, restart counter is at 1.`, `Started ${described(host)}.`);
         startAgent(host, now + UNIT_RESTART);
       }
       return;
@@ -255,6 +281,7 @@ export function operate(cloud: Cloud, name: string, action: HostAction): void {
       if (host.power !== 'off') return;
       host.power = 'on';
       host.booted_at = now + BOOT;
+      host.off_since ??= now;
       agent.unit_active = true;
       writeStart(host, host.booted_at);
       return startAgent(host, host.booted_at);

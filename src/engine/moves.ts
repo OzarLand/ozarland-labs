@@ -9,12 +9,13 @@
 import type { Cloud } from './cloud.ts';
 import { bad, conflict, micro, missing, policy, startTask, taskState, unknown } from './compute.ts';
 import type { Context } from './compute.ts';
+import { getsAddress } from './dhcp.ts';
 import { hostAddress, leaveBehind, runsOn, serviceUp } from './hosts.ts';
 import { ApiError, json } from './http.ts';
 import type { ApiRequest, ApiResponse } from './http.ts';
 import { newId } from './ids.ts';
 import { page } from './lists.ts';
-import { chooseHost, flavorOf, noValidHost } from './placement.ts';
+import { chooseHost, computes, flavorOf, noValidHost } from './placement.ts';
 import type { Host, Migration, Server, Task, VmState } from './types.ts';
 
 export type Move = 'evacuate' | 'live-migrate' | 'migrate' | 'confirm' | 'revert';
@@ -32,7 +33,7 @@ const SCHEDULE = 1_000;
 const RUNNING = { evacuate: 'pre-migrating', 'live-migrate': 'running', migrate: 'migrating' };
 const TYPES = { evacuate: 'evacuation', 'live-migrate': 'live-migration', migrate: 'migration' } as const;
 
-const hostNamed = (cloud: Cloud, name: string | null) => cloud.state.hosts.find((h) => h.name === name);
+const hostNamed = (cloud: Cloud, name: string | null) => computes(cloud.state).find((h) => h.name === name);
 
 // ---------------------------------------------------------------- the steps of a move
 
@@ -100,6 +101,7 @@ export function applyMove(
       source.leftovers.push({ id: server.id, name: server.name, reason: 'migrated', running: false });
       source.cut_off_vms = source.cut_off_vms.filter((id) => id !== server.id);
       server.resized_from = from;
+      if (from === 'active') server.online = getsAddress(state, server, at);
       server.host = task.host!;
       server.launched_at = at;
       note('finished');
@@ -109,7 +111,10 @@ export function applyMove(
     case 'revert': {
       const before = server.resized_from!;
       forget(record.source);
-      if (task.name === 'revert') server.host = record.source;
+      if (task.name === 'revert') {
+        server.host = record.source;
+        if (before === 'active') server.online = getsAddress(state, server, at);
+      }
       server.resized_from = null;
       note(task.name === 'confirm' ? 'confirmed' : 'reverted');
       ports(before === 'active' ? 'ACTIVE' : 'DOWN');
