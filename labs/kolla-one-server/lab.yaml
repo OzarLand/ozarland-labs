@@ -1,0 +1,124 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 43
+title: One server is different
+summary: A backup tool runs on compute-2, and it needs memory. Give this server a value of its own, and leave the other one as it is.
+level: intermediate
+minutes: 15
+releases: ["2026.1"]
+cloud: island
+changes:
+  deploy_host:
+    past:
+      - write:
+          /etc/kolla/config/nova/nova-compute.conf: |
+            [DEFAULT]
+            reserved_host_memory_mb = 4096
+        run: kolla-ansible reconfigure -i multinode -t nova
+
+objectives:
+  - id: big
+    text: "On `compute-2`, `nova_compute` runs with `reserved_host_memory_mb = 8192`."
+    check: { resource: host, name: compute-2, where: { reserved_ram_mb: 8192, service: up } }
+    hints:
+      - "What do the servers have today? `ls -R /etc/kolla/config`, then read the file. Its name says `nova-compute`, and nothing about a server: it is for all of them."
+      - "Kolla-Ansible also looks in a folder with the name of the server: `/etc/kolla/config/nova/compute-2/nova.conf`. Same two lines: `[DEFAULT]`, then `reserved_host_memory_mb = 8192`."
+      - "Then `kolla-ansible reconfigure -i multinode -t nova > run.txt`."
+
+  - id: lasts
+    text: "Both values come from the deploy host: 8192 for `compute-2`, 4096 for `compute-1`."
+    check:
+      - { resource: host, name: compute-2, where: { kolla_reserved_ram_mb: 8192 } }
+      - { resource: host, name: compute-1, where: { kolla_reserved_ram_mb: 4096 } }
+    hints:
+      - "A value that is only on the server disappears at the next run. Write it on the deploy host."
+
+  - id: wins
+    text: "Two files now give a value to `compute-2`: `nova/nova-compute.conf` says 4096, and `nova/compute-2/nova.conf` says 8192. Which one wins, and why?"
+    question:
+      choices:
+        - text: "8192: Kolla-Ansible reads the file of the server last"
+          correct: true
+          why: "It reads its own template first, then `global.conf`, then the files of the service, then those in the folder of the server. A value replaces the one that was read before it. From the general to the particular: this is why a server can be an exception."
+        - text: "4096: the file of the service is more precise"
+          why: "Look at the file that Nova reads: `ssh compute-2 grep reserved_host_memory_mb /etc/kolla/nova-compute/nova.conf`."
+        - text: "Both are written, and Nova takes the bigger one"
+          why: "Kolla-Ansible merges the files. For one name in one section, one line is left."
+      shown_by: "mkdir -p /etc/kolla/config/nova/compute-2; printf '[DEFAULT]\\nreserved_host_memory_mb = 8192\\n' > /etc/kolla/config/nova/compute-2/nova.conf; kolla-ansible genconfig -i multinode -t nova > run.txt 2>/dev/null; ssh compute-2 grep reserved_host_memory_mb /etc/kolla/nova-compute/nova.conf"
+      shows: "reserved_host_memory_mb = 8192"
+    hints:
+      - "Do not guess: read the file on the server, after the run."
+
+  - id: name
+    text: "A colleague names the folder `compute2`, without the hyphen. What does the run say?"
+    question:
+      choices:
+        - text: "Nothing: it ends well, and `compute-2` keeps its old value"
+          correct: true
+          why: "Kolla-Ansible looks for a folder with the exact name of the inventory. When there is none, it goes on: most servers have none. So a name with a mistake is silent. Only a look at the server tells you."
+        - text: "An error: the server `compute2` does not exist"
+          why: "It does not read the folder at all, so it cannot complain about its name."
+        - text: "It asks which server you mean"
+          why: "Kolla-Ansible never asks this kind of question."
+      shown_by: "mkdir -p /etc/kolla/config/nova/compute2; printf '[DEFAULT]\\nreserved_host_memory_mb = 8192\\n' > /etc/kolla/config/nova/compute2/nova.conf; kolla-ansible reconfigure -i multinode -t nova > run.txt 2>/dev/null; grep '^compute-2 ' run.txt; ssh compute-2 grep reserved_host_memory_mb /etc/kolla/nova-compute/nova.conf"
+      shows: "reserved_host_memory_mb = 4096"
+    hints:
+      - "Try it, before you write the right folder. Look at the recap, then at the server."
+
+  - id: small
+    text: "`compute-1` keeps 4096, and nothing restarts there or on `control-1`."
+    keep: true
+    check:
+      - { resource: host, name: compute-1, where: { reserved_ram_mb: 4096, touched: "" } }
+      - { resource: host, name: control-1, where: { touched: "" } }
+    hints:
+      - "Did you change `nova-compute.conf`? It is for all the servers. Use \"Start over\", and write a second file."
+
+  - id: shop
+    text: "`shop` answers all the time."
+    keep: true
+    check: { resource: server, name: shop, where: { status: ACTIVE, interrupted: false, reachable: icmp } }
+    hints: []
+
+solution:
+  - ls -R /etc/kolla/config
+  - cat /etc/kolla/config/nova/nova-compute.conf
+  - for h in compute-1 compute-2; do ssh $h grep reserved_host_memory_mb /etc/kolla/nova-compute/nova.conf; done
+  - mkdir /etc/kolla/config/nova/compute-2
+  - echo "[DEFAULT]" > /etc/kolla/config/nova/compute-2/nova.conf
+  - echo "reserved_host_memory_mb = 8192" >> /etc/kolla/config/nova/compute-2/nova.conf
+  - kolla-ansible reconfigure -i multinode -t nova > run.txt
+  - tail -6 run.txt
+  - for h in compute-1 compute-2; do ssh $h docker exec nova_compute grep reserved_host_memory_mb /etc/nova/nova.conf; done
+  - ssh compute-1 docker ps --filter name=nova_compute
+  - ssh compute-2 docker ps --filter name=nova_compute
+  - sleep 20
+  - openstack resource provider inventory list $(openstack resource provider list --name compute-2 -f value -c uuid)
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: the file for all the servers changes
+    commands:
+      - sed -i 's/4096/8192/' /etc/kolla/config/nova/nova-compute.conf
+      - kolla-ansible reconfigure -i multinode -t nova
+      - sleep 20
+    open: [lasts, wins, name, small]
+  - name: the folder has another name
+    commands:
+      - mkdir /etc/kolla/config/nova/compute2
+      - echo "[DEFAULT]" > /etc/kolla/config/nova/compute2/nova.conf
+      - echo "reserved_host_memory_mb = 8192" >> /etc/kolla/config/nova/compute2/nova.conf
+      - kolla-ansible reconfigure -i multinode -t nova
+      - sleep 20
+    open: [big, lasts, wins, name]
+  - name: the file is changed by hand on the server
+    commands:
+      - ssh compute-2 "sed -i 's/reserved_host_memory_mb = 4096/reserved_host_memory_mb = 8192/' /etc/kolla/nova-compute/nova.conf"
+      - ssh compute-2 docker restart nova_compute
+      - sleep 20
+    open: [lasts, wins, name]
+
+learn_more:
+  - { title: "The configuration of the services, in Kolla-Ansible", url: "https://docs.openstack.org/kolla-ansible/2026.1/admin/advanced-configuration.html" }
+  - { title: "Reconfigure Nova: what restarts, and where", url: "https://academy.ozarland.com/day2/2026.1/operations/reconfigure-nova/" }

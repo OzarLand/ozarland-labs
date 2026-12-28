@@ -20,4 +20,6 @@ moves to the next release of OpenStack: this is an upgrade, and these labs do no
 **The next step is a real one.** The [Quick lab](https://academy.ozarland.com/lab/) of the Academy does the same deployment on real
 machines, with the same commands. You know them now.
 
+If you want more, the last part of the path, **Go further**, has extra labs. Each one stands alone.
+
 We have not compared this lab with a real cloud.

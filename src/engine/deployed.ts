@@ -1,6 +1,6 @@
 /** The files that Kolla-Ansible puts under `/etc/kolla` on a host, and the copies that the containers make of them. */
 import { md5 } from 'js-md5';
-import type { CloudState, Deployment, Host } from './types.ts';
+import type { CloudState, DeployedContainer, Deployment, Host } from './types.ts';
 
 export const HOME = '/home/learner';
 export const ETC = '/etc/kolla';
@@ -73,6 +73,13 @@ export function editFiles({ deployment }: CloudState, host: string, files: Recor
 export function tidy(d: Deployment): void {
   const used = new Set(Object.values(d.hosts).flatMap((h) => [h.files, ...Object.values(h.containers).map((c) => c.loaded)].flatMap((m) => Object.values(m))));
   for (const sum of Object.keys(d.texts)) if (!used.has(sum)) delete d.texts[sum];
+}
+
+/** The files on the server are those that the container runs with. */
+export function hasRead(d: Deployment, host: string, name: string, container: DeployedContainer): boolean {
+  const wanted = filesToLoad(d, host, name);
+  const sorted = (o: object) => JSON.stringify(Object.entries(o).sort());
+  return wanted !== undefined && sorted(wanted) === sorted(container.loaded);
 }
 
 /**

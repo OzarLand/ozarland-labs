@@ -1,0 +1,129 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 42
+title: See before you change
+summary: Three colleagues left a file on the deploy host. Say what the next run would change, before anything is written, and send only what Jo asked for.
+level: advanced
+minutes: 20
+releases: ["2026.1"]
+cloud: island
+changes:
+  deploy_host:
+    files:
+      /etc/kolla/config/nova/nova-compute.conf: |
+        # Room for the system. Jo
+        [DEFAULT]
+        reserved_host_memory_mb = 4096
+      /etc/kolla/config/neutron.conf: |
+        # For next Monday. Safa
+        [DEFAULT]
+        dhcp_lease_duration = 43200
+      /etc/kolla/config/global.conf: |
+        # Just a test. Ilyan
+        [DEFAULT]
+        debug = True
+
+objectives:
+  - id: which
+    text: "One of the three settings would go to almost every service of the cloud. Which one?"
+    question:
+      choices:
+        - text: "`debug = True`, to 23 files"
+          correct: true
+          why: "`global.conf` is for every service. A setting in it seems small, and it touches Keystone, Glance, Nova, Neutron and Heat at the same time. After the next `reconfigure`, all of them would restart, and write a lot."
+        - text: "`dhcp_lease_duration = 43200`, to 9 files"
+          why: "`neutron.conf` is for all of Neutron, and for nobody else. Is there a bigger number in the preview?"
+        - text: "`reserved_host_memory_mb = 4096`, to 2 files"
+          why: "`nova/nova-compute.conf` is for one service. It runs on two servers."
+      shown_by: "kolla-ansible genconfig -i multinode --check --diff > preview.txt 2>/dev/null; grep -h '^[+-][^+-]' preview.txt | sort | uniq -c"
+      shows: "23 +debug = True"
+    hints:
+      - "`genconfig` makes the files and restarts nothing. Two options make it a preview: `--check` writes nothing, and `--diff` shows the lines. `kolla-ansible genconfig -i multinode --check --diff > preview.txt`."
+      - "The output is long. In a difference, a new line starts with `+` and an old one with `-`. Count each of them: `grep -h '^[+-][^+-]' preview.txt | sort | uniq -c`."
+
+  - id: removed
+    text: "The debug messages do not wait on the deploy host any more. Safa's file still does: it is not yours."
+    check: { resource: deploy, name: deploy, where: { global_debug: false, custom: neutron.conf } }
+    hints:
+      - "Ilyan says that it was a test. `rm /etc/kolla/config/global.conf`."
+
+  - id: restarts
+    text: "The bad file is gone. Now you preview only Nova, with `-t nova`. What would restart, if you ran `reconfigure -t nova`?"
+    question:
+      choices:
+        - text: "`nova_compute`, on `compute-1` and `compute-2`"
+          correct: true
+          why: "Two files change, one on each compute host, and each is the file of `nova_compute`. Lab 11 gave the rule: a container whose file changes restarts. A preview shows the files, and the restarts are for you to work out."
+        - text: "Nothing: a preview has no effect"
+          why: "The preview has none. The question is about the real run that comes after it."
+        - text: "All of Nova, and Neutron"
+          why: "`-t nova` leaves Neutron out: Safa's setting is not in this preview. And look at the names of the files: which services of Nova have a new line?"
+      shown_by: "rm /etc/kolla/config/global.conf; kolla-ansible genconfig -i multinode -t nova --check --diff > preview.txt 2>/dev/null; grep -e '^--- before' -e '^+' preview.txt | grep -v '^+++'"
+      shows: "--- before: /etc/kolla/nova-compute/nova.conf"
+    hints:
+      - "`kolla-ansible genconfig -i multinode -t nova --check --diff > preview.txt`, then `grep -e '^---' -e '^changed' preview.txt | cut -c 1-80`."
+
+  - id: memory
+    text: "Jo's setting is in service: `nova_compute` keeps 4096 MB for the system on `compute-1` and `compute-2`."
+    check:
+      - { resource: host, name: compute-1, where: { reserved_ram_mb: 4096, service: up } }
+      - { resource: host, name: compute-2, where: { reserved_ram_mb: 4096, service: up } }
+    hints:
+      - "Remove the bad file first, and look at the preview for Nova again. Then the real run, with the same tag: `kolla-ansible reconfigure -i multinode -t nova > run.txt`."
+
+  - id: quiet
+    text: "No other container restarts, and no server has a new file that nobody asked for."
+    keep: true
+    check:
+      - { resource: host, name: control-1, where: { touched: "", behind: "" } }
+      - { resource: host, name: compute-1, where: { disturbed: false, behind: "" } }
+      - { resource: host, name: compute-2, where: { disturbed: false, behind: "" } }
+    hints:
+      - "Did you run `genconfig` without `--check`? The files are on the servers now, and each container reads its own at its next start, even in a month. Use \"Start over\"."
+      - "Did other services restart? The run had no tag, or the bad file was still there. Use \"Start over\"."
+
+  - id: shop
+    text: "`shop` answers all the time."
+    keep: true
+    check: { resource: server, name: shop, where: { status: ACTIVE, interrupted: false, reachable: icmp } }
+    hints: []
+
+solution:
+  - ls -R /etc/kolla/config
+  - kolla-ansible genconfig -i multinode --check --diff > preview.txt
+  - tail -6 preview.txt
+  - grep -h '^[+-][^+-]' preview.txt | sort | uniq -c
+  - grep -r debug /etc/kolla/config
+  - rm /etc/kolla/config/global.conf
+  - kolla-ansible genconfig -i multinode -t nova --check --diff > preview.txt
+  - grep -h '^[+-][^+-]' preview.txt | sort | uniq -c
+  - grep -e '^---' -e '^changed' preview.txt | cut -c 1-80
+  - kolla-ansible reconfigure -i multinode -t nova > run.txt
+  - tail -6 run.txt
+  - ssh compute-1 docker exec nova_compute grep reserved_host_memory_mb /etc/nova/nova.conf
+  - ssh compute-1 docker ps
+  - sleep 20
+  - ping -c 2 203.0.113.150
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: the preview forgets --check
+    commands:
+      - kolla-ansible genconfig -i multinode --diff > preview.txt
+    open: [which, removed, restarts, memory, quiet]
+  - name: the run comes before the preview
+    commands:
+      - kolla-ansible reconfigure -i multinode -t nova > run.txt
+      - sleep 20
+    open: [which, removed, restarts, quiet]
+  - name: the run has no tag
+    commands:
+      - rm /etc/kolla/config/global.conf
+      - kolla-ansible reconfigure -i multinode > run.txt
+      - sleep 40
+    open: [which, restarts, quiet]
+
+learn_more:
+  - { title: "Operating Kolla: the commands of kolla-ansible", url: "https://docs.openstack.org/kolla-ansible/2026.1/user/operating-kolla.html" }
+  - { title: "The configuration of the services, in Kolla-Ansible", url: "https://docs.openstack.org/kolla-ansible/2026.1/admin/advanced-configuration.html" }

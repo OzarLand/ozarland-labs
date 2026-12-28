@@ -34,9 +34,14 @@ parts:
       - { number: 16, lab: kolla-add-compute }
       - { number: 17, lab: kolla-remove-compute }
   - title: When it breaks
-    summary: A run fails, or a service does not come back. This part comes last.
+    summary: A run fails, or a service does not come back.
     labs:
       - { number: 18, lab: kolla-half }
       - { number: 19, lab: kolla-no-effect }
       - { number: 20, lab: kolla-database }
       - { number: 21, lab: kolla-week }
+  - title: Go further
+    summary: Habits of people who run a cloud for years. Each lab stands alone, in any order.
+    labs:
+      - { number: 22, lab: kolla-preview }
+      - { number: 23, lab: kolla-one-server }
