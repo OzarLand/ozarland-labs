@@ -1,0 +1,140 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 11
+title: A new VM refuses your key
+summary: A new VM is ACTIVE, it has its address, and it says Permission denied. The old one lets you in. Find who should have given it your key.
+level: advanced
+minutes: 25
+releases: ["2026.1"]
+cloud: small-cloud
+changes:
+  title: The shop's cloud
+  admin: true
+  network_hosts:
+    - { name: network-1 }
+  keypairs:
+    - { name: team, public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f team" }
+  security_groups:
+    - name: web
+      description: Web servers
+      rules:
+        - { protocol: icmp }
+        - { protocol: tcp, ports: [22] }
+  servers:
+    - { name: shop, image: cirros, flavor: m1.small, network: private, address: 10.0.0.11, host: compute-1, status: ACTIVE, security_groups: [web], key: team }
+    - { name: shop-2, image: cirros, flavor: m1.small, network: private, address: 10.0.0.12, host: compute-2, status: ACTIVE, security_groups: [web], created_minutes_ago: 10 }
+  floating_ips:
+    - { address: 203.0.113.50, network: public, server: shop }
+    - { address: 203.0.113.51, network: public, server: shop-2 }
+
+objectives:
+  - id: shop-2
+    text: "A VM named `shop-2` accepts your key at `203.0.113.51`."
+    check: { resource: server, name: shop-2, where: { status: ACTIVE, reachable: tcp/22, accepts_key: true, floating_ips: 203.0.113.51 } }
+    hints:
+      - "The VM answers, so its network works. When it starts, a VM asks `169.254.169.254` for its key. What did it receive? `openstack console log show shop-2`"
+      - "Its requests failed? On this cloud, the metadata agent of Neutron answers them. `source admin-openrc`, then `openstack network agent list`. `Alive` shows `:-)` or `XXX`. Its container is on `network-1`: `docker ps -a`."
+      - "The agent is stopped: `systemctl start kolla-neutron_metadata_agent-container.service`, on `network-1`. Then `shop-2` must ask again: `source openrc`, `openstack server reboot shop-2`, and wait ten seconds."
+      - "It received an answer, without a key? Then nobody gave it one: `openstack server show shop-2 -c key_name`. Compare with `shop`. The name of the key is chosen when the VM is created, and a restart does not change it."
+      - "`shop-2` is new and empty, so create it again. `openstack server delete --wait shop-2`, then `openstack server create --wait --image cirros --flavor m1.small --network private --security-group web --key-name team shop-2`, then `openstack server add floating ip shop-2 203.0.113.51`"
+
+  - id: shop
+    text: "`shop` never stops, and it still accepts your key."
+    keep: true
+    check: { resource: server, name: shop, where: { interrupted: false, reachable: tcp/22, accepts_key: true } }
+    hints: []
+
+causes:
+  - id: stopped
+    label: The metadata agent was stopped
+    changes:
+      network_hosts:
+        - { name: network-1, fault: metadata-stopped }
+      servers:
+        - { name: shop-2, key: team, no_metadata: true }
+    explain: |
+      1. The console of `shop-2` said that its 20 requests for its metadata had failed. So it started without a key, and
+         Nova could not know: for Nova, the VM runs.
+      2. `openstack network agent list` showed `XXX` for the metadata agent, and `:-)` for all the others.
+      3. On `network-1`, `docker ps -a` showed `neutron_metadata_agent` as `Exited (0)`.
+
+      `shop` had its key on its disk since its first start. It needed nobody.
+
+      **The lesson:** an address and a key come from two services. One can fail while the other works.
+    solution:
+      - ping -c 2 203.0.113.51
+      - openstack console log show shop-2
+      - source admin-openrc
+      - openstack network agent list
+      - ssh network-1 docker ps -a --filter name=neutron_metadata_agent
+      - ssh network-1 systemctl start kolla-neutron_metadata_agent-container.service
+      - sleep 15
+      - openstack network agent list --agent-type metadata
+      - source openrc
+      - openstack server reboot shop-2
+      - sleep 10
+      - openstack console log show shop-2
+      - ssh cirros@203.0.113.51
+
+  - id: no-key
+    label: The VM was created without a key
+    explain: |
+      1. The console of `shop-2` said that it had received its metadata, **without** a public key. The service had worked.
+      2. `openstack server show shop-2 -c key_name` showed `None`. For `shop`, it showed `team`.
+      3. Someone had forgotten `--key-name team`. Nova accepts that without a word.
+
+      The key of a VM is chosen at its creation. This one was new and empty, so the simplest was to create it again. For a VM
+      that holds data, look for another way in first.
+
+      **The lesson:** before you look for the service that failed, check what it was asked to do.
+    solution:
+      - ping -c 2 203.0.113.51
+      - openstack console log show shop-2
+      - openstack server show shop-2 -c key_name
+      - openstack server delete --wait shop-2
+      - openstack server create --wait --image cirros --flavor m1.small --network private --security-group web --key-name team shop-2
+      - openstack server add floating ip shop-2 203.0.113.51
+      - sleep 10
+      - ssh cirros@203.0.113.51
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: only the VM is restarted
+    cause: stopped
+    commands:
+      - openstack server reboot shop-2
+      - sleep 10
+    open: [shop-2]
+  - name: the VM is created again, and nobody looks at the agent
+    cause: stopped
+    commands:
+      - openstack server delete --wait shop-2
+      - openstack server create --wait --image cirros --flavor m1.small --network private --security-group web --key-name team shop-2
+      - openstack server add floating ip shop-2 203.0.113.51
+    open: [shop-2]
+  - name: the agent is repaired, and the VM is forgotten
+    cause: stopped
+    commands:
+      - ssh network-1 systemctl start kolla-neutron_metadata_agent-container.service
+      - sleep 15
+    open: [shop-2]
+  - name: the VM without a key is restarted
+    cause: no-key
+    commands:
+      - ssh network-1 systemctl restart kolla-neutron_metadata_agent-container.service
+      - sleep 15
+      - openstack server reboot shop-2
+      - sleep 10
+    open: [shop-2]
+  - name: the VM is created again, still without a key
+    cause: no-key
+    commands:
+      - openstack server delete --wait shop-2
+      - openstack server create --wait --image cirros --flavor m1.small --network private --security-group web shop-2
+      - openstack server add floating ip shop-2 203.0.113.51
+    open: [shop-2]
+
+learn_more:
+  - { title: "A new instance boots without its metadata", url: "https://academy.ozarland.com/runbooks/networking/new-instance-boots-without-metadata/" }
+  - { title: "The same exercise on your own lab", url: "https://academy.ozarland.com/lab/exercises/02-metadata-agents-down/" }

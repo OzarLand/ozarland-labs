@@ -67,7 +67,7 @@ self.onmessage = async ({ data }: MessageEvent<ToWorker>) => {
       cloud.advance(data.seconds);
       return say({ type: 'done', id: data.id, state: cloud.state });
     case 'operate':
-      operate(cloud, data.host, data.action);
+      operate(cloud, data.host, data.action, data.container);
       return say({ type: 'done', id: data.id, state: cloud.state });
     case 'replace':
       cloud = new Cloud(data.state);

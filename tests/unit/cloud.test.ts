@@ -99,7 +99,7 @@ describe('life of a VM', () => {
 
   it('falls in error when no host has room, and leaves room when a VM goes away', () => {
     // Room for one VM of 2048 MB: the host keeps 512 MB for itself.
-    cloud.state.hosts = [{ name: 'compute-1', role: 'compute' as const, vcpus: 1, ram: 4096, disk: 40, enabled: true, disabled_reason: null, ...newMachine(0) }];
+    cloud.state.hosts = [{ name: 'compute-1', role: 'compute' as const, vcpus: 1, ram: 4096, disk: 40, enabled: true, disabled_reason: null, ...newMachine(0, 'compute') }];
     const first = create().body.server.id;
     const second = create({ name: 'second' }).body.server.id;
     cloud.advance(10);

@@ -267,7 +267,8 @@ function serverView(c: Context, server: Server, version: number) {
 function consoleText(cloud: Cloud, server: Server, image: Image | undefined): string {
   if (!server.launched_at) return '';
   const lines = [`Booting ${image?.name ?? 'the image'} on ${server.name}`, server.online ? 'Network: address received by DHCP' : 'Network: no answer to the DHCP requests, no address'];
-  if (server.key_name && server.online) lines.push(`Public key "${server.key_name}" received from the metadata service`);
+  if (server.online && server.metadata_answer === 'missed') lines.push('Metadata: 20 requests to http://169.254.169.254 failed, no public key received');
+  else if (server.online) lines.push(server.key_name ? `Public key "${server.key_name}" received from the metadata service` : 'Metadata: received, without a public key');
   lines.push('', image?.login ?? '', `${server.name} login: `);
   return lines.join('\n');
 }
@@ -357,6 +358,8 @@ function createServer(c: Context, req: ApiRequest): ApiResponse {
     interrupted: false,
     online: false,
     dns: [],
+    metadata_answer: 'missed',
+    key_installed: false,
     mappings: [],
     disks: [],
     open: false,

@@ -1,7 +1,7 @@
 /** The shell of `root` on a host of the cloud, reached with `ssh`. */
 import { defineCommand } from 'just-bash';
 import { agentOf, isUp } from '../engine/hosts.ts';
-import { docker, ip, journalctl, logText, restart, systemctl, uptime } from './host-tools.ts';
+import { docker, extraFiles, ip, journalctl, logText, restart, systemctl, uptime } from './host-tools.ts';
 import type { Machine } from './host-tools.ts';
 import { RemoteShell } from './remote-shell.ts';
 
@@ -17,7 +17,7 @@ export class HostShell extends RemoteShell {
         name,
         user: 'root',
         home: '/root',
-        files: { [log]: '' },
+        files: { [log]: '', ...extraFiles(machine()) },
         commands: [
           defineCommand('docker', (args) => docker(args, machine())),
           defineCommand('systemctl', (args) => systemctl(args, machine())),
@@ -28,7 +28,7 @@ export class HostShell extends RemoteShell {
           defineCommand('shutdown', (args) => restart('shutdown', args, machine())),
           defineCommand('poweroff', (args) => restart('poweroff', args, machine())),
         ],
-        elsewhere: ['openstack', 'ssh', 'ping', 'nc', 'ipmitool', 'virsh', 'dmesg', 'top', 'free', 'ps', 'ss', 'uname', 'dnf', 'apt'],
+        elsewhere: ['openstack', 'ssh', 'ping', 'nc', 'ipmitool', 'virsh', 'dmesg', 'top', 'free', 'ps', 'pgrep', 'ss', 'uname', 'dnf', 'apt'],
         advice: 'on a compute host. Go back to your computer with "exit".',
       },
       sleep,

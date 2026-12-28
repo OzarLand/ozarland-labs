@@ -85,8 +85,8 @@ export class Engine {
     await this.ask({ type: 'advance', seconds });
   }
 
-  async operate(host: string, action: HostAction): Promise<void> {
-    await this.ask({ type: 'operate', host, action });
+  async operate(host: string, action: HostAction, container?: string): Promise<void> {
+    await this.ask({ type: 'operate', host, action, ...(container ? { container } : {}) });
   }
 
   async replace(state: CloudState): Promise<void> {

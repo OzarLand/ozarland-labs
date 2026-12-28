@@ -40,6 +40,7 @@
           "vcpus": { "$ref": "#/definitions/size" },
           "ram_mb": { "$ref": "#/definitions/size" },
           "disk_gb": { "$ref": "#/definitions/size" },
+          "drops_flows": { "type": "boolean", "description": "drop_flows_on_start is True: its Open vSwitch agent cuts the network of its VMs when it starts." },
           "disabled": { "type": "string", "description": "Takes the host out of the scheduler, for this reason." },
           "fault": {
             "enum": ["agent-stopped", "agent-cut-off", "agent-restarted", "no-power"],
@@ -58,7 +59,10 @@
         "required": ["name"],
         "properties": {
           "name": { "$ref": "#/definitions/name" },
-          "fault": { "enum": ["agent-stopped", "agent-cut-off", "no-power"] }
+          "fault": {
+            "enum": ["agent-stopped", "agent-cut-off", "metadata-stopped", "no-power"],
+            "description": "metadata-stopped: neutron-metadata-agent was stopped. The others are about neutron-dhcp-agent, or about the machine."
+          }
         }
       }
     },
@@ -232,6 +236,7 @@
           "key": { "$ref": "#/definitions/name" },
           "created_minutes_ago": { "$ref": "#/definitions/size" },
           "no_address": { "type": "boolean", "description": "It asked for its address when it started, and nobody answered." },
+          "no_metadata": { "type": "boolean", "description": "It asked for its public key when it started, and nobody answered." },
           "dns": { "type": "array", "items": { "$ref": "#/definitions/address" }, "description": "The DNS servers it received at its start, when they are not those of the subnet." },
           "open": { "type": "boolean", "description": "The learner may log in. Only for an Ubuntu VM." },
           "security_groups": { "type": "array", "items": { "$ref": "#/definitions/name" } }

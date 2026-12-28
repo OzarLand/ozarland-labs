@@ -1,7 +1,7 @@
 # A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
 format: 1
 version: 1
-order: 13
+order: 15
 title: The island is down
 summary: The storm went through the village, and several things broke at once. Look at everything first, then repair in the right order.
 level: advanced

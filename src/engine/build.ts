@@ -26,7 +26,16 @@ export interface CloudDescription {
   /** The learner also gets the account of the administrator. */
   admin?: boolean;
   quota: CloudState['quota'];
-  hosts: { name: string; vcpus: number; ram_mb: number; disk_gb: number; disabled?: string; fault?: HostFault }[];
+  hosts: {
+    name: string;
+    vcpus: number;
+    ram_mb: number;
+    disk_gb: number;
+    disabled?: string;
+    fault?: HostFault;
+    /** `drop_flows_on_start` is `True` in the file of its Open vSwitch agent. */
+    drops_flows?: boolean;
+  }[];
   /** The hosts of the routers and of the DHCP service. Without one, the cloud has them, and nobody sees where. */
   network_hosts?: { name: string; fault?: HostFault }[];
   /** The host of the volumes. Without one, the cloud has it, and nobody sees where. */
@@ -62,6 +71,8 @@ export interface CloudDescription {
     created_minutes_ago?: number;
     /** It asked for its address when it started, and nobody answered. */
     no_address?: boolean;
+    /** It asked for its public key when it started, and nobody answered. */
+    no_metadata?: boolean;
     /** The DNS servers it received, when they are not those of the subnet. */
     dns?: string[];
     /** The learner may log in. Only for an Ubuntu VM. */
@@ -205,7 +216,8 @@ export function buildCloud(d: CloudDescription, now = Date.now()): CloudState {
       disk: h.disk_gb,
       enabled: h.disabled === undefined,
       disabled_reason: h.disabled ?? null,
-      ...newMachine(now),
+      ...newMachine(now, h.role),
+      drops_flows: 'drops_flows' in h && h.drops_flows === true,
     })),
   };
 
@@ -286,6 +298,8 @@ export function buildCloud(d: CloudDescription, now = Date.now()): CloudState {
       interrupted: false,
       online: !s.no_address,
       dns: s.no_address ? [] : (s.dns ?? d.networks.find((n) => n.name === s.network)!.subnet.dns ?? []),
+      metadata_answer: s.no_address || s.no_metadata ? 'missed' : 'received',
+      key_installed: s.key !== undefined && !s.no_address && !s.no_metadata,
       mappings: [],
       disks: [],
       open: s.open ?? false,

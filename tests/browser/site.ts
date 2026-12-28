@@ -60,7 +60,7 @@ async function type(command: string): Promise<void> {
 try {
   await page.goto(url);
   await shot('0-home');
-  assert.equal(await page.locator('.card').count(), 14);
+  assert.equal(await page.locator('.card').count(), 16);
   await page.click('[data-lab="first-vm"]');
   await shot('1-lab');
   assert.equal(await met(), 0);
@@ -217,6 +217,17 @@ try {
   await page.waitForTimeout(1500);
   await shot('9-stuck-volume');
   assert.equal(await overflow(), 0);
+
+  // A restart that lasts a minute of simulated time, and a VM that looks at the key.
+  for (const lab of ['restart-services', 'refused-key']) {
+    await openLab(lab);
+    await shot(`10-${lab}-text`);
+    for (const command of await page.locator('#solution [data-cause]:not([hidden]) .command code').allTextContents()) await type(command);
+    await page.waitForFunction(() => document.querySelectorAll('#objectives li:not(.met)').length === 0, null, { timeout: 60_000 });
+    await page.waitForTimeout(1500);
+    await shot(`10-${lab}`);
+    assert.equal(await overflow(), 0);
+  }
 
   // The commands of Placement, which come from another package.
   await openLab('ghost-allocations');

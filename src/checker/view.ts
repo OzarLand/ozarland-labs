@@ -1,5 +1,5 @@
 /** A simple picture of the cloud, with names instead of identifiers. The checks and the map of the page read it. */
-import { serviceUp } from '../engine/hosts.ts';
+import { helperRuns, serviceUp } from '../engine/hosts.ts';
 import type { CloudState, Port } from '../engine/types.ts';
 import { serverStatus } from '../engine/compute.ts';
 import { interfacesOf } from '../engine/network.ts';
@@ -16,6 +16,8 @@ export interface CloudView {
     flavor: string;
     ram_mb: number;
     key: string;
+    /** Its public key is on its disk: the learner can log in with the private one. */
+    accepts_key: boolean;
     networks: string[];
     addresses: string[];
     floating_ips: string[];
@@ -29,7 +31,7 @@ export interface CloudView {
     /** Nova is in charge of it: the service of its host is up. */
     managed: boolean;
     host: string;
-    /** It stopped running at least once since the start. */
+    /** It stopped running, or lost its network because of its host, at least once since the start. */
     interrupted: boolean;
   }[];
   /** `dhcp`: a VM created now would get its address. */
@@ -41,8 +43,16 @@ export interface CloudView {
   volume: { name: string; status: string; size: number; server: string; in_vm: string }[];
   floating_ip: { name: string; network: string; server: string }[];
   security_group: { name: string }[];
-  /** Compute hosts, which only the administrator sees. `counted_right`: Placement counts there the VMs that are there. */
-  host: { name: string; enabled: boolean; service: 'up' | 'down'; ran_twice: boolean; clean_restart: boolean; counted_right: boolean }[];
+  /** Compute hosts, which only the administrator sees. `counted_right`: Placement counts there the VMs that are there. `restarted`: containers, besides the main one. */
+  host: {
+    name: string;
+    enabled: boolean;
+    service: 'up' | 'down';
+    ran_twice: boolean;
+    clean_restart: boolean;
+    counted_right: boolean;
+    restarted: string[];
+  }[];
 }
 
 export type Resource = keyof CloudView;
@@ -68,6 +78,7 @@ export function viewOf(state: CloudState, now = Date.now() + state.clock_shift):
           flavor: flavor?.name ?? '',
           ram_mb: flavor?.ram ?? 0,
           key: s.key_name ?? '',
+          accepts_key: s.key_installed,
           networks: ports.map((p) => networkName(p.network_id)),
           addresses: ports.flatMap((p) => p.fixed_ips.map((f) => f.ip_address)),
           floating_ips,
@@ -134,6 +145,7 @@ export function viewOf(state: CloudState, now = Date.now() + state.clock_shift):
       ran_twice: h.ran_twice,
       clean_restart: h.clean_restart,
       counted_right: countsRight(state, h),
+      restarted: Object.entries(h.helpers).filter(([, c]) => c.restarted && helperRuns(c, now)).map(([n]) => n),
     })),
   };
 }
