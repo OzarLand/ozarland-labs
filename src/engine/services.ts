@@ -5,6 +5,7 @@
  */
 import { isDeployed, textOf } from './deployed.ts';
 import { hostAddress } from './hosts.ts';
+import { shortName } from './containers.ts';
 import type { Service } from './http.ts';
 import type { Answer, Args, Call } from './kolla.ts';
 import type { CloudState } from './types.ts';
@@ -82,8 +83,21 @@ const RABBITMQ = '4.2.0';
 export function keepImage(call: Call): boolean {
   const { images } = place(call);
   const known = images.includes(call.args.image);
-  if (!known && !call.dry) images.push(call.args.image);
+  if (!known && !call.dry) {
+    images.push(call.args.image);
+    const image = shortName(call.args.image);
+    if (call.deployment.new_builds.includes(image)) place(call).rebuilt.push(image);
+  }
   return !known;
+}
+
+/** `pull` looks at the registry even when the image is there: the same tag may have a new build. */
+function pullImage(call: Call): boolean {
+  const { images, rebuilt } = place(call);
+  const image = shortName(call.args.image);
+  const renewed = images.includes(call.args.image) && call.deployment.new_builds.includes(image) && !rebuilt.includes(image);
+  if (renewed && !call.dry) rebuilt.push(image);
+  return keepImage(call) || renewed;
 }
 
 /** What Docker does before a container runs. */
@@ -91,7 +105,7 @@ export function firstSteps(call: Call): Answer | undefined {
   const { action, name } = call.args;
   switch (action) {
     case 'pull_image':
-      return { changed: keepImage(call), result: true };
+      return { changed: pullImage(call), result: true };
     case 'create_volume': {
       const { volumes } = place(call);
       const known = volumes.includes(name);

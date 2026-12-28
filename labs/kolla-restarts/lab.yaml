@@ -1,0 +1,124 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 30
+title: Who restarts?
+summary: Turn on the debug messages of one service while the shop is open. Predict what restarts, then prove it.
+level: intermediate
+minutes: 25
+releases: ["2026.1"]
+cloud: island
+changes:
+  deploy_host:
+    files:
+      /etc/kolla/config/neutron.conf: |
+        # For next Tuesday, at night. Not before! Ilyan
+        [DEFAULT]
+        dhcp_lease_duration = 43200
+
+objectives:
+  - id: predict
+    text: "First, predict. You write `debug = True` in `/etc/kolla/config/nova.conf`, then you run `reconfigure -t nova`. What restarts?"
+    question:
+      choices:
+        - text: "Every service of Nova, on the three servers"
+          correct: true
+          why: "`nova.conf` is for all of Nova: the API, the scheduler, the conductor, and `nova_compute` on each server. Their files all change, so they all restart. `global.conf` is wider still: it is for the other services too."
+        - text: "Only `nova_scheduler`"
+          why: "Nothing in the name `nova.conf` speaks of the scheduler. The name of the file decides who gets the setting."
+        - text: "Nothing: `debug` is read while the service runs"
+          why: "A container copies its files when it starts. Kolla-Ansible sees that a file changed, and restarts the container."
+      shown_by: "echo '[DEFAULT]' > /etc/kolla/config/nova.conf; echo 'debug = True' >> /etc/kolla/config/nova.conf; kolla-ansible genconfig -i multinode -t nova 2>/dev/null | grep changed: | grep -o \"'container_name': '[a-z_]*'\""
+      shows: "'container_name': 'nova_compute'"
+    hints:
+      - "You can try without a restart: `genconfig` writes the files on the servers, and in this cloud it restarts nothing. Write `nova.conf`, run `kolla-ansible genconfig -i multinode -t nova > gen.txt`, then `grep changed: gen.txt | cut -c 1-120`. Remove your `nova.conf` afterwards, and run `genconfig` again: the servers get their old files back."
+
+  - id: debug
+    text: "`nova_scheduler` runs with `debug = True`."
+    check: { resource: host, name: control-1, where: { debugs: nova_scheduler, service: up } }
+    hints:
+      - "The narrowest file has the name of the service: `/etc/kolla/config/nova/nova-scheduler.conf`. It holds two lines, `[DEFAULT]` then `debug = True`. Make the folder first: `mkdir -p /etc/kolla/config/nova`."
+      - "`genconfig` only writes the files. The container reads them when it starts: `kolla-ansible reconfigure -i multinode -t nova > run.txt`."
+
+  - id: only
+    text: "Nothing else has restarted, on any of the three servers."
+    check:
+      - { resource: host, name: control-1, where: { touched: nova_scheduler } }
+      - { resource: host, name: compute-1, where: { touched: "" } }
+      - { resource: host, name: compute-2, where: { touched: "" } }
+    hints:
+      - "This one closes with the first restart of `nova_scheduler`, when it is alone."
+      - "`grep -A3 HANDLER run.txt` says what restarted. If there is something else than `nova-scheduler`, your file was too wide, or your run was: the name of the file, or `-t nova`. A restart cannot be undone: use \"Start over\"."
+
+  - id: without
+    text: "What would have restarted too, if you had forgotten `-t nova`?"
+    question:
+      choices:
+        - text: "The containers of Neutron, those of the network included"
+          correct: true
+          why: "Ilyan's file waits in `/etc/kolla/config/`. A run without a tag applies all that waits there, whoever wrote it. The agents of the network would have restarted on the three servers, in the middle of the day."
+        - text: "Nothing more: only one file of yours has changed"
+          why: "Kolla-Ansible does not know which file is yours. It compares all the files that it makes with those of the servers. Look at what is in `/etc/kolla/config/`."
+        - text: "Every container of the cloud"
+          why: "Even without a tag, it restarts only the containers whose files or options have changed."
+      shown_by: ls /etc/kolla/config
+      shows: neutron.conf
+    hints:
+      - "What else waits on the deploy host? `ls -R /etc/kolla/config`, then `cat` what you find."
+
+  - id: shop
+    text: "`shop` answers all the time."
+    keep: true
+    check: { resource: server, name: shop, where: { status: ACTIVE, interrupted: false, reachable: icmp } }
+    hints: []
+
+solution:
+  - ls -R /etc/kolla/config
+  - cat /etc/kolla/config/neutron.conf
+  - mkdir -p /etc/kolla/config/nova
+  - echo "[DEFAULT]" > /etc/kolla/config/nova/nova-scheduler.conf
+  - echo "debug = True" >> /etc/kolla/config/nova/nova-scheduler.conf
+  - kolla-ansible genconfig -i multinode -t nova > gen.txt
+  - "grep changed: gen.txt | cut -c 1-120"
+  - kolla-ansible reconfigure -i multinode -t nova > run.txt
+  - grep -A3 HANDLER run.txt
+  - ssh control-1 docker ps --filter name=nova
+  - ssh control-1 docker exec nova_scheduler grep debug /etc/nova/nova.conf
+  - sleep 20
+  - openstack server create --image cirros --flavor m1.tiny --network demo-net test
+  - sleep 5
+  - ssh control-1 grep DEBUG /var/log/kolla/nova/nova-scheduler.log
+  - ping -c 2 203.0.113.150
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: the setting is for all of Nova
+    commands:
+      - echo "[DEFAULT]" > /etc/kolla/config/nova.conf
+      - echo "debug = True" >> /etc/kolla/config/nova.conf
+      - kolla-ansible reconfigure -i multinode -t nova
+      - sleep 20
+    open: [predict, only, without]
+  - name: the run has no tag
+    commands:
+      - mkdir -p /etc/kolla/config/nova
+      - echo "[DEFAULT]" > /etc/kolla/config/nova/nova-scheduler.conf
+      - echo "debug = True" >> /etc/kolla/config/nova/nova-scheduler.conf
+      - kolla-ansible reconfigure -i multinode
+      - sleep 20
+    open: [predict, only, without]
+  - name: the files are written, and nothing restarts
+    commands:
+      - mkdir -p /etc/kolla/config/nova
+      - echo "[DEFAULT]" > /etc/kolla/config/nova/nova-scheduler.conf
+      - echo "debug = True" >> /etc/kolla/config/nova/nova-scheduler.conf
+      - kolla-ansible genconfig -i multinode -t nova
+    open: [predict, debug, only, without]
+  - name: the file is changed on the server, and the container restarts
+    commands:
+      - ssh control-1 docker restart nova_scheduler
+    open: [predict, debug, without]
+
+learn_more:
+  - { title: "The configuration of the services, in Kolla-Ansible", url: "https://docs.openstack.org/kolla-ansible/2026.1/admin/advanced-configuration.html" }
+  - { title: "Reconfigure Nova: what restarts, and where", url: "https://academy.ozarland.com/day2/2026.1/operations/reconfigure-nova/" }

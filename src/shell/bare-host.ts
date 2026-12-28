@@ -1,10 +1,11 @@
 /** What a new server says about itself: an Ubuntu 24.04, and nothing of OpenStack. The outputs are rebuilt by hand. */
 import { defineCommand } from 'just-bash';
 import { TIME_SERVICE, cardsOf } from '../engine/deployed.ts';
+import { imageId, shortName } from '../engine/containers.ts';
 import { hostAddress } from '../engine/hosts.ts';
 import { stableHex } from '../engine/ids.ts';
 import { DOCKER_VERSION, clockStatus } from '../engine/system.ts';
-import { docker as containers } from './host-tools.ts';
+import { docker as containers, journalctl, systemctl as ofContainers } from './host-tools.ts';
 import { fail, out } from './network-tools.ts';
 import type { ToolResult } from './network-tools.ts';
 import type { Machine } from './host-tools.ts';
@@ -95,12 +96,15 @@ async function docker(args: string[], m: Machine): Promise<ToolResult> {
   const line = args.join(' ');
   if (line === '--version' || line === '-v') return out(`${DOCKER_VERSION}\n`);
   if (/^(images|image ls)$/.test(line)) {
-    const rows = placeOf(m).images.map((image) => /^(.*):([^:]+)$/.exec(image)!.slice(1));
+    const { images, rebuilt, containers: running } = placeOf(m);
+    const rows = images.map((image) => [...(/^(.*):([^:]+)$/.exec(image)!.slice(1) as [string, string]), imageId(shortName(image), rebuilt.includes(shortName(image)))]);
+    // The build that lost its tag stays there as long as nobody removes it.
+    for (const image of rebuilt) if (Object.values(running).some((c) => c.image === image && !c.rebuilt)) rows.push([`quay.io/openstack.kolla/${image}`, '<none>', imageId(image)]);
     const width = Math.max(13, ...rows.map(([name]) => name!.length + 3));
     const text = ([name, tag]: string[], id: string) => `${name!.padEnd(width)}${tag!.padEnd(25)}${id}\n`;
-    return out(text(['REPOSITORY', 'TAG'], 'IMAGE ID') + rows.map((r) => text(r, stableHex(r.join(':')).slice(0, 12))).join(''));
+    return out(text(['REPOSITORY', 'TAG'], 'IMAGE ID') + rows.map((r) => text(r, r[2]!.slice(7, 19))).join(''));
   }
-  if (/^(container )?(ps|ls|inspect)\b/.test(line)) return containers(args, m);
+  if (m.state.deployment!.in_service || /^(container )?(ps|ls|inspect)\b/.test(line)) return containers(args, m);
   return absent(`docker ${line}`);
 }
 
@@ -111,6 +115,7 @@ async function systemctl(args: string[], m: Machine): Promise<ToolResult> {
   const [command = '', ...names] = args.filter((a) => !['--no-pager', '--now', '-l'].includes(a));
   const unit = (names[0] ?? '').replace(/\.service$/, '');
   const starts = ['start', 'restart'].includes(command) || (command === 'enable' && args.includes('--now'));
+  if (m.state.deployment!.in_service && names.length && names.every((n) => n.startsWith('kolla-'))) return ofContainers(args, m);
   if (names.length !== 1 || !(unit in UNITS) || !(starts || ['status', 'is-active', 'is-enabled'].includes(command))) return absent(`systemctl ${args.join(' ')}`);
   const clock = unit === TIME_SERVICE;
   if (!clock && !placeOf(m).docker) return fail(`Unit ${unit}.service could not be found.`, command === 'status' ? 4 : 5);
@@ -145,6 +150,7 @@ async function timedatectl(args: string[], m: Machine): Promise<ToolResult> {
 export const bareCommands = (machine: () => Machine) => [
   ...(placeOf(machine()).docker ? [defineCommand('docker', (args) => docker(args, machine()))] : []),
   defineCommand('systemctl', (args) => systemctl(args, machine())),
+  ...(machine().state.deployment!.in_service ? [defineCommand('journalctl', async (args) => journalctl(args, machine()))] : []),
   defineCommand('timedatectl', (args) => timedatectl(args, machine())),
   defineCommand('ip', async (args) => ip(args, machine())),
   defineCommand('free', async (args) => free(args, machine())),

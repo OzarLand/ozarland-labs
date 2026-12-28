@@ -5,6 +5,7 @@ import { refuse, runModule } from '../engine/kolla.ts';
 import { CLOUD_URL } from '../engine/http.ts';
 import { LAB_PASSWORD } from '../engine/build.ts';
 import { isDeployed } from '../engine/deployed.ts';
+import { endpoints } from '../engine/services.ts';
 import type { User } from '../engine/types.ts';
 
 export interface RunRequest {
@@ -48,7 +49,7 @@ export interface ClientParts {
 /** The variables an `openrc` file sets for a user. */
 function variables(cloud: Cloud, user: User): Record<string, string> {
   return {
-    OS_AUTH_URL: `${CLOUD_URL}/identity`,
+    OS_AUTH_URL: endpoints(cloud.state)?.identity ?? `${CLOUD_URL}/identity`,
     OS_IDENTITY_API_VERSION: '3',
     OS_USERNAME: user.name,
     OS_PASSWORD: LAB_PASSWORD,
@@ -61,8 +62,8 @@ function variables(cloud: Cloud, user: User): Record<string, string> {
 /** The learner deploys the cloud: `post-deploy` writes the file of the account. */
 const isEmpty = ({ state }: Cloud) => isDeployed(state);
 
-/** What a new terminal knows: it is signed in as the learner. */
-export const openrc = (cloud: Cloud): Record<string, string> => (isEmpty(cloud) ? {} : variables(cloud, cloud.state.users[0]!));
+/** What a new terminal knows: it is signed in as the learner, once the cloud has accounts. */
+export const openrc = (cloud: Cloud): Record<string, string> => (isEmpty(cloud) && !cloud.state.deployment!.in_service ? {} : variables(cloud, cloud.state.users[0]!));
 
 /** When the learner is also the administrator, two files to go from one account to the other with `source`. */
 export function openrcFiles(cloud: Cloud, home: string): Record<string, string> {

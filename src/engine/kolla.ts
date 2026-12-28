@@ -7,7 +7,8 @@
  */
 import { md5 } from 'js-md5';
 import type { Cloud } from './cloud.ts';
-import { cardsOf, filesToLoad, folderOf, loadFiles, setting, textOf, tidy, writeFile } from './deployed.ts';
+import { imageId, shortName } from './containers.ts';
+import { cardsOf, filesToLoad, folderOf, hasAgents, loadFiles, setting, textOf, tidy, writeFile } from './deployed.ts';
 import { agentOf, agentRuns, helperRuns, hostAddress, isUp, operate, stopTime } from './hosts.ts';
 import { stableId } from './ids.ts';
 import { askContainers, askServices, firstSteps, keepImage, portAnswers, prepare } from './services.ts';
@@ -50,7 +51,7 @@ export function refuse(args: string[], deployment: Deployment): string | undefin
       return names.includes(name!) ? [value ?? args[i + 1] ?? ''] : [];
     });
   const command = args.find((a, i) => !a.startsWith('-') && !VALUED.includes(args[i - 1] ?? ''));
-  if (bare && command && !commands.includes(command)) {
+  if (bare && !deployment.in_service && command && !commands.includes(command)) {
     return commands.length ? `This lab runs ${commands.join(' and ')}. "${command}" comes later in the path.` : `The servers of this lab are still empty, and they stay so. "${command}" comes later in the path.`;
   }
   if (command && !commands.includes(command)) return `This lab runs ${commands.join(', ')}. "${command}" is not simulated.`;
@@ -173,8 +174,7 @@ const paramsOf = ({ common_options: common = {}, ...a }: Args) =>
   );
 
 const isRunning = ({ cloud, deployment, host }: Call, name: string) => {
-  // On a new server, a container is there or not: nobody stops one.
-  if (deployment.hosts[host.name]!.bare) return name in deployment.hosts[host.name]!.containers;
+  if (!hasAgents(deployment, host.name)) return name in deployment.hosts[host.name]!.containers;
   if (name === agentOf(host).container) return agentRuns(host, cloud.now());
   const helper = host.helpers[name];
   return !helper || helperRuns(helper, cloud.now());
@@ -193,6 +193,7 @@ function compare(call: Call): Answer {
     ? ['container_missing']
     : [
         ...(kept.params === paramsOf(call.args) ? [] : ['parameters']),
+        ...(Boolean(kept.rebuilt) === call.deployment.hosts[call.host.name]!.rebuilt.includes(kept.image ?? '') ? [] : ['image']),
         ...(isRunning(call, name) ? [] : ['container_state']),
         ...(upToDate(call, name, kept) ? [] : ['config']),
       ];
@@ -202,12 +203,18 @@ function compare(call: Call): Answer {
 function startAgain(call: Call): Answer {
   const { cloud, deployment, host, args, dry } = call;
   if (dry) return { changed: true };
-  const { containers, bare } = deployment.hosts[host.name]!;
-  const kept = (containers[args.name] ??= { params: '', loaded: {}, started_at: null });
-  kept.params = paramsOf(args);
+  const { containers, bare, rebuilt } = deployment.hosts[host.name]!;
+  const params = paramsOf(args);
+  const image = shortName(args.image);
+  const known = containers[args.name];
+  // Another image or another option needs a new container. New files only need a new start.
+  const remade = !known || known.params !== params || (bare && Boolean(known.rebuilt) !== rebuilt.includes(image));
+  if (remade) delete containers[args.name];
+  const kept = (containers[args.name] ??= { ...known, params, loaded: known?.loaded ?? {}, started_at: null });
+  if (remade) kept.created_at = cloud.now();
   if (bare) {
     keepImage(call);
-    Object.assign(kept, { image: /([^/:]+):[^/:]+$/.exec(args.image)?.[1], checked: Boolean(args.healthcheck?.test) });
+    Object.assign(kept, { image, checked: Boolean(args.healthcheck?.test), rebuilt: rebuilt.includes(image) });
   }
   const folder = (args.volumes ?? []).map((v: string) => /^(\/etc\/kolla\/[^:]+?)\/?:\/var\/lib\/kolla\/config_files/.exec(v)?.[1]).find(Boolean);
   if (folder && folder !== folderOf(args.name)) kept.folder = folder;
@@ -215,7 +222,7 @@ function startAgain(call: Call): Answer {
     return failed(`Not simulated: a file that ${args.name} needs is missing in ${folderOf(args.name)}.`);
   }
   kept.started_at = cloud.now();
-  if (!bare && (args.name === agentOf(host).container || host.helpers[args.name])) {
+  if (hasAgents(deployment, host.name) && (args.name === agentOf(host).container || host.helpers[args.name])) {
     operate(cloud, host.name, 'unit-restart', args.name);
     // The unit gives the hand back when the new container runs.
     cloud.advance(stopTime(args.name) / 1000);
@@ -293,8 +300,6 @@ function container(call: Call): Answer {
   return absent(`The action ${call.args.action} of "kolla_container"`);
 }
 
-const imageId = (image: string) => `sha256:${md5(image)}${md5(`${image} `)}`;
-
 function containerFacts(call: Call): Answer {
   if (call.args.action === 'get_volumes') {
     const { volumes } = call.deployment.hosts[call.host.name]!;
@@ -304,9 +309,9 @@ function containerFacts(call: Call): Answer {
   const { containers } = call.deployment.hosts[call.host.name]!;
   // Without names, all of them.
   const found = (call.args.name?.length ? ([call.args.name].flat() as string[]) : Object.keys(containers)).filter((n) => containers[n] && isRunning(call, n));
-  // Only `nova_libvirt` is asked for.
-  const image = 'quay.io/openstack.kolla/nova-libvirt:2026.1-ubuntu-noble';
-  return { changed: false, containers: Object.fromEntries(found.map((n) => [n, { Name: `/${n}`, Image: imageId(image), State: { Status: 'running', Running: true } }])) };
+  // Without the name of an image in the simulation, only `nova_libvirt` is asked for.
+  const image = (n: string) => imageId(containers[n]!.image ?? 'nova-libvirt', containers[n]!.rebuilt);
+  return { changed: false, containers: Object.fromEntries(found.map((n) => [n, { Name: `/${n}`, Image: image(n), State: { Status: 'running', Running: true } }])) };
 }
 
 // ---------------------------------------------------------------- the rest
@@ -376,7 +381,7 @@ const MODULES: Record<string, (call: Call) => Answer> = {
   kolla_container_facts: containerFacts,
   kolla_toolbox: toolbox,
   command,
-  docker_image_info: ({ args }) => ({ changed: false, images: [{ Id: imageId(args.name) }] }),
+  docker_image_info: ({ args, deployment, host }) => ({ changed: false, images: [{ Id: imageId(shortName(args.name), deployment.hosts[host.name]!.rebuilt.includes(shortName(args.name))) }] }),
   modprobe: (call) => once(call, ['modprobe', call.host.name, call.args.name]),
   sysctl: (call) => once(call, ['sysctl', call.host.name, call.args.name, call.args.value]),
   systemd: (call) => (call.args.masked && !call.args.state ? once(call, ['masked', call.host.name, call.args.name]) : unit(call)),

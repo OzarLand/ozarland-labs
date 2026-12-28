@@ -43,8 +43,8 @@
           "drops_flows": { "type": "boolean", "description": "drop_flows_on_start is True: its Open vSwitch agent cuts the network of its VMs when it starts." },
           "disabled": { "type": "string", "description": "Takes the host out of the scheduler, for this reason." },
           "fault": {
-            "enum": ["agent-stopped", "agent-cut-off", "agent-restarted", "no-power", "rebooted", "switch-stopped", "network-agent-stopped"],
-            "description": "nova-compute was stopped, or lost RabbitMQ, or was restarted, or the machine lost its power, or was restarted with its VMs, or ovs-vswitchd or its Neutron agent was stopped, a while ago."
+            "enum": ["agent-stopped", "agent-cut-off", "agent-restarted", "no-power", "rebooted", "switch-stopped", "network-agent-stopped", "file-changed"],
+            "description": "nova-compute was stopped, or lost RabbitMQ, or was restarted, or the machine lost its power, or was restarted with its VMs, or ovs-vswitchd or its Neutron agent was stopped, or nova-compute started again with the file that someone changed, a while ago."
           }
         }
       }
@@ -61,7 +61,8 @@
           "name": { "$ref": "#/definitions/name" },
           "vcpus": { "$ref": "#/definitions/size" },
           "ram_mb": { "$ref": "#/definitions/size" },
-          "disk_gb": { "$ref": "#/definitions/size" }
+          "disk_gb": { "$ref": "#/definitions/size" },
+          "fault": { "enum": ["agent-stopped"], "description": "nova-scheduler was stopped, a while ago." }
         }
       }
     },
@@ -87,6 +88,18 @@
         "commands": { "type": "array", "items": { "enum": ["bootstrap-servers", "prechecks", "pull", "deploy", "reconfigure", "post-deploy"] }, "description": "What kolla-ansible can do to empty servers." },
         "prepared": { "type": "boolean", "description": "bootstrap-servers has run: Docker is there." },
         "deployed": { "type": "boolean", "description": "The cloud is there: deploy has run, and nobody opened it yet." },
+        "in_service": { "type": "boolean", "description": "People use it: post-deploy has run too, and the account of the administrator is loaded." },
+        "new_builds": { "type": "array", "items": { "$ref": "#/definitions/name" }, "description": "Images with a new build in the registry, under the same tag." },
+        "edited": {
+          "type": "array",
+          "description": "Files that someone changed on a server, under /etc/kolla.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["host", "file", "from", "to"],
+            "properties": { "host": { "$ref": "#/definitions/name" }, "file": { "type": "string" }, "from": { "type": "string" }, "to": { "type": "string" } }
+          }
+        },
         "clock_stopped": { "type": "array", "items": { "$ref": "#/definitions/name" }, "description": "Servers whose clock nobody keeps right." },
         "strangers": { "type": "array", "items": { "type": "string" }, "description": "Addresses that a forgotten machine has." },
         "other_interfaces": {
@@ -96,7 +109,7 @@
         },
         "empty_passwords": { "type": "boolean", "description": "Someone removed the passwords." },
         "globals": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Values of globals.yml, when the configuration is ready." },
-        "files": { "type": "object", "description": "Other files, by their name in the home folder.", "additionalProperties": { "type": "string" } }
+        "files": { "type": "object", "description": "Other files, by their name in the home folder, or by their full path.", "additionalProperties": { "type": "string" } }
       }
     },
     "outside": {

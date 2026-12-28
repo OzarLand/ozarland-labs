@@ -8,6 +8,7 @@ import type { Metafile } from 'esbuild';
 import { homeBody, labBody, layout, pathBody } from '../src/web/page.ts';
 import { ROOT, readLabs, readPaths } from './content.ts';
 import type { Lab } from './content.ts';
+import { DAILY } from '../src/engine/deployed.ts';
 import { kollaStart } from './kolla-start.ts';
 
 const SITE = path.join(ROOT, 'site');
@@ -147,7 +148,7 @@ for (const lab of labs) {
     program,
     commands: {
       openstack: commands,
-      ...(tools === 'none' ? {} : { 'kolla-ansible': empty ? ['install-deps', ...(lab.cloud.deploy_host?.commands ?? [])] : ['deploy', 'genconfig', 'reconfigure'], ansible: [], 'ansible-inventory': [], 'kolla-genpwd': [] }),
+      ...(tools === 'none' ? {} : { 'kolla-ansible': empty ? ['install-deps', ...(lab.cloud.deploy_host?.in_service ? DAILY : (lab.cloud.deploy_host?.commands ?? []))] : ['deploy', 'genconfig', 'reconfigure'], ansible: [], 'ansible-inventory': [], 'kolla-genpwd': [] }),
       ...(tools === 'venv' ? { pip: ['install'], python3: ['-m venv'], deactivate: [] } : {}),
     },
     kolla,

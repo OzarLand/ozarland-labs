@@ -2,6 +2,7 @@
 import { md5 } from 'js-md5';
 import type { CloudState, Deployment, Host } from './types.ts';
 
+export const HOME = '/home/learner';
 export const ETC = '/etc/kolla';
 /** Where the learner puts settings for Kolla-Ansible to add (`node_custom_config`). */
 export const SOURCES = `${ETC}/config`;
@@ -13,16 +14,21 @@ export const newDeployment = (hosts: string[], over: Partial<Pick<Deployment, 't
   commands: ['genconfig', 'reconfigure', 'deploy'],
   passed: [],
   strangers: [],
+  in_service: false,
+  new_builds: [],
   interfaces: ['eth0', 'eth1'],
   ...over,
   texts: {},
-  hosts: Object.fromEntries(hosts.map((name) => [name, { bare: false, reached: false, docker: true, packages: [], clock: 'running', images: [], volumes: [], files: {}, folders: [], containers: {} }])),
+  hosts: Object.fromEntries(hosts.map((name) => [name, { bare: false, reached: false, docker: true, packages: [], clock: 'running', images: [], rebuilt: [], volumes: [], files: {}, folders: [], containers: {} }])),
   created: [],
   cells: [],
 });
 
 /** The learner deploys this cloud with Kolla-Ansible, from empty servers. Everything in it is then to make. */
 export const isDeployed = (state: CloudState) => Object.values(state.deployment?.hosts ?? {}).some((h) => h.bare);
+
+/** The main agent of a host and its helpers have a life of their own there (`hosts.ts`). A container is otherwise there or not. */
+export const hasAgents = (d: Deployment, host: string) => d.in_service || !d.hosts[host]!.bare;
 
 /** A server where nothing was done yet: an Ubuntu 24.04. */
 export function emptyHost(d: Deployment, name: string): void {
@@ -32,6 +38,9 @@ export function emptyHost(d: Deployment, name: string): void {
   // It keeps `pip` away from the packages of the system.
   writeFile(d, name, '/usr/lib/python3.12/EXTERNALLY-MANAGED', '[externally-managed]\n');
 }
+
+/** What the simulation knows of the life of a cloud in service. */
+export const DAILY = ['prechecks', 'pull', 'genconfig', 'reconfigure', 'deploy', 'deploy-containers', 'check', 'bootstrap-servers', 'post-deploy'];
 
 export const TIME_SERVICE = 'systemd-timesyncd';
 
@@ -120,8 +129,8 @@ export function setting(text: string, section: string, name: string): string | u
 const NOVA_CONF = '/etc/nova/nova.conf';
 export const RESERVED = 'reserved_host_memory_mb';
 
-/** The text of `nova.conf` that `nova-compute` runs with. */
-export const runningNova = (d: Deployment, host: string): string => textOf(d, d.hosts[host]?.containers.nova_compute?.loaded[NOVA_CONF]) ?? '';
+/** The text of `nova.conf` that a container of Nova runs with. */
+export const runningNova = (d: Deployment, host: string, container = 'nova_compute'): string => textOf(d, d.hosts[host]?.containers[container]?.loaded[NOVA_CONF]) ?? '';
 
 /**
  * A setting that the files of the deploy host give to `nova-compute` on a host. The last file counts most, as in the task

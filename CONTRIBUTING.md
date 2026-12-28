@@ -65,6 +65,10 @@ the real `kolla-ansible`. The build deploys Nova once on the hosts of the lab, a
 `kolla_ansible: venv` lets the learner install it, `active` finds it installed; `inventory` and `configuration` are absent,
 the examples, or ready. `clouds/three-servers.yaml` is the start of the path about Kolla-Ansible.
 
+`clouds/island.yaml` is the same cloud in use, with VMs: `in_service` runs `deploy` and `post-deploy`, and all the labs on
+this cloud share the result. A lab then adds what happened since: `files` that wait on the deploy host, a file `edited` on a
+server, `new_builds` in the registry, the `fault` of a host.
+
 A file of `paths/` puts labs in an order. They leave the lists of the home page, and the path gets its own page. A step
 without `lab` is one to come.
 

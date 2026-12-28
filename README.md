@@ -42,7 +42,10 @@ after the other. These are written; the rest is on the way.
 | 6. [The checks say no](labs/kolla-prechecks/) | `prechecks` refuses to go on: find why, and repair it. One of four faults |
 | 7. [Deploy the cloud](labs/kolla-deploy/) | The whole cloud with one command, and the order that holds it together |
 | 8. [Open the cloud](labs/kolla-open/) | The account of the administrator, a first image and network, and a VM that answers from outside |
+| 9. [The morning tour](labs/kolla-morning/) | Four looks at a cloud in use, and one sick container. One of two faults |
 | 10. [Change one setting of Nova](labs/kolla-setting/) | Write one setting, bring it to the hosts, check what restarted |
+| 11. [Who restarts?](labs/kolla-restarts/) | A setting for one service only, with a prediction and a proof |
+| 13. [Update one image](labs/kolla-image/) | What `pull` and `deploy` do with a new build under the same tag |
 
 ## How it works
 
@@ -80,9 +83,11 @@ page ── terminal ── simulated bash ──┐
 
 - `kolla-ansible` is the real one, 22.2.0, with ansible-core: its playbooks, roles and templates run in the page. The
   hosts behind it are simulated. On empty servers it can run `bootstrap-servers`, `prechecks`, `pull`, `deploy` and
-  `post-deploy`, in full: the files are the real ones, and a container is only a name that is there or not. On a cloud that is in use, the
-  hosts only know Nova, with `genconfig`, `reconfigure` and `deploy`, always with `-t nova`.
-  Of the settings that you write, only `reserved_host_memory_mb` changes how the cloud works; a run writes the others in
+  `post-deploy`, in full: the files are the real ones, and a container is only a name that is there or not. On the cloud of
+  the island, in use, `genconfig`, `reconfigure`, `deploy-containers` and `check` run in full too. There, only `nova_scheduler`,
+  `nova_compute`, libvirt, Open vSwitch, its agent and the metadata agent can stop, start, or fall sick. In the lab "Change one setting of
+  Nova", the hosts only know Nova, always with `-t nova`.
+  Of the settings that you write, only `reserved_host_memory_mb` and the `debug` of `nova-scheduler` change how the cloud works; a run writes the others in
   the files, and that is all. `ansible`, `ansible-inventory` and `kolla-genpwd` are real too, with shorter SSH keys.
   `pip`, `python3 -m venv` and the download of the collections are imitated, and the files they leave are the real ones. The result and
   the times have not been compared with a run on real hosts.

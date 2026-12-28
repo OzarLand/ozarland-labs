@@ -358,7 +358,7 @@ export interface JournalLine {
 
 export interface LogLine {
   at: number;
-  level: 'INFO' | 'WARNING' | 'ERROR';
+  level: 'DEBUG' | 'INFO' | 'WARNING' | 'ERROR';
   logger: string;
   /** Between square brackets: the request, or `-`. */
   context: string;
@@ -439,6 +439,10 @@ export interface Deployment {
   passed: string[];
   /** Addresses of the network of the servers that a forgotten machine has. */
   strangers: string[];
+  /** The cloud works, with its VMs: the main agents live and die as in the other labs. */
+  in_service: boolean;
+  /** The images that have a new build in the registry, by the last part of their name. */
+  new_builds: string[];
   /** The two network interfaces of each host: the first has its address, the second has none. */
   interfaces: [string, string];
   /** The texts of the files, by their MD5: many hosts have the same ones. */
@@ -464,6 +468,8 @@ export interface DeployedHost {
   clock: 'running' | 'stopped';
   /** What Docker keeps: the images that it has, and its volumes. */
   images: string[];
+  /** Those whose new build is there. */
+  rebuilt: string[];
   volumes: string[];
   /** Its network interfaces, when they do not have the names of the others. */
   interfaces?: [string, string];
@@ -476,12 +482,16 @@ export interface DeployedContainer {
   /** The last part of the name of its image, and whether Docker checks its health. Only for a first deployment. */
   image?: string;
   checked?: boolean;
+  /** It runs the new build of its image. */
+  rebuilt?: boolean;
   /** Where its files are on the host, when its name does not say it. */
   folder?: string;
   /** Its image, volumes and options. When they change, Kolla-Ansible makes a new container. */
   params: string;
   /** The files that it copied at its last start, by their path inside. */
   loaded: Record<string, string>;
+  /** When Docker made it, when that was after the start of the lab. */
+  created_at?: number;
   /** Its last start, when that was after the start of the lab. */
   started_at: number | null;
 }

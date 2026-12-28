@@ -6,6 +6,8 @@ import type { CloudDescription } from '../../src/engine/build.ts';
 import { Cloud } from '../../src/engine/cloud.ts';
 import { TIME_SERVICE, editFiles, emptyHost, loadFiles, newDeployment, runningNova, setting, textOf, wantedForCompute, writeFile } from '../../src/engine/deployed.ts';
 import { operate } from '../../src/engine/hosts.ts';
+import { imageId } from '../../src/engine/containers.ts';
+import { healthOf } from '../../src/engine/health.ts';
 import { CIRROS } from '../../src/engine/image.ts';
 import { reach } from '../../src/engine/path.ts';
 import { refuse as refuseOf, runModule } from '../../src/engine/kolla.ts';
@@ -192,5 +194,63 @@ describe('a cloud that the learner deployed', () => {
     expect(reach(cloud.state, '203.0.113.100', 'icmp', undefined, NOW)).toBe('lost');
     // The only address of the range is taken.
     expect(ask('POST', '9696/v2.0/floatingips', { floatingip: { floating_network_id: id } }).status).toBe(409);
+  });
+});
+
+describe('a cloud in service', () => {
+  const island = parse(readFileSync(new URL('../../clouds/island.yaml', import.meta.url), 'utf8')) as CloudDescription;
+  const NOVA_CONF = (address: string) => `[DEFAULT]\ntransport_url = rabbit://openstack:lab@${address}:5672//\n`;
+  const start = () => {
+    const d = newDeployment(['control-1', 'compute-1', 'compute-2']);
+    for (const name of Object.keys(d.hosts)) emptyHost(d, name);
+    for (const [host, container] of [['control-1', 'nova_scheduler'], ['compute-1', 'nova_compute'], ['compute-2', 'nova_compute']] as const) {
+      const folder = `/etc/kolla/${container.replace('_', '-')}`;
+      writeFile(d, host, `${folder}/config.json`, CONFIG);
+      writeFile(d, host, `${folder}/nova.conf`, NOVA_CONF('192.0.2.13'));
+      d.hosts[host]!.containers[container] = { image: container.replace('_', '-'), params: '', loaded: { '/etc/nova/nova.conf': d.hosts[host]!.files[`${folder}/nova.conf`]! }, started_at: null };
+    }
+    d.hosts['control-1']!.containers.rabbitmq = { params: '', loaded: {}, started_at: null };
+    return { deployment: d, files: {} };
+  };
+  const make = (changes: Record<string, unknown>) => {
+    let now = NOW;
+    cloud = new Cloud(buildCloud(changeCloud(island, changes), NOW, start()), () => now);
+    return { later: (seconds: number) => (now += seconds * 1000) };
+  };
+  const host = (name: string) => cloud.state.hosts.find((h) => h.name === name)!;
+  const health = (name: string) => healthOf(cloud.state, host(name), 'nova_compute', true, cloud.now()).health;
+
+  it('cuts nova-compute from a RabbitMQ that is not there, until its file is right', () => {
+    const { later } = make({
+      hosts: [{ name: 'compute-2', fault: 'file-changed' }],
+      deploy_host: { edited: [{ host: 'compute-2', file: 'nova-compute/nova.conf', from: '192.0.2.13', to: '192.0.2.31' }] },
+    });
+    expect([health('compute-1'), health('compute-2')]).toEqual(['healthy', 'unhealthy']);
+    expect(host('compute-2').log.at(-1)!.text).toContain('AMQP server on 192.0.2.31:5672 is unreachable');
+    operate(cloud, 'compute-2', 'unit-restart');
+    later(60);
+    expect(health('compute-2')).toBe('unhealthy');
+    writeFile(deployment(), 'compute-2', '/etc/kolla/nova-compute/nova.conf', NOVA_CONF('192.0.2.13'));
+    operate(cloud, 'compute-2', 'unit-restart');
+    later(60);
+    expect(health('compute-2')).toBe('healthy');
+  });
+
+  it('brings a new build with "pull" only, and makes a new container for it', () => {
+    make({ deploy_host: { new_builds: ['nova-compute'] } });
+    const image = 'quay.io/openstack.kolla/nova-compute:2026.1-ubuntu-noble';
+    const place = deployment().hosts['compute-1']!;
+    place.images.push(image);
+    const container = (args: Record<string, unknown>) => runModule(cloud, 'compute-1', 'kolla_container', { image, name: 'nova_compute', ...args }, undefined, false);
+    const differs = () => container({ action: 'compare_container' });
+    place.containers.nova_compute!.params = 'none';
+    container({ action: 'recreate_or_restart_container' });
+    expect(differs()).toMatchObject({ changed: false });
+    expect(container({ action: 'pull_image' })).toMatchObject({ changed: true });
+    expect(container({ action: 'pull_image' })).toMatchObject({ changed: false });
+    expect(differs()).toMatchObject({ changed: true });
+    container({ action: 'recreate_or_restart_container' });
+    expect(place.containers.nova_compute).toMatchObject({ rebuilt: true, created_at: expect.any(Number) });
+    expect(imageId('nova-compute')).not.toBe(imageId('nova-compute', true));
   });
 });

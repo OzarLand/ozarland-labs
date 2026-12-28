@@ -1,5 +1,15 @@
 /** The containers that Kolla-Ansible 22.2.0 leaves on a host, with its default services. */
+import { md5 } from 'js-md5';
 import type { Host } from './types.ts';
+
+/** The last part of the name of an image, without its tag. */
+export const shortName = (image: string) => /([^/:]+)(?::[^/:]+)?$/.exec(image)?.[1] ?? image;
+
+/** Two builds of an image have the same name and the same tag, and only this tells one from the other. */
+export function imageId(name: string, rebuilt = false): string {
+  const seed = `quay.io/openstack.kolla/${name}:2026.1-ubuntu-noble${rebuilt ? ' rebuilt' : ''}`;
+  return `sha256:${md5(seed)}${md5(`${seed} `)}`;
+}
 
 /** `checked`: Docker asks it for its health. */
 export type Known = [name: string, image: string, checked: boolean];

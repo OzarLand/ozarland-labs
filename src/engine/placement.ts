@@ -108,7 +108,7 @@ export function usedOn(state: CloudState, host: Host) {
 }
 
 /** Placement proposes it: it has room, and it is not disabled. */
-const proposed = (state: CloudState, wanted: Flavor, host: Host) => host.enabled && !lacks(state, host, resourcesOf(wanted));
+export const proposed = (state: CloudState, wanted: Flavor, host: Host) => host.enabled && !lacks(state, host, resourcesOf(wanted));
 
 /** The enabled host with the most free memory among those that are usable and have room for the flavor. */
 export function chooseHost(state: CloudState, wanted: Flavor, usable: (host: Host) => boolean): Host | null {

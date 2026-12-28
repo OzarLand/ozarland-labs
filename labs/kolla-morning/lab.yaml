@@ -1,0 +1,143 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 29
+title: The morning tour
+summary: Four looks at the cloud, each morning, in the same order. Today one container is sick. Name it, read why, and repair it.
+level: intermediate
+minutes: 20
+releases: ["2026.1"]
+cloud: island
+
+objectives:
+  - id: healthy
+    text: "Every container of the three servers runs, and none is `unhealthy`. Every service of Nova is `up`."
+    check:
+      - { resource: host, name: control-1, where: { sick: "", service: up } }
+      - { resource: host, name: compute-1, where: { sick: "", service: up } }
+      - { resource: host, name: compute-2, where: { sick: "", service: up } }
+    hints:
+      - "`openstack compute service list`: which service is `down`, and on which server? Its container has the same name, with `_` in place of `-`."
+      - "Go to that server. `docker ps` shows only the containers that run: add `-a` to see the others, `ssh control-1 docker ps -a`. Read the column `STATUS`."
+      - "Read before you repair. `ssh compute-2 tail /var/log/kolla/nova/nova-compute.log` is the log of `nova-compute`. On `control-1`, read `nova-scheduler.log` in the same folder, and `systemctl status kolla-nova_scheduler-container.service`."
+      - "A container that is only stopped: start its unit, `ssh control-1 systemctl start kolla-nova_scheduler-container.service`. A container that runs with a wrong file: Kolla-Ansible writes the right one again, `kolla-ansible reconfigure -i multinode -t nova`. Then wait half a minute, and look again."
+
+  - id: check
+    text: "Another morning, `kolla-ansible check -i multinode` finds no error. What do you know?"
+    question:
+      choices:
+        - text: "That every container is there and runs. Not that it does its work"
+          correct: true
+          why: "In Kolla-Ansible 22.2.0, `check` finds the containers that are missing or stopped. It has a task for those that are `unhealthy`, but this task finds nothing: it looks for the health in the wrong place. A later version repairs it."
+        - text: "That the whole cloud works"
+          why: "A container can run and do nothing useful, for example when it cannot reach RabbitMQ. `check` does not see it. `openstack compute service list` and `docker ps` do."
+        - text: "That nobody changed a file on the servers"
+          why: "`check` does not compare the files. The command that shows them is `genconfig`: a file that it says `changed` was not the right one."
+      shown_by: "kolla-ansible check -i multinode 2>/dev/null | tail -5; ssh compute-2 docker ps --filter name=nova_compute"
+      shows: "(unhealthy)"
+    hints:
+      - "Run it now, whatever is sick: `kolla-ansible check -i multinode > check.txt`, then `tail check.txt`. Compare what it says with what `docker ps` says."
+
+  - id: quiet
+    text: "Nothing restarts on `compute-1`: it is well."
+    keep: true
+    check: { resource: host, name: compute-1, where: { touched: "" } }
+    hints:
+      - "A restart cannot be undone. Use \"Start over\", and find the sick container before you touch anything."
+
+  - id: shop
+    text: "`shop` answers all the time."
+    keep: true
+    check: { resource: server, name: shop, where: { status: ACTIVE, interrupted: false, reachable: icmp } }
+    hints: []
+
+causes:
+  - id: file
+    label: Someone had changed a file on compute-2
+    changes:
+      hosts:
+        - { name: compute-2, fault: file-changed }
+      deploy_host:
+        edited:
+          - { host: compute-2, file: nova-compute/nova.conf, from: "@192.0.2.13:5672", to: "@192.0.2.31:5672" }
+    explain: |
+      1. `openstack compute service list` showed `nova-compute` on `compute-2`, `down`.
+      2. `ssh compute-2 docker ps` showed `nova_compute`: it ran, but `(unhealthy)`. For this container, the health check asks one
+         thing: is it connected to RabbitMQ?
+      3. Its log said `AMQP server on 192.0.2.31:5672 is unreachable`. RabbitMQ is on `control-1`, and `ping -c 1 control-1` gives
+         another address: `192.0.2.13`.
+      4. The address was wrong in `/etc/kolla/nova-compute/nova.conf`, on `compute-2` only. `kolla-ansible reconfigure -i multinode
+         -t nova` wrote the right file again, and restarted this container alone.
+
+      A restart without reading changed nothing: the container copied the same wrong file again. And `kolla-ansible check` said that
+      all was well.
+
+      **The lesson:** a container that runs is not a service that works. And the files of the servers belong to Kolla-Ansible:
+      a change made there by hand is a fault that waits.
+    solution:
+      - openstack compute service list
+      - openstack network agent list
+      - ssh compute-2 docker ps
+      - ssh compute-2 tail -4 /var/log/kolla/nova/nova-compute.log
+      - ssh compute-2 grep transport_url /etc/kolla/nova-compute/nova.conf
+      - ssh compute-1 grep transport_url /etc/kolla/nova-compute/nova.conf
+      - kolla-ansible reconfigure -i multinode -t nova > run.txt
+      - grep -A3 HANDLER run.txt
+      - sleep 40
+      - openstack compute service list
+      - ssh compute-2 docker ps
+
+  - id: stopped
+    label: A container of control-1 was stopped
+    changes:
+      control_hosts:
+        - { name: control-1, fault: agent-stopped }
+    explain: |
+      1. `openstack compute service list` showed `nova-scheduler` on `control-1`, `down`.
+      2. `ssh control-1 docker ps` did not show `nova_scheduler` at all. With `-a`, it was there: `Exited`.
+      3. Its log held no error. `systemctl status kolla-nova_scheduler-container.service` said `Stopped`: someone had stopped it, and had
+         forgotten to start it again.
+      4. `systemctl start` on its unit was enough. `kolla-ansible deploy-containers -i multinode -t nova` does it too, from the deploy host.
+
+      The VMs ran, and the shop sold. But no new VM could start: nobody chose a server for it. This is why you take the tour before
+      someone calls.
+
+      **The lesson:** `docker ps` hides what is stopped. Add `-a`, or count: `control-1` has 32 containers.
+    solution:
+      - openstack compute service list
+      - openstack network agent list
+      - ssh control-1 docker ps
+      - ssh control-1 docker ps -a --filter name=nova
+      - ssh control-1 tail -4 /var/log/kolla/nova/nova-scheduler.log
+      - kolla-ansible check -i multinode > check.txt || grep -A9 ERROR check.txt
+      - ssh control-1 systemctl status kolla-nova_scheduler-container.service || echo "stopped"
+      - ssh control-1 systemctl start kolla-nova_scheduler-container.service
+      - sleep 40
+      - openstack compute service list
+      - ssh control-1 docker ps --filter name=nova
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: the container restarts, and nobody read its log
+    cause: file
+    commands:
+      - ssh compute-2 docker restart nova_compute
+      - sleep 40
+    open: [healthy, check]
+  - name: only the containers that are there start again
+    cause: file
+    commands:
+      - kolla-ansible deploy-containers -i multinode -t nova
+      - sleep 40
+    open: [healthy, check]
+  - name: a healthy server is restarted
+    cause: stopped
+    commands:
+      - ssh compute-1 docker restart nova_compute
+      - ssh control-1 systemctl start kolla-nova_scheduler-container.service
+      - sleep 40
+    open: [check, quiet]
+
+learn_more:
+  - { title: "Docker, systemd and the containers of Kolla", url: "https://docs.openstack.org/kolla-ansible/2026.1/user/operating-kolla.html" }
+  - { title: "A service is down: where to look", url: "https://docs.openstack.org/kolla-ansible/2026.1/user/troubleshooting.html" }

@@ -1,7 +1,7 @@
 /** Turns the short description of a cloud (`clouds/*.yaml`) into the full state the engine plays. */
 import { fingerprint } from './compute.ts';
 import { addDhcpPorts } from './dhcp.ts';
-import { ETC } from './deployed.ts';
+import { DAILY, ETC, HOME, textOf, writeFile } from './deployed.ts';
 import { FAULT_AGE, newMachine, prepareHost, settleHosts, writeBindingFailure, writeLog } from './hosts.ts';
 import type { HostFault } from './hosts.ts';
 import { stableHex, stableId, stableMac } from './ids.ts';
@@ -34,6 +34,12 @@ export interface DeployHost {
   prepared?: boolean;
   /** The cloud is there: `deploy` ran. */
   deployed?: boolean;
+  /** People use the cloud: `post-deploy` ran too, and the account of the administrator is loaded. */
+  in_service?: boolean;
+  /** Images with a new build in the registry, such as `glance-api`. */
+  new_builds?: string[];
+  /** A file that someone changed on a server: a text, and what is in its place. */
+  edited?: { host: string; file: string; from: string; to: string }[];
   /** Servers whose clock nobody keeps right. */
   clock_stopped?: string[];
   /** Addresses that a forgotten machine has. */
@@ -44,7 +50,7 @@ export interface DeployHost {
   empty_passwords?: boolean;
   /** Lines to put in place of those with the same name in `globals.yml`. */
   globals?: Record<string, string>;
-  /** Other files, by their name in the home folder. */
+  /** Other files, by their name in the home folder, or by their full path. */
   files?: Record<string, string>;
 }
 
@@ -175,7 +181,14 @@ export interface KollaStart {
 /** `now` is the time of the learner: what happened to a host happened a while before. */
 /** The deployment of the lab, and what went wrong with its servers since. */
 function deploymentOf({ deploy_host: d = {} }: CloudDescription, { deployment }: KollaStart): Deployment {
-  const result: Deployment = { ...structuredClone(deployment), strangers: d.strangers ?? [] };
+  const result: Deployment = { ...structuredClone(deployment), strangers: d.strangers ?? [], in_service: d.in_service ?? false, new_builds: d.new_builds ?? [] };
+  if (d.in_service) result.commands = d.commands ?? DAILY;
+  for (const { host, file, from, to } of d.edited ?? []) {
+    const path = `${ETC}/${file}`;
+    const text = textOf(result, result.hosts[host]!.files[path]);
+    if (!text?.includes(from)) throw new Error(`${path} on ${host} does not hold "${from}".`);
+    writeFile(result, host, path, text.replaceAll(from, to));
+  }
   for (const name of d.clock_stopped ?? []) result.hosts[name]!.clock = 'stopped';
   for (const [name, cards] of Object.entries(d.other_interfaces ?? {})) result.hosts[name]!.interfaces = cards;
   return result;
@@ -185,6 +198,8 @@ function deploymentOf({ deploy_host: d = {} }: CloudDescription, { deployment }:
 export function filesOf({ deploy_host }: CloudDescription, kolla?: KollaStart): Record<string, string> {
   const path = `${ETC}/passwords.yml`;
   const files = { ...kolla?.files };
+  // A colleague left them there after the last run.
+  if (deploy_host?.in_service) for (const [name, text] of Object.entries(deploy_host.files ?? {})) files[name.startsWith('/') ? name : `${HOME}/${name}`] = text;
   if (deploy_host?.empty_passwords) files[path] = files[path]!.replace(/^(\w+: *)\S.*$/gm, (_, name: string) => name.trimEnd());
   return files;
 }
@@ -232,7 +247,8 @@ export function buildCloud(d: CloudDescription, now = Date.now(), kolla?: KollaS
       name: n.name,
       external: n.external ?? false,
       shared: false,
-      mtu: n.external ? 1500 : 1442,
+      mtu: n.external ? 1500 : fresh ? 1450 : 1442,
+      ...(fresh && n.external ? { physical_network: 'physnet1' } : {}),
       project_id: owner(n.external),
       created_at,
       description: '',
