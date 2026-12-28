@@ -1,6 +1,6 @@
 /** `docker`, `systemctl`, `journalctl` and `virsh` on a host of the cloud, as Kolla-Ansible leaves it. */
 import { dhcpNetworks } from '../engine/dhcp.ts';
-import { LIBVIRT, METADATA_AGENT, OVS_AGENT, OVS_SWITCH, agentOf, agentReady, agentRuns, domains, helperReady, helperRuns, hostAddress, instanceName, stopTime, unitOf } from '../engine/hosts.ts';
+import { LIBVIRT, OVS_AGENT, agentOf, agentReady, agentRuns, domains, helperReady, helperRuns, hostAddress, instanceName, stopTime, unitOf } from '../engine/hosts.ts';
 import type { HostAction } from '../engine/hosts.ts';
 import type { CloudState, Host, JournalLine, LogLine } from '../engine/types.ts';
 import { fail, out } from './network-tools.ts';
@@ -345,7 +345,7 @@ export async function systemctl(args: string[], m: Machine): Promise<ToolResult>
       text += `${lines.join('\n')}\n${last.length ? '\n' : ''}${last.map((l) => `${journalText(host, l)}\n`).join('')}`;
       if (word !== 'active') code = 3;
     } else {
-      if (!isAgent && (!helper || (command === 'stop' && name !== METADATA_AGENT && name !== OVS_SWITCH))) return absent(`systemctl ${command} ${unit}`);
+      if (!isAgent && (!helper || (command === 'stop' && name === LIBVIRT))) return absent(`systemctl ${command} ${unit}`);
       await m.act(`unit-${command as 'start' | 'stop' | 'restart'}`, isAgent ? undefined : name);
       // It gives the prompt back when the work is over.
       if (helper && command === 'restart' && active && !args.includes('--no-block')) await m.wait(Math.ceil(stopTime(name) / 1000));

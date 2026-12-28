@@ -128,6 +128,8 @@ export type VmState = 'building' | 'active' | 'stopped' | 'error' | 'resized';
 export interface Task {
   name: 'create' | 'delete' | 'start' | 'stop' | 'reboot' | 'evacuate' | 'live-migrate' | 'migrate' | 'confirm' | 'revert';
   step: 'schedule' | 'plug' | 'finish';
+  /** Hosts that failed to build this VM. */
+  tried?: string[];
   started_at: number;
   next_at: number;
   /** A hard reboot builds the VM again. */

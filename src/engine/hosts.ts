@@ -23,7 +23,7 @@ export type HostAction =
   | 'reboot';
 
 /** The fault a lab puts on a host. */
-export type HostFault = 'agent-stopped' | 'agent-cut-off' | 'agent-restarted' | 'no-power' | 'metadata-stopped' | 'switch-stopped' | 'rebooted';
+export type HostFault = 'agent-stopped' | 'agent-cut-off' | 'agent-restarted' | 'no-power' | 'metadata-stopped' | 'switch-stopped' | 'network-agent-stopped' | 'rebooted';
 
 /** The agent of a host that a lab can break, and where it writes. */
 const AGENTS = {
@@ -102,6 +102,23 @@ export const helperReady = (host: Host, name: string, now: number) => isUp(host,
 export const helperRuns = ({ started_at, stops_at }: Helper, now: number) =>
   (stops_at !== null && now < stops_at) || (started_at !== null && started_at <= now);
 
+/** `agent_down_time`, in Neutron. */
+export const AGENT_DOWN_AFTER = 75 * SECOND;
+/** `vif_plugging_timeout`, in Nova. */
+const PLUG_TIMEOUT = 300 * SECOND;
+
+/** The last report of the Open vSwitch agent. It says nothing while there is no switch to look after. */
+export function ovsReport(host: Host, now: number): number {
+  const silent = [OVS_AGENT, OVS_SWITCH].map((name) => host.helpers[name]).filter((h) => h && !helperRuns(h, now));
+  return Math.min(now, ...silent.map((h) => h!.stopped_at ?? now));
+}
+
+/** Neutron accepts to plug a VM on this host. */
+export const bindsPorts = (host: Host, now: number) => now - ovsReport(host, now) <= AGENT_DOWN_AFTER;
+/** From when the Open vSwitch agent plugs the VMs of this host. */
+const plugsFrom = (host: Host) => (host.role === 'compute' ? Math.max(helperReadyAt(host, OVS_AGENT), helperReadyAt(host, OVS_SWITCH)) : 0);
+export const plugsNow = (host: Host, now: number) => isUp(host, now) && plugsFrom(host) <= now;
+
 /** The network of the VMs of this host works: Open vSwitch has their flows. */
 export function wired(state: CloudState, server: Server, now: number): boolean {
   const host = state.hosts.find((h) => h.name === server.host);
@@ -130,6 +147,11 @@ export function dueAt(state: CloudState, server: Server): number {
   // The scheduler works on the control plane.
   if (!host || task.step === 'schedule') return task.next_at;
   // Nova asks libvirt, and waits for the Open vSwitch agent to plug a VM that starts.
+  if (task.name === 'create') {
+    // Nova builds the VM once Neutron says that it is plugged, and gives up after five minutes.
+    const from = Math.max(task.next_at, readyAt(host) ?? Infinity, helperReadyAt(host, LIBVIRT));
+    return task.step === 'finish' ? Math.max(from, Math.min(plugsFrom(host), task.started_at + PLUG_TIMEOUT)) : from;
+  }
   const plugs = task.name !== 'delete' && task.name !== 'stop';
   // A soft reboot leaves the VM plugged.
   const soft = task.name === 'reboot' && !task.hard;
@@ -161,6 +183,13 @@ export const runsOn = (state: CloudState, host: Host, id: string) =>
 
 export const writeLog = (host: Host, at: number, level: LogLine['level'], logger: string, text: string, context = '-') =>
   host.log.push({ at, level, logger, context, text });
+
+/** Neutron refused the port of a new VM on this host (`_build_and_run_instance`). */
+export function writeBindingFailure(host: Host, server_id: string, port_id: string, at: number): void {
+  const reason = `nova.exception.PortBindingFailed: Binding failed for port ${port_id}, please check neutron logs for more information.`;
+  const context = `None req-${stableId(`${server_id} ${host.name} build`)}`;
+  writeLog(host, at, 'ERROR', 'nova.compute.manager', `[instance: ${server_id}] Failed to build and run instance: ${reason}`, context);
+}
 
 /** The context of a periodic task: a request that nobody asked for. */
 const periodic = (host: Host, seed: string) => `None req-${stableId(`${host.name} ${seed}`)} - - - - - -`;
@@ -271,6 +300,8 @@ export function prepareHost(state: CloudState, host: Host, now: number, fault?: 
       return operateHelper(host, METADATA_AGENT, 'unit-stop', since);
     case 'switch-stopped':
       return operateHelper(host, OVS_SWITCH, 'unit-stop', since);
+    case 'network-agent-stopped':
+      return operateHelper(host, OVS_AGENT, 'unit-stop', since);
     case 'rebooted':
       cutPower(state, host, since);
       return powerOn(host, since);

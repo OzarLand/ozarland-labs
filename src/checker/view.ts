@@ -1,5 +1,5 @@
 /** A simple picture of the cloud, with names instead of identifiers. The checks and the map of the page read it. */
-import { domains, helperRuns, serviceUp } from '../engine/hosts.ts';
+import { domains, helperRuns, plugsNow, serviceUp } from '../engine/hosts.ts';
 import type { CloudState, Port } from '../engine/types.ts';
 import { serverStatus } from '../engine/compute.ts';
 import { interfacesOf } from '../engine/network.ts';
@@ -54,6 +54,8 @@ export interface CloudView {
     restarted: string[];
     /** The VMs that its hypervisor has, whatever Nova says. */
     guests: string[];
+    /** A VM created there now would be plugged into its network. */
+    plugs: boolean;
   }[];
 }
 
@@ -148,6 +150,7 @@ export function viewOf(state: CloudState, now = Date.now() + state.clock_shift):
       clean_restart: h.clean_restart,
       counted_right: countsRight(state, h),
       guests: domains(state, h).map(({ id }) => [...state.servers, ...h.leftovers].find((s) => s.id === id)!.name),
+      plugs: plugsNow(h, now),
       restarted: Object.entries(h.helpers).filter(([, c]) => c.restarted && helperRuns(c, now)).map(([n]) => n),
     })),
   };

@@ -1,7 +1,7 @@
 /** Turns the short description of a cloud (`clouds/*.yaml`) into the full state the engine plays. */
 import { fingerprint } from './compute.ts';
 import { addDhcpPorts } from './dhcp.ts';
-import { FAULT_AGE, newMachine, prepareHost, settleHosts, writeLog } from './hosts.ts';
+import { FAULT_AGE, newMachine, prepareHost, settleHosts, writeBindingFailure, writeLog } from './hosts.ts';
 import type { HostFault } from './hosts.ts';
 import { stableHex, stableId, stableMac } from './ids.ts';
 import { ROUTER_GATEWAY, ROUTER_INTERFACE } from './network.ts';
@@ -61,8 +61,10 @@ export interface CloudDescription {
     image: string;
     flavor: string;
     status: 'ACTIVE' | 'SHUTOFF' | 'ERROR';
-    /** Reason of the error. */
+    /** Reason of the error. `{id}` is the one of the VM. */
     fault?: string;
+    /** Hosts that failed to build it, because Neutron refused its port. */
+    tried?: string[];
     host?: string;
     network: string;
     address?: string;
@@ -291,7 +293,7 @@ export function buildCloud(d: CloudDescription, now = Date.now()): CloudState {
       vm_state: { ACTIVE: 'active', SHUTOFF: 'stopped', ERROR: 'error' }[s.status] as Server['vm_state'],
       task: null,
       host: failed ? null : (s.host ?? d.hosts[0]!.name),
-      fault: failed ? { code: 500, message: s.fault ?? '', created: created_at } : null,
+      fault: failed ? { code: 500, message: (s.fault ?? '').replace('{id}', id), created: new Date(at).toISOString().replace(/\.\d+Z$/, 'Z') } : null,
       created_at: at,
       updated_at: at,
       launched_at: failed ? null : at,
@@ -363,6 +365,12 @@ export function buildCloud(d: CloudDescription, now = Date.now()): CloudState {
   addDhcpPorts(state, now);
   state.hosts.forEach((host, i) => prepareHost(state, host, now, hosts[i]!.fault));
   settleHosts({ state, now: () => now });
+  for (const s of d.servers ?? []) {
+    const { id, created_at: at } = state.servers.find((v) => v.name === s.name)!;
+    (s.tried ?? []).forEach((name, i) => {
+      writeBindingFailure(state.hosts.find((h) => h.name === name)!, id, stableId(`port ${s.name} ${name}`), at + 5000 + i * 10_000);
+    });
+  }
   for (const v of d.volumes ?? []) addVolume(state, v, now);
   for (const a of d.leftover_allocations ?? []) addLeftover(state, a, now);
   return state;

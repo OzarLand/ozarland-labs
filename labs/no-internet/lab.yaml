@@ -1,7 +1,7 @@
 # A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
 format: 1
 version: 1
-order: 14
+order: 15
 title: A VM that cannot reach the Internet
 summary: One VM downloads, its neighbour does not. Go inside, test the way out link by link, and repair the one that is broken.
 level: advanced

@@ -157,3 +157,38 @@ it('leaves the VM on the host when Nova forgets it, until the agent looks', () =
   cloud.advance(40);
   expect(host('compute-1').guests).toEqual([]);
 });
+
+it('tries the next host when Neutron refuses the port, and says when there is none left', () => {
+  start({ hosts: [{ name: 'compute-1', fault: 'network-agent-stopped' }] });
+  expect([ping(), host('compute-1').plugs, host('compute-2').plugs]).toEqual(['answer', false, true]);
+  create('big');
+  cloud.advance(30);
+  expect([vm('big').status, vm('big').host]).toEqual(['ACTIVE', 'compute-2']);
+
+  start({ hosts: [{ name: 'compute-1', fault: 'network-agent-stopped' }, { name: 'compute-2', fault: 'network-agent-stopped' }] });
+  const ports = cloud.state.ports.length;
+  create('late');
+  cloud.advance(30);
+  const late = cloud.state.servers.at(-1)!;
+  expect([vm('late').status, late.host, cloud.state.ports.length]).toEqual(['ERROR', null, ports]);
+  expect(late.fault!.message).toBe(
+    `Exceeded maximum number of retries. Exhausted all hosts available for retrying build failures for instance ${late.id}.`,
+  );
+  for (const h of cloud.state.hosts.filter((x) => x.role === 'compute')) expect(h.log.at(-1)!.text).toContain(`[instance: ${late.id}] Failed to build`);
+  operate(cloud, 'compute-1', 'unit-start', OVS_AGENT);
+  cloud.advance(15);
+  create('later');
+  cloud.advance(30);
+  expect([vm('later').status, vm('later').host]).toEqual(['ACTIVE', 'compute-1']);
+});
+
+it('gives up after five minutes when the agent stops and Neutron has not seen it yet', () => {
+  start({ hosts: [{ name: 'compute-2', disabled: 'Repair' }] });
+  operate(cloud, 'compute-1', 'unit-stop', OVS_AGENT);
+  create('late');
+  cloud.advance(290);
+  expect(vm('late').status).toBe('BUILD');
+  cloud.advance(15);
+  expect(vm('late').status).toBe('ERROR');
+  expect(cloud.state.servers.at(-1)!.fault!.message).toMatch(/aborted: Failed to allocate the network\(s\), not rescheduling\.$/);
+});

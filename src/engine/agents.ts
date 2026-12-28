@@ -1,18 +1,15 @@
 /**
- * The agents of Neutron, which only the administrator sees. The DHCP agent and the metadata agent can fail alone. The
- * Open vSwitch agent reports nothing while there is no switch to look after.
+ * The agents of Neutron, which only the administrator sees. The DHCP agent, the metadata agent and
+ * the Open vSwitch agent of a compute host can fail alone.
  */
 import { networkHost, servesNewPorts, dhcpNetworks } from './dhcp.ts';
-import { METADATA_AGENT, OVS_SWITCH, helperReady, helperRuns, lastReport } from './hosts.ts';
+import { AGENT_DOWN_AFTER, METADATA_AGENT, helperReady, lastReport, ovsReport } from './hosts.ts';
 import { ApiError, json } from './http.ts';
 import type { ApiRequest, ApiResponse } from './http.ts';
 import { stableId } from './ids.ts';
 import { filterItems } from './lists.ts';
 import type { Context } from './network.ts';
 import type { Host, Network } from './types.ts';
-
-/** `agent_down_time`, in Neutron. */
-const DOWN_AFTER = 75_000;
 
 const OVS = ['Open vSwitch agent', 'neutron-openvswitch-agent', 'N/A', null] as const;
 const DHCP = ['DHCP agent', 'neutron-dhcp-agent', 'dhcp_agent', 'nova'] as const;
@@ -26,14 +23,8 @@ function view(host: Host, kind: Kind, now: number) {
   const [agent_type, binary, topic, availability_zone] = kind;
   // The other agents go silent only when the host does.
   const off = host.off_since !== null && (host.power !== 'on' || host.booted_at > now);
-  const carrier = kind === OVS ? host.helpers[OVS_SWITCH] : undefined;
-  const silent =
-    kind === METADATA && !helperReady(host, METADATA_AGENT, now)
-      ? host.helpers[METADATA_AGENT]!.stopped_at
-      : carrier && !helperRuns(carrier, now)
-        ? carrier.stopped_at
-        : null;
-  const heard = kind === DHCP ? lastReport(host, now) : off ? host.off_since! : (silent ?? now);
+  const silent = kind === METADATA && !helperReady(host, METADATA_AGENT, now) ? host.helpers[METADATA_AGENT]!.stopped_at : null;
+  const heard = kind === DHCP ? lastReport(host, now) : off ? host.off_since! : kind === OVS ? ovsReport(host, now) : (silent ?? now);
   return {
     id: stableId(`${agent_type} ${host.name}`),
     agent_type,
@@ -42,7 +33,7 @@ function view(host: Host, kind: Kind, now: number) {
     host: host.name,
     availability_zone,
     admin_state_up: true,
-    alive: now - heard <= DOWN_AFTER,
+    alive: now - heard <= AGENT_DOWN_AFTER,
     heartbeat_timestamp: text(heard),
     description: null,
   };
