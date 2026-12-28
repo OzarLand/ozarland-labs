@@ -43,8 +43,8 @@
           "drops_flows": { "type": "boolean", "description": "drop_flows_on_start is True: its Open vSwitch agent cuts the network of its VMs when it starts." },
           "disabled": { "type": "string", "description": "Takes the host out of the scheduler, for this reason." },
           "fault": {
-            "enum": ["agent-stopped", "agent-cut-off", "agent-restarted", "no-power"],
-            "description": "nova-compute was stopped, or lost RabbitMQ, or was restarted, or the machine lost its power, a while ago."
+            "enum": ["agent-stopped", "agent-cut-off", "agent-restarted", "no-power", "rebooted", "switch-stopped"],
+            "description": "nova-compute was stopped, or lost RabbitMQ, or was restarted, or the machine lost its power, or was restarted with its VMs, or ovs-vswitchd was stopped, a while ago."
           }
         }
       }
@@ -236,6 +236,7 @@
           "key": { "$ref": "#/definitions/name" },
           "created_minutes_ago": { "$ref": "#/definitions/size" },
           "no_address": { "type": "boolean", "description": "It asked for its address when it started, and nobody answered." },
+          "deleting": { "type": "boolean", "description": "Someone asked to delete it 25 minutes ago, and it never ended. Give its host the fault agent-stopped or agent-cut-off." },
           "no_metadata": { "type": "boolean", "description": "It asked for its public key when it started, and nobody answered." },
           "dns": { "type": "array", "items": { "$ref": "#/definitions/address" }, "description": "The DNS servers it received at its start, when they are not those of the subnet." },
           "open": { "type": "boolean", "description": "The learner may log in. Only for an Ubuntu VM." },

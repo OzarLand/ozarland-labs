@@ -6,7 +6,7 @@ import { viewOf } from '../../src/checker/view.ts';
 import { buildCloud, changeCloud } from '../../src/engine/build.ts';
 import type { CloudChanges, CloudDescription } from '../../src/engine/build.ts';
 import { Cloud } from '../../src/engine/cloud.ts';
-import { LIBVIRT, METADATA_AGENT, OVS_AGENT, domains, operate } from '../../src/engine/hosts.ts';
+import { LIBVIRT, METADATA_AGENT, OVS_AGENT, OVS_SWITCH, domains, operate } from '../../src/engine/hosts.ts';
 import { reach } from '../../src/engine/path.ts';
 
 const NOW = Date.now();
@@ -110,6 +110,50 @@ it('starts them again with the host', () => {
   operate(cloud, 'compute-1', 'reboot');
   expect(host('compute-1').restarted).toEqual([]);
   cloud.advance(60);
-  expect(host('compute-1').restarted).toEqual([LIBVIRT, OVS_AGENT]);
+  expect(host('compute-1').restarted).toEqual([LIBVIRT, OVS_AGENT, OVS_SWITCH]);
   expect(vm('one').interrupted).toBe(true);
+});
+
+it('cuts every VM of a host whose switch is stopped, and Nova sees nothing', () => {
+  start({ hosts: [{ name: 'compute-1', fault: 'switch-stopped' }] });
+  const agent = () => call('GET', '/network/v2.0/agents?host=compute-1', undefined, true).agents[0].alive;
+  expect([ping(), vm('one').status, agent(), host('compute-1').service]).toEqual(['lost', 'ACTIVE', false, 'up']);
+  // A VM that starts without a network gets no address, and does not ask again.
+  reboot('one');
+  operate(cloud, 'compute-1', 'unit-start', OVS_SWITCH);
+  cloud.advance(12);
+  expect([ping(), agent()]).toEqual(['lost', true]);
+  reboot('one');
+  expect(ping()).toBe('answer');
+});
+
+it('finds the VMs stopped after a restart of their host, and says who stopped when', () => {
+  start({ hosts: [{ name: 'compute-1', fault: 'rebooted' }] });
+  expect([vm('one').status, vm('two').status, host('compute-1').service]).toEqual(['SHUTOFF', 'ACTIVE', 'up']);
+  expect(cloud.state.servers[0]!.actions.map((a) => a.action)).toEqual(['create', 'stop']);
+  call('POST', `/compute/v2.1/servers/${cloud.state.servers[0]!.id}/action`, { 'os-start': null });
+  cloud.advance(10);
+  expect(ping()).toBe('answer');
+});
+
+it.each(['agent-stopped', 'agent-cut-off'] as const)('ends a delete when the agent of the host comes back (%s)', (fault) => {
+  start({ hosts: [{ name: 'compute-1', fault }], servers: [{ name: 'one', deleting: true }] });
+  const id = cloud.state.servers[0]!.id;
+  expect(call('GET', `/compute/v2.1/servers/${id}`).server['OS-EXT-STS:task_state']).toBe('deleting');
+  expect(host('compute-1').guests).toEqual(['one']);
+  operate(cloud, 'compute-1', 'unit-restart');
+  cloud.advance(10);
+  expect([cloud.state.servers.length, host('compute-1').guests]).toEqual([1, []]);
+  expect(cloud.state.hosts[0]!.log.at(-1)!.text).toContain('Restarting the deletion now.');
+});
+
+it('leaves the VM on the host when Nova forgets it, until the agent looks', () => {
+  start({ hosts: [{ name: 'compute-1', fault: 'agent-stopped' }], servers: [{ name: 'one', deleting: true }] });
+  call('DELETE', `/compute/v2.1/servers/${cloud.state.servers[0]!.id}`);
+  expect([cloud.state.servers.length, host('compute-1').guests]).toEqual([1, ['one']]);
+  operate(cloud, 'compute-1', 'unit-start');
+  cloud.advance(30);
+  expect(host('compute-1').guests).toEqual(['one']);
+  cloud.advance(40);
+  expect(host('compute-1').guests).toEqual([]);
 });

@@ -1,7 +1,7 @@
 # A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
 format: 1
 version: 1
-order: 11
+order: 13
 title: A new VM refuses your key
 summary: A new VM is ACTIVE, it has its address, and it says Permission denied. The old one lets you in. Find who should have given it your key.
 level: advanced

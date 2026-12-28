@@ -1,7 +1,7 @@
 # A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
 format: 1
 version: 1
-order: 8
+order: 9
 title: Empty a host before its maintenance
 summary: A host needs a restart, and its customers must not notice. Move its VMs away, restart it, and put it back to work.
 level: advanced

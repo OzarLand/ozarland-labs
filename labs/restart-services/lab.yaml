@@ -1,7 +1,7 @@
 # A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
 format: 1
 version: 1
-order: 9
+order: 10
 title: Restart two services, and cut nobody
 summary: Two services of a host must restart, and customers are on it. Find out what each one carries before you touch it.
 level: advanced

@@ -5,7 +5,7 @@
  * goes on and still answers the ports it knows (seen on a lab: Academy, "A new instance gets no IP address").
  */
 import type { Cloud } from './cloud.ts';
-import { METADATA_AGENT, agentReady, helperReady, isUp } from './hosts.ts';
+import { METADATA_AGENT, agentReady, helperReady, isUp, wired } from './hosts.ts';
 import { stableId, stableMac } from './ids.ts';
 import { DHCP_PORT, freeAddress, newPort } from './network.ts';
 import type { CloudState, Host, Port, Server } from './types.ts';
@@ -34,7 +34,7 @@ function answers(state: CloudState, port: Port, at: number): boolean {
  * Without any, Neutron says nothing, and dnsmasq gives its own address.
  */
 export function askAddress(state: CloudState, server: Server, at: number): void {
-  const port = state.ports.find((p) => p.device_id === server.id && answers(state, p, at));
+  const port = wired(state, server, at) ? state.ports.find((p) => p.device_id === server.id && answers(state, p, at)) : undefined;
   server.online = port !== undefined;
   server.dns = port ? dnsOf(state, port) : [];
   askMetadata(state, server, at);
