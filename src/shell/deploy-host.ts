@@ -1,6 +1,9 @@
 /** Two programs of the deploy host that `init-runonce`, the script of Kolla-Ansible, needs. */
 import type { CommandContext } from 'just-bash';
+import { frontendAt } from '../engine/frontends.ts';
 import { CIRROS } from '../engine/image.ts';
+import { cloudHolds } from '../engine/services.ts';
+import type { CloudState } from '../engine/types.ts';
 import { fail, out, ssh } from './network-tools.ts';
 import type { NetworkHost } from './network-tools.ts';
 import { quoted } from './remote-shell.ts';
@@ -11,8 +14,26 @@ function take(args: string[], name: string): [string | undefined, string[]] {
   return at < 0 ? [undefined, args] : [args[at + 1], args.filter((_, i) => i !== at && i !== at + 1)];
 }
 
+/** The dashboard, on the address of the cloud: it sends everybody to its page of login. The other services have "openstack". */
+function askCloud(args: string[], state: CloudState) {
+  const [, scheme, host = '', given, path = ''] = /^(?:(https?):\/\/)?([\d.]+)(?::(\d+))?(\/.*)?$/.exec(args.at(-1) ?? '') ?? [];
+  if (!cloudHolds(state, host)) return undefined;
+  const options = args.slice(0, -1).join('').replaceAll('-', '');
+  const silent = /s/.test(options) && !/S/.test(options);
+  const port = Number(given ?? (scheme === 'https' ? 443 : 80));
+  const name = frontendAt(state, host, port);
+  if (!name) return { stdout: '', stderr: silent ? '' : `curl: (7) Failed to connect to ${host} port ${port} after 0 ms: Couldn't connect to server\n`, exitCode: 7 };
+  if (name !== 'horizon_front' || scheme === 'https' || !/^[IisS]*$/.test(options) || !/^\/?$/.test(path)) {
+    return fail(`curl: port ${port} answers, and this is all that is simulated. For the dashboard: curl -I http://${host}:PORT`, 1);
+  }
+  // An answer of this kind has no text: without -I or -i, curl shows nothing.
+  return out(/i/i.test(options) ? 'HTTP/1.1 302 Found\nlocation: /auth/login/?next=/\n\n' : '');
+}
+
 /** Nothing leaves the page: only the image of CirrOS is there, as a stand-in. */
-export async function curl(args: string[], { fs, cwd }: CommandContext) {
+export async function curl(args: string[], { fs, cwd }: CommandContext, state: CloudState) {
+  const answer = askCloud(args, state);
+  if (answer) return answer;
   const [name, others] = take(args, '-o');
   const address = others.find((a) => !a.startsWith('-')) ?? '';
   if (!CIRROS.address.test(address)) return fail('curl: this page reaches no other site. It only has the image of CirrOS 0.6.3 that init-runonce asks for.', 6);

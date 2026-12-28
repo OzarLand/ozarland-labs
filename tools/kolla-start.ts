@@ -8,7 +8,7 @@ import path from 'node:path';
 import { loadPyodide } from 'pyodide';
 import { OpenStackClient, openrc } from '../src/client/runtime.ts';
 import { buildCloud } from '../src/engine/build.ts';
-import type { CloudDescription, KollaStart } from '../src/engine/build.ts';
+import type { CloudDescription, KollaStart, PastStep } from '../src/engine/build.ts';
 import { deployedCertificates } from '../src/engine/certificates.ts';
 import { Cloud } from '../src/engine/cloud.ts';
 import { ETC, emptyHost, newDeployment } from '../src/engine/deployed.ts';
@@ -62,8 +62,7 @@ async function make(description: CloudDescription): Promise<KollaStart> {
   state.deployment = newDeployment(names, { tools, interfaces, ...(servers === 'empty' ? { commands: prepared ? ['bootstrap-servers', 'deploy', 'post-deploy'] : commands } : {}) });
   if (servers === 'empty') for (const name of names) emptyHost(state.deployment, name);
   const cloud = new Cloud(state);
-  const python = await loadPyodide({ stdout: () => {}, stderr: () => {} });
-  const client = new OpenStackClient({ python, ...clientFiles(true) }, cloud);
+  const { python, client } = await startClient(cloud);
   const hosts = (role: string) => state.hosts.filter((h) => h.role === role).map((h) => h.name);
   const control = hosts('control');
   const groups = { control, network: control, compute: hosts('compute'), monitoring: control, storage: [] };
@@ -77,10 +76,7 @@ async function make(description: CloudDescription): Promise<KollaStart> {
   if (certificate) for (const [name, text] of Object.entries(deployedCertificates())) files[`${ETC}/certificates/${name}`] = text;
 
   const run = (program: string, args: string[], env: Record<string, string>) => {
-    const request = { cwd: HOME, home: HOME, folders: [HOME, ETC], stdin: '', terminal: false, columns: 200, live: false };
-    const result = client.run({ program, args, env, files, ...request });
-    if (result.code !== 0) throw new Error(`${program} ${args.join(' ')} failed.\n${result.stdout.slice(-4000)}\n${result.stderr.slice(-4000)}`);
-    files = result.files;
+    files = play(client, files, program, args, env).files;
   };
   if (tools === 'active') {
     const env = { HOME, VIRTUAL_ENV: VENV };
@@ -96,22 +92,57 @@ async function make(description: CloudDescription): Promise<KollaStart> {
     for (const name of names) cloud.state.deployment!.hosts[name]!.reached = false;
   }
   if (servers === 'deployed') run('kolla-ansible', ['deploy', '-i', 'multinode', '-t', 'nova'], openrc(cloud));
-  const { deployment } = cloud.state;
-  // It happened long before the learner came.
-  for (const host of Object.values(deployment!.hosts)) for (const container of Object.values(host.containers)) {
+  return { deployment: longAgo(cloud), files };
+}
+
+/** What a colleague did on a cloud in service before the learner came: the real program plays it. */
+async function replay(description: CloudDescription, base: KollaStart, past: PastStep[]): Promise<KollaStart> {
+  const cloud = new Cloud(buildCloud(description, Date.now(), base));
+  const { client } = await startClient(cloud);
+  let files = { ...base.files };
+  for (const { write = {}, append = {}, run, output, fails = false } of past) {
+    Object.assign(files, write);
+    for (const [name, text] of Object.entries(append)) files[name] = (files[name] ?? '') + text;
+    if (!run) continue;
+    const [program = '', ...args] = run.split(' ');
+    const result = play(client, files, program, args, { HOME, VIRTUAL_ENV: VENV }, fails);
+    files = result.files;
+    if (output) files[`${HOME}/${output}`] = result.stdout;
+  }
+  Object.assign(cloud.state.deployment!, { passed: [] });
+  return { deployment: longAgo(cloud), files };
+}
+
+async function startClient(cloud: Cloud) {
+  const python = await loadPyodide({ stdout: () => {}, stderr: () => {} });
+  return { python, client: new OpenStackClient({ python, ...clientFiles(true) }, cloud) };
+}
+
+function play(client: OpenStackClient, files: Record<string, string>, program: string, args: string[], env: Record<string, string>, fails = false) {
+  const request = { cwd: HOME, home: HOME, folders: [HOME, ETC], stdin: '', terminal: false, columns: 200, live: false };
+  const result = client.run({ program, args, env, files, ...request });
+  if ((result.code !== 0) !== fails) throw new Error(`${program} ${args.join(' ')} ${fails ? 'did not fail' : 'failed'}.\n${result.stdout.slice(-4000)}\n${result.stderr.slice(-4000)}`);
+  return result;
+}
+
+/** It happened long before the learner came. */
+function longAgo({ state }: Cloud) {
+  for (const host of Object.values(state.deployment!.hosts)) for (const container of Object.values(host.containers)) {
     container.started_at = null;
     delete container.created_at;
   }
-  return { deployment: deployment!, files };
+  return state.deployment!;
 }
 
 /** All that counts for the deployment of a cloud in service. What the lab adds to it comes later: these labs share one. */
 function beforeService({ release, project, user, admin, quota, control_hosts, hosts, deploy_host = {} }: CloudDescription): CloudDescription {
   // The dates count from the start of the lab, and not here.
-  const { new_builds, new_disks, edited, files, strangers, clock_stopped, other_interfaces, ...shared } = deploy_host;
+  const { past, new_builds, new_disks, edited, files, strangers, clock_stopped, other_interfaces, ...shared } = deploy_host;
   const plain = (h: CloudDescription['hosts'][number]) => ({ name: h.name, vcpus: h.vcpus, ram_mb: h.ram_mb, disk_gb: h.disk_gb });
   return { title: 'The start', release, project, user, admin, quota, hosts: hosts.map(plain), control_hosts: control_hosts!.map((h) => plain(h as never)), deploy_host: shared, flavors: [], images: [], networks: [] };
 }
+
+const withPast = async (description: CloudDescription, past: PastStep[]) => replay(description, (await kollaStart(description))!, past);
 
 /** The deployments in progress: two labs may ask for the same one at the same time. */
 const making = new Map<string, Promise<KollaStart>>();
@@ -120,12 +151,13 @@ const making = new Map<string, Promise<KollaStart>>();
 export async function kollaStart(lab: CloudDescription): Promise<KollaStart | undefined> {
   if (!lab.control_hosts) return undefined;
   const description = lab.deploy_host?.in_service ? beforeService(lab) : lab;
-  const digest = createHash('sha256').update(JSON.stringify(description));
+  const past = lab.deploy_host?.past;
+  const digest = createHash('sha256').update(JSON.stringify(past ? [description, past] : description));
   const engine = ['build', 'certificates', 'containers', 'deployed', 'hosts', 'kolla', 'services', 'system'].map((name) => `src/engine/${name}.ts`);
   for (const file of ['.cache/client/kolla.zip', '.cache/client/client.zip', 'client/bootstrap.py', 'client/kolla.py', 'tools/kolla-start.ts', ...engine]) digest.update(read(file));
   const kept = path.join(ROOT, `.cache/kolla/${digest.digest('hex').slice(0, 16)}.json`);
   if (existsSync(kept)) return JSON.parse(readFileSync(kept, 'utf8'));
-  const start = await (making.get(kept) ?? making.set(kept, make(description)).get(kept)!);
+  const start = await (making.get(kept) ?? making.set(kept, past ? withPast(description, past) : make(description)).get(kept)!);
   mkdirSync(path.dirname(kept), { recursive: true });
   writeFileSync(kept, JSON.stringify(start));
   return start;

@@ -51,6 +51,8 @@ after the other. These are written; the rest is on the way.
 | 15. [The certificate ends in five days](labs/kolla-certificate/) | Put a new certificate in HAProxy, and look at the one that is served |
 | 16. [One more compute](labs/kolla-add-compute/) | A new server joins a cloud in use, and `--limit` does not mean what it seems |
 | 17. [One compute less](labs/kolla-remove-compute/) | Empty it, stop it, forget it, in this order |
+| 19. [The change that does not arrive](labs/kolla-no-effect/) | Two runs without an error, and no effect: follow a setting to the service |
+| 21. [A week without Jo](labs/kolla-week/) | Four jobs alone, in the right order, while the shop sells |
 
 ## How it works
 

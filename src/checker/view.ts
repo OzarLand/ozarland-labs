@@ -2,6 +2,7 @@
 import { BACKUPS, RESERVED, setting, wantedForCompute } from '../engine/deployed.ts';
 import { RESERVED_RAM, domains, helperRuns, plugsNow, serviceUp } from '../engine/hosts.ts';
 import { CURRENT, RENEWED, served } from '../engine/certificates.ts';
+import { portOf } from '../engine/frontends.ts';
 import { endpoints, isServed } from '../engine/services.ts';
 import { lacksForVolumes } from '../engine/volumes.ts';
 import { deployView } from './deploy-files.ts';
@@ -88,6 +89,10 @@ export interface CloudView {
     in_lists: string[];
     /** On the control host: the certificate that a client of the cloud receives. `renewed` is the one that has just come. */
     certificate: '' | 'current' | 'renewed';
+    /** Containers that restarted, apart from HAProxy and ProxySQL: these two go together, and only the APIs notice. */
+    touched_behind: string;
+    /** On the control host: the port where the dashboard answers. `0`: nowhere. */
+    dashboard_port: number;
     /** The volume group on its second disk. */
     volume_group: string;
     /** Cinder answers, and a VM there can take a volume. */
@@ -96,6 +101,8 @@ export interface CloudView {
     running: number;
     /** Full backups of the database on its disk. */
     backups: number;
+    /** The first of them is older than each new container of the cloud. */
+    backed_up_first: boolean;
     debugs: string[];
     /** How many a first deployment has put there. */
     containers: number;
@@ -119,6 +126,7 @@ function containersOf(state: CloudState, host: Host, now: number) {
   const those = (test: (c: DeployedContainer, name: string) => boolean) => all.filter(([name, c]) => test(c, name)).map(([name]) => name);
   return {
     touched: those((c) => c.started_at !== null).join(' '),
+    touched_behind: those((c, name) => c.started_at !== null && name !== 'haproxy' && name !== 'proxysql').join(' '),
     sick: those((c, name) => {
       const { running, health } = healthOf(state, host, name, c.checked ?? false, now);
       return !running || health === 'unhealthy';
@@ -126,6 +134,15 @@ function containersOf(state: CloudState, host: Host, now: number) {
     renewed: those((c) => c.rebuilt === true),
     debugs: those((c) => Object.values(c.loaded).some((sum) => /^true$/i.test(setting(deployment!.texts[sum] ?? '', 'DEFAULT', 'debug') ?? ''))),
   };
+}
+
+const backupsOf = ({ deployment }: CloudState, host: string) => Object.keys(deployment?.hosts[host]?.files ?? {}).filter((f) => f.startsWith(BACKUPS) && f.endsWith('.gz'));
+
+/** The name of a backup ends with the second when it started. */
+function backedUpFirst(state: CloudState, host: string): boolean {
+  const first = Math.min(...backupsOf(state, host).map((f) => Number(/-(\d+)\.qp/.exec(f)?.[1]) * 1000));
+  const changes = Object.values(state.deployment?.hosts ?? {}).flatMap((h) => Object.values(h.containers).flatMap((c) => c.created_at ?? []));
+  return Number.isFinite(first) && changes.every((at) => at >= first);
 }
 
 export type Resource = keyof CloudView;
@@ -227,11 +244,13 @@ export function viewOf(state: CloudState, files: Files = {}, now = Date.now() + 
       role: h.role,
       ram_mb: h.ram,
       in_lists: [...(computes(state).includes(h) ? ['nova'] : []), ...(kindsOf(h, now).length ? ['neutron'] : [])],
+      dashboard_port: h.role === 'control' && 'horizon' in (state.deployment?.hosts[h.name]?.containers ?? {}) ? (portOf(state, 'horizon_front') ?? 0) : 0,
       certificate: h.role !== 'control' || !state.deployment ? '' : ({ [CURRENT]: 'current', [RENEWED]: 'renewed' } as const)[served(state) ?? ''] ?? '',
       volume_group: state.deployment?.hosts[h.name]?.disks?.find((d) => d.group)?.group ?? '',
       takes_volumes: h.role === 'compute' && Boolean(state.deployment?.in_service && 'volume' in (endpoints(state) ?? {}) && isServed(state, 'volume')) && !lacksForVolumes(state, h.name).length,
       running: Object.values(state.deployment?.hosts[h.name]?.containers ?? {}).filter((c) => !c.stopped_at).length,
-      backups: Object.keys(state.deployment?.hosts[h.name]?.files ?? {}).filter((f) => f.startsWith(BACKUPS) && f.endsWith('.gz')).length,
+      backups: backupsOf(state, h.name).length,
+      backed_up_first: backedUpFirst(state, h.name),
       bare: state.deployment?.hosts[h.name]?.bare ?? false,
       reached: state.deployment?.hosts[h.name]?.reached ?? false,
       complete: isComplete(state, h),

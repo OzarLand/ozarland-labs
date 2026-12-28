@@ -35,4 +35,6 @@ parts:
       - { number: 17, lab: kolla-remove-compute }
   - title: When it breaks
     summary: A run fails, or a service does not come back. This part comes last.
-    labs: []
+    labs:
+      - { number: 19, lab: kolla-no-effect }
+      - { number: 21, lab: kolla-week }
