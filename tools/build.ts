@@ -149,7 +149,7 @@ for (const lab of labs) {
     program,
     commands: {
       openstack: commands,
-      ...(tools === 'none' ? {} : { 'kolla-ansible': empty ? ['install-deps', ...(lab.cloud.deploy_host?.in_service ? DAILY : (lab.cloud.deploy_host?.commands ?? []))] : ['deploy', 'genconfig', 'reconfigure'], ansible: [], 'ansible-inventory': [], 'kolla-genpwd': [] }),
+      ...(tools === 'none' ? {} : { 'kolla-ansible': empty ? ['install-deps', ...(lab.cloud.deploy_host?.in_service ? DAILY : (lab.cloud.deploy_host?.commands ?? []))] : ['deploy', 'genconfig', 'reconfigure'], ansible: [], 'ansible-inventory': [], 'ansible-vault': ['encrypt', 'decrypt', 'view', 'rekey'], 'kolla-genpwd': [] }),
       ...(tools === 'venv' ? { pip: ['install'], python3: ['-m venv'], deactivate: [] } : {}),
     },
     // Nobody needs the start of the lab when each cause has its own.

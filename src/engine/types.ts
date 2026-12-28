@@ -462,6 +462,8 @@ export interface Deployment {
   certificates?: Record<string, Certificate>;
   /** A server that will leave the network soon: how many tasks it still does. Only while the site is built. */
   leaving?: { host: string; after: number };
+  /** A run ended well with an encrypted `passwords.yml`. */
+  ran_locked?: boolean;
   /** For how long its containers have been running, in milliseconds. Two weeks when it says nothing. */
   age?: number;
   /** The password that the database was made with. */

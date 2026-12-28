@@ -27,7 +27,7 @@ export { HOME };
 /** The virtual environment of the path about Kolla-Ansible. */
 export const VENV = `${HOME}/kolla-venv`;
 /** The programs that come with Kolla-Ansible. */
-const KOLLA_PROGRAMS = ['kolla-ansible', 'kolla-genpwd', 'ansible', 'ansible-inventory'];
+const KOLLA_PROGRAMS = ['kolla-ansible', 'kolla-genpwd', 'ansible', 'ansible-inventory', 'ansible-vault'];
 /** What the learner's files may weigh when they travel to the client and to the saved progress. */
 const FILES_LIMIT = 256 * 1024;
 

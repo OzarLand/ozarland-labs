@@ -47,3 +47,4 @@ parts:
       - { number: 23, lab: kolla-one-server }
       - { number: 24, lab: kolla-go-back }
       - { number: 25, lab: kolla-remove-service }
+      - { number: 26, lab: kolla-vault }

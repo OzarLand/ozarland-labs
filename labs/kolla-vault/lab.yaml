@@ -1,0 +1,129 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 46
+title: Lock the passwords
+summary: One file on the deploy host opens the whole cloud, and anyone can read it. Encrypt it before Safa saves it elsewhere, and keep Kolla-Ansible working.
+level: intermediate
+minutes: 15
+releases: ["2026.1"]
+cloud: island
+changes:
+  deploy_host:
+    files:
+      /etc/kolla/passwords.yml.bak: |
+        # A copy, before a test. Ilyan
+        database_password: lab_database_password
+        keystone_admin_password: lab
+        rabbitmq_password: lab_rabbitmq_password
+
+objectives:
+  - id: locked
+    text: "`/etc/kolla/passwords.yml` is encrypted."
+    check: { resource: deploy, name: deploy, where: { passwords_locked: true } }
+    hints:
+      - "`ansible-vault` comes with Ansible. It locks a file with a key. Choose a long sentence, and write it in a file: `echo 'a sentence that only we know' > ~/.vault-pass`, then `chmod 600 ~/.vault-pass`."
+      - "`ansible-vault encrypt --vault-password-file ~/.vault-pass /etc/kolla/passwords.yml`. Look at the result: `head -3 /etc/kolla/passwords.yml`."
+
+  - id: copies
+    text: "No clear copy of the passwords is left on this computer."
+    check: { resource: deploy, name: deploy, where: { clear_passwords: 0 } }
+    hints:
+      - "Look beside the file: `ls /etc/kolla`. A copy that somebody forgot is as good as the original, for a thief."
+      - "Search by the content, and not by the name: `grep -rl database_password: /etc/kolla ~`."
+
+  - id: without
+    text: "Tomorrow a colleague types the usual command, and does not know that the file is locked. What happens?"
+    question:
+      choices:
+        - text: "The run stops at once, before it touches a server"
+          correct: true
+          why: "Ansible reads the variables first. It says `Attempting to decrypt but no vault secrets found`, and no task starts. An encrypted file fails in the right way: early, and with a clear reason."
+        - text: "Kolla-Ansible makes new passwords"
+          why: "Only `kolla-genpwd` makes passwords, and only for the empty lines of a file that it can read."
+        - text: "The run goes on, with empty passwords"
+          why: "This would break the cloud. Try the command without the option, and see."
+      shown_by: "echo 'a sentence that only we know' > ~/.vault-pass; ansible-vault encrypt --vault-password-file ~/.vault-pass /etc/kolla/passwords.yml 2>/dev/null; kolla-ansible genconfig -i multinode -t glance > run.txt 2>&1; grep ERROR run.txt"
+      shows: "Attempting to decrypt but no vault secrets found."
+    hints:
+      - "Nothing is at risk: `kolla-ansible genconfig -i multinode -t glance` is short. Run it without the key."
+
+  - id: works
+    text: "Kolla-Ansible still works: a run ends without an error, with the encrypted file."
+    check: { resource: deploy, name: deploy, where: { ran_locked: true } }
+    hints:
+      - "Give the key to the run: `kolla-ansible genconfig -i multinode -t glance --vault-password-file ~/.vault-pass > run.txt`. The option is the same for each command of `kolla-ansible`."
+
+  - id: key
+    text: "Every night, Safa saves `/etc/kolla` on another server. Where do you keep the key?"
+    question:
+      choices:
+        - text: "Somewhere else, where Safa and Jo can both find it without this computer"
+          correct: true
+          why: "The file and its key together are a clear file. And a key that is only on the deploy host dies with it: you would have a backup that nobody can open. A password manager for the team is a good place."
+        - text: "In `/etc/kolla`, so that the backup is complete"
+          why: "Then the other server has both, and the lock is useless. Whoever has the two can run `ansible-vault view`."
+        - text: "Only in `~/.vault-pass`, on this computer"
+          why: "It works until the disk of this computer fails. On that day you need the backup, and its key is gone."
+      shown_by: "echo 'a sentence that only we know' > ~/.vault-pass; ansible-vault encrypt --vault-password-file ~/.vault-pass /etc/kolla/passwords.yml 2>/dev/null; ansible-vault view --vault-password-file ~/.vault-pass /etc/kolla/passwords.yml 2>/dev/null | grep ^keystone_admin"
+      shows: "keystone_admin_password: lab"
+    hints:
+      - "Think of two days: the one when the other server is stolen, and the one when this computer burns."
+
+  - id: admin
+    text: "The file is locked, and its copy is gone. Can someone who uses this computer still find the password of `admin`?"
+    question:
+      choices:
+        - text: "Yes, in `/etc/kolla/admin-openrc.sh`"
+          correct: true
+          why: "`post-deploy` wrote it there, in clear, because `openstack` needs it. The servers also have passwords in clear, in the files of each service. The lock protects the copies that travel. It does not protect this computer: only trusted people should log in here."
+        - text: "No: all the passwords were in one file"
+          why: "They were made in one file, and then used in many. Search: `grep -r PASSWORD /etc/kolla`."
+        - text: "Yes, by reading the encrypted file long enough"
+          why: "Not with a long key. A short one is another story: a computer tries many of them each second."
+      shown_by: grep OS_PASSWORD /etc/kolla/admin-openrc.sh
+      shows: "OS_PASSWORD='lab'"
+    hints:
+      - "How does `openstack` know who you are? In lab 8 you read a file for this."
+
+solution:
+  - ls /etc/kolla
+  - grep -rl database_password /etc/kolla
+  - echo 'a sentence that only we know' > ~/.vault-pass
+  - chmod 600 ~/.vault-pass
+  - ansible-vault encrypt --vault-password-file ~/.vault-pass /etc/kolla/passwords.yml
+  - head -3 /etc/kolla/passwords.yml
+  - rm /etc/kolla/passwords.yml.bak
+  - kolla-ansible genconfig -i multinode -t glance || echo "no key, no run"
+  - kolla-ansible genconfig -i multinode -t glance --vault-password-file ~/.vault-pass > run.txt
+  - tail -6 run.txt
+  - ansible-vault view --vault-password-file ~/.vault-pass /etc/kolla/passwords.yml | grep keystone_admin
+  - grep PASSWORD /etc/kolla/admin-openrc.sh
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: the copy stays
+    commands:
+      - echo 'a sentence that only we know' > ~/.vault-pass
+      - ansible-vault encrypt --vault-password-file ~/.vault-pass /etc/kolla/passwords.yml
+      - kolla-ansible genconfig -i multinode -t glance || true
+    open: [copies, without, works, key, admin]
+  - name: a clear copy is made before the lock
+    commands:
+      - rm /etc/kolla/passwords.yml.bak
+      - cp /etc/kolla/passwords.yml ~/passwords-before.yml
+      - echo 'a sentence that only we know' > ~/.vault-pass
+      - ansible-vault encrypt --vault-password-file ~/.vault-pass /etc/kolla/passwords.yml
+      - kolla-ansible genconfig -i multinode -t glance --vault-password-file ~/.vault-pass
+    open: [copies, without, key, admin]
+  - name: the file is unlocked for the run, and stays so
+    commands:
+      - rm /etc/kolla/passwords.yml.bak
+      - echo 'a sentence that only we know' > ~/.vault-pass
+      - ansible-vault encrypt --vault-password-file ~/.vault-pass /etc/kolla/passwords.yml
+      - ansible-vault decrypt --vault-password-file ~/.vault-pass /etc/kolla/passwords.yml
+      - kolla-ansible genconfig -i multinode -t glance
+    open: [locked, copies, without, works, key, admin]
+
+learn_more:
+  - { title: "Operating Kolla: passwords.yml, and another way to store it", url: "https://docs.openstack.org/kolla-ansible/2026.1/user/operating-kolla.html" }

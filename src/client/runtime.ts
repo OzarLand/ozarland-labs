@@ -105,8 +105,9 @@ export class OpenStackClient {
   }
 
   /** Which commands went well on all the hosts, the last time. A part of a run proves nothing. */
-  private remember(args: string[], code: number): void {
+  private remember({ args, files }: RunRequest, code: number): void {
     const { deployment } = this.cloud.state;
+    if (deployment && !code && args.some((a) => a.startsWith('--vault')) && files['/etc/kolla/passwords.yml']?.startsWith('$ANSIBLE_VAULT;')) deployment.ran_locked = true;
     const command = deployment?.commands.find((c) => args.includes(c));
     if (!deployment || !command || args.some((a) => /^(-t|--tags|--skip-tags|-l|--limit|--check|-h|--help)(=|$)/.test(a))) return;
     deployment.passed = [...deployment.passed.filter((c) => c !== command), ...(code === 0 ? [command] : [])];
@@ -118,7 +119,7 @@ export class OpenStackClient {
       return { stdout: '', stderr, code: 2, files: request.files };
     }
     const result: RunResult = JSON.parse(this.call(JSON.stringify(request)));
-    if (request.program === 'kolla-ansible') this.remember(request.args, result.code);
+    if (request.program === 'kolla-ansible') this.remember(request, result.code);
     return result;
   }
 }

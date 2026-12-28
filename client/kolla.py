@@ -473,6 +473,19 @@ def _ansible_inventory(args):
     return _start(InventoryCLI, "ansible-inventory", args)
 
 
+def _ansible_vault(args):
+    os.environ.update(SETTINGS)
+    helps = not args or {"-h", "--help", "--version"} & set(args)
+    if "edit" in args[:1] or "create" in args[:1]:
+        return _refuse(f"ansible-vault {args[0]}: it opens an editor, and this is not simulated. Use decrypt or view.")
+    if not helps and not any(arg.startswith(("--vault-password-file", "--vault-pass-file", "--vault-id")) for arg in args):
+        return _refuse("ansible-vault: without --vault-password-file, it asks for a password on the keyboard. This page cannot: put the password in a file.")
+    _load_ansible()
+    from ansible.cli.vault import VaultCLI
+
+    return _start(VaultCLI, "ansible-vault", args)
+
+
 def _ansible_galaxy(args):
     """Nothing is downloaded: the page already has what the roles need. The names come from the list that is asked for."""
     import yaml
@@ -546,7 +559,7 @@ def _genpwd(args):
 # The two programs below are simulated: a page cannot install anything. The files that they leave are the real ones.
 
 RELEASE = "2026.1"
-TOOLS = ["ansible", "ansible-inventory", "kolla-ansible", "kolla-genpwd"]
+TOOLS = ["ansible", "ansible-inventory", "ansible-vault", "kolla-ansible", "kolla-genpwd"]
 OUTSIDE = """error: externally-managed-environment
 
 \u00d7 This environment is externally managed
@@ -641,6 +654,6 @@ def _pip(args):
 
 
 sys.path.append(LIBRARY)
-PROGRAMS.update({"ansible": _ansible, "ansible-inventory": _ansible_inventory, "kolla-genpwd": _genpwd})  # noqa: F821
+PROGRAMS.update({"ansible": _ansible, "ansible-inventory": _ansible_inventory, "ansible-vault": _ansible_vault, "kolla-genpwd": _genpwd})  # noqa: F821
 PROGRAMS.update({"python3": _python, "pip": _pip, "pip3": _pip})  # noqa: F821
 PROGRAMS["kolla-ansible"] = _kolla_ansible  # noqa: F821, the table of `bootstrap.py`, which runs before this file
