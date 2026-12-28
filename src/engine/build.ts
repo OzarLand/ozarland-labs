@@ -58,6 +58,7 @@ export interface DeployHost {
   past?: PastStep[];
   /** Images with a new build in the registry, such as `glance-api`. */
   new_builds?: string[];
+  registry?: Deployment['registry'];
   /** The services answer in HTTPS, with a certificate that ends in some days. The next one is in `~/new-certificate`. */
   certificate?: { days_left: number };
   /** Disks that someone plugged into a server since the last deployment. */
@@ -209,6 +210,7 @@ export interface KollaStart {
 /** The deployment of the lab, and what went wrong with its servers since. */
 function deploymentOf({ deploy_host: d = {}, new_servers = [] }: CloudDescription, { deployment }: KollaStart, now: number): Deployment {
   const result: Deployment = { ...structuredClone(deployment), strangers: d.strangers ?? [], in_service: d.in_service ?? false, new_builds: d.new_builds ?? [] };
+  if (d.registry) result.registry = d.registry;
   if (d.certificate) result.certificates = certificatesOf(now, d.certificate.days_left);
   if (d.in_service) result.commands = d.commands ?? DAILY;
   for (const { host, file, from, to } of d.edited ?? []) {

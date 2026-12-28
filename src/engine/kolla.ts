@@ -9,11 +9,11 @@ import { md5 } from 'js-md5';
 import { DATABASE, POSITION, databaseStarted, logTime, strangeSetting } from './database.ts';
 import { haproxyStarts } from './certificates.ts';
 import type { Cloud } from './cloud.ts';
-import { imageId, shortName } from './containers.ts';
+import { imageId, shortName, usualImage } from './containers.ts';
 import { BACKUPS, BACKUP_TEXT, cardsOf, folderOf, hasAgents, hasRead, loadFiles, setting, textOf, tidy, writeFile } from './deployed.ts';
 import { agentOf, agentRuns, helperRuns, hostAddress, isUp, operate, stopTime } from './hosts.ts';
 import { stableId } from './ids.ts';
-import { askContainers, askServices, firstSteps, keepImage, portAnswers, prepare } from './services.ts';
+import { askContainers, askServices, firstSteps, inRegistry, keepImage, portAnswers, prepare } from './services.ts';
 import { SYSTEM, askSystem, getent, unit } from './system.ts';
 import { computes } from './placement.ts';
 import type { DeployedContainer, Deployment, Host } from './types.ts';
@@ -57,8 +57,10 @@ export function refuse(args: string[], deployment: Deployment): string | undefin
     return commands.length ? `This lab runs ${commands.join(' and ')}. "${command}" comes later in the path.` : `The servers of this lab are still empty, and they stay so. "${command}" comes later in the path.`;
   }
   if (command && !commands.includes(command)) return `This lab runs ${commands.join(', ')}. "${command}" is not simulated.`;
-  if (command === 'stop' && values('-t', '--tags', '--skip-tags').length) return 'This lab only stops whole servers: use "stop" without a tag.';
   const tags = values('-t', '--tags').flatMap((t) => t.split(','));
+  if (command === 'stop' && (values('--skip-tags').length || tags.some((t) => t !== 'heat'))) {
+    return 'This lab only stops whole servers, or Heat: use "stop" without a tag, or with "-t heat".';
+  }
   if (!bare && (!tags.length || tags.some((t) => t !== 'nova' && t !== 'nova-cell'))) {
     return 'The hosts of this lab only know how to deploy Nova. Add "-t nova" to your command.';
   }
@@ -215,6 +217,7 @@ function compare(call: Call): Answer {
 function startAgain(call: Call): Answer {
   const { cloud, deployment, host, args, dry } = call;
   if (dry) return { changed: true };
+  if (!inRegistry(call)) return failed(`The requested image does not exist: ${args.image}`);
   const { containers, bare, rebuilt } = deployment.hosts[host.name]!;
   const params = paramsOf(args);
   const image = shortName(args.image);
@@ -227,6 +230,8 @@ function startAgain(call: Call): Answer {
   if (bare) {
     keepImage(call);
     Object.assign(kept, { image, checked: Boolean(args.healthcheck?.test), rebuilt: rebuilt.includes(image) });
+    if (args.image === usualImage(image)) delete kept.image_name;
+    else kept.image_name = args.image;
   }
   const folder = (args.volumes ?? []).map((v: string) => /^(\/etc\/kolla\/[^:]+?)\/?:\/var\/lib\/kolla\/config_files/.exec(v)?.[1]).find(Boolean);
   if (folder && folder !== folderOf(args.name)) kept.folder = folder;
@@ -263,6 +268,7 @@ function cellTable({ cells }: Deployment): string {
   return [line, text[0], line, ...text.slice(1), line, ''].join('\n');
 }
 
+const LIBVIRT_VERSION = 'libvirtd (libvirt) 10.0.0\n';
 const NO_CELL = '00000000-0000-0000-0000-000000000000';
 
 /** The containers that run one command and stop: the database, the cells, a look inside an image. */
@@ -270,7 +276,7 @@ function runOnce(call: Call): Answer {
   const { deployment, host, args, dry } = call;
   const command: string = args.command ?? '';
   // Never shown: it only has to be the same as the one that runs.
-  if (command === 'libvirtd --version') return printed('libvirtd (libvirt) 10.0.0\n');
+  if (command === 'libvirtd --version') return printed(LIBVIRT_VERSION);
   if (command === 'ls /usr/local/bin/kolla_nova_libvirt_start') return printed('/usr/local/bin/kolla_nova_libvirt_start\n');
   if (command.includes('cell_v2 list_cells')) return printed(cellTable(deployment));
   if (dry) return { changed: true };
@@ -362,7 +368,7 @@ function containerFacts(call: Call): Answer {
   // Without names, all of them.
   const found = (call.args.name?.length ? ([call.args.name].flat() as string[]) : Object.keys(containers)).filter((n) => containers[n] && isRunning(call, n));
   // Without the name of an image in the simulation, only `nova_libvirt` is asked for.
-  const image = (n: string) => imageId(containers[n]!.image ?? 'nova-libvirt', containers[n]!.rebuilt);
+  const image = (n: string) => imageId(containers[n]!.image_name ?? containers[n]!.image ?? 'nova-libvirt', containers[n]!.rebuilt);
   return { changed: false, containers: Object.fromEntries(found.map((n) => [n, { Name: `/${n}`, Image: image(n), State: { Status: 'running', Running: true } }])) };
 }
 
@@ -397,9 +403,14 @@ function toolbox(call: Call): Answer {
       if (a.name.startsWith('backup_')) once(call, BACKUP_USER);
       // Two tasks give the same user, and do not log in to the database in the same way.
       return once(call, [module_name, a.name, a.password, a.host, a.priv]);
+    case 'openstack.cloud.catalog_service': {
+      const { removed_services: removed = [] } = call.cloud.state;
+      if (!removed.includes(a.name)) return once(call, [module_name, a]);
+      if (!call.dry) call.cloud.state.removed_services = removed.filter((n) => n !== a.name);
+      return { changed: true };
+    }
     case 'mysql_db':
     case 'rabbitmq_user':
-    case 'openstack.cloud.catalog_service':
     case 'openstack.cloud.endpoint':
     case 'openstack.cloud.identity_role':
     case 'openstack.cloud.project':
@@ -417,6 +428,8 @@ function command(call: Call): Answer {
     return printed(JSON.stringify(computes(call.cloud.state).map((h) => ({ Host: h.name }))));
   }
   if (/nova-manage cell_v2 discover_hosts/.test(text)) return printed('');
+  // The builds of one release have the same version.
+  if (/exec nova_libvirt libvirtd --version$/.test(text)) return printed(LIBVIRT_VERSION);
   if (/ls \/run\/libvirtd\.pid$/.test(text)) return printed('/run/libvirtd.pid\n');
   if (/saslpasswd2 -c -p -a libvirt nova$/.test(text)) return printed('');
   // Nova reads the list of the cells again: nothing to see from outside.
@@ -437,7 +450,7 @@ const MODULES: Record<string, (call: Call) => Answer> = {
   kolla_container_facts: containerFacts,
   kolla_toolbox: toolbox,
   command,
-  docker_image_info: ({ args, deployment, host }) => ({ changed: false, images: [{ Id: imageId(shortName(args.name), deployment.hosts[host.name]!.rebuilt.includes(shortName(args.name))) }] }),
+  docker_image_info: ({ args, deployment, host }) => ({ changed: false, images: [{ Id: imageId(args.name, deployment.hosts[host.name]!.rebuilt.includes(shortName(args.name))) }] }),
   modprobe: (call) => once(call, ['modprobe', call.host.name, call.args.name]),
   sysctl: (call) => once(call, ['sysctl', call.host.name, call.args.name, call.args.value]),
   systemd: (call) => (call.args.masked && !call.args.state ? once(call, ['masked', call.host.name, call.args.name]) : unit(call)),

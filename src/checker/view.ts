@@ -82,6 +82,8 @@ export interface CloudView {
     complete: boolean;
     /** Containers, by their names in one line: those that started since the lab did, and those that are stopped or unhealthy. */
     touched: string;
+    /** In a lab with a registry: those whose image is not of the last delivery. */
+    older: string;
     /** Those that have not read the files of the server yet: they will at their next start. */
     behind: string;
     /** Those that never restarted. */
@@ -95,6 +97,8 @@ export interface CloudView {
     certificate: '' | 'current' | 'renewed';
     /** Containers that restarted, apart from HAProxy and ProxySQL: these two go together, and only the APIs notice. */
     touched_behind: string;
+    /** What is left of Heat there: its containers, stopped or not, and its doors in HAProxy. */
+    heat: string;
     /** On the control host: the port where the dashboard answers. `0`: nowhere. */
     dashboard_port: number;
     /** The volume group on its second disk. */
@@ -130,6 +134,7 @@ function containersOf(state: CloudState, host: Host, now: number) {
   const those = (test: (c: DeployedContainer, name: string) => boolean) => all.filter(([name, c]) => test(c, name)).map(([name]) => name);
   return {
     touched: those((c) => c.started_at !== null).join(' '),
+    older: those((c) => Boolean(deployment!.registry) && !c.image_name?.endsWith(`:${deployment!.registry!.tags.at(-1)}`)).join(' '),
     behind: those((c, name) => !hasRead(deployment!, host.name, name, c)).join(' '),
     kept: those((c) => c.started_at === null),
     touched_behind: those((c, name) => c.started_at !== null && name !== 'haproxy' && name !== 'proxysql').join(' '),
@@ -250,6 +255,7 @@ export function viewOf(state: CloudState, files: Files = {}, now = Date.now() + 
       role: h.role,
       ram_mb: h.ram,
       in_lists: [...(computes(state).includes(h) ? ['nova'] : []), ...(kindsOf(h, now).length ? ['neutron'] : [])],
+      heat: Object.keys(state.deployment?.hosts[h.name]?.containers ?? {}).filter((n) => n.startsWith('heat_')).sort().concat(h.role === 'control' ? ['heat_api_front', 'heat_api_cfn_front'].filter((f) => portOf(state, f)) : []).join(' '),
       dashboard_port: h.role === 'control' && 'horizon' in (state.deployment?.hosts[h.name]?.containers ?? {}) ? (portOf(state, 'horizon_front') ?? 0) : 0,
       certificate: h.role !== 'control' || !state.deployment ? '' : ({ [CURRENT]: 'current', [RENEWED]: 'renewed' } as const)[served(state) ?? ''] ?? '',
       volume_group: state.deployment?.hosts[h.name]?.disks?.find((d) => d.group)?.group ?? '',

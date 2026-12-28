@@ -1,7 +1,7 @@
 /** What a new server says about itself: an Ubuntu 24.04, and nothing of OpenStack. The outputs are rebuilt by hand. */
 import { defineCommand } from 'just-bash';
 import { TIME_SERVICE, cardsOf } from '../engine/deployed.ts';
-import { imageId, shortName } from '../engine/containers.ts';
+import { imageId, shortName, usualImage } from '../engine/containers.ts';
 import { hostAddress } from '../engine/hosts.ts';
 import { stableHex } from '../engine/ids.ts';
 import { DOCKER_VERSION, clockStatus } from '../engine/system.ts';
@@ -91,11 +91,12 @@ async function docker(args: string[], m: Machine): Promise<ToolResult> {
   if (line === '--version' || line === '-v') return out(`${DOCKER_VERSION}\n`);
   if (/^(images|image ls)$/.test(line)) {
     const { images, rebuilt, containers: running } = placeOf(m);
-    const rows = images.map((image) => [...(/^(.*):([^:]+)$/.exec(image)!.slice(1) as [string, string]), imageId(shortName(image), rebuilt.includes(shortName(image)))]);
+    const rows = images.map((image) => [...(/^(.*):([^:]+)$/.exec(image)!.slice(1) as [string, string]), imageId(image, rebuilt.includes(shortName(image)))]);
     // The build that lost its tag stays there as long as nobody removes it.
-    for (const image of rebuilt) if (Object.values(running).some((c) => c.image === image && !c.rebuilt)) rows.push([`quay.io/openstack.kolla/${image}`, '<none>', imageId(image)]);
+    for (const image of rebuilt) if (Object.values(running).some((c) => c.image === image && !c.rebuilt)) rows.push([usualImage(image).replace(/:[^:]+$/, ''), '<none>', imageId(image)]);
     const width = Math.max(13, ...rows.map(([name]) => name!.length + 3));
-    const text = ([name, tag]: string[], id: string) => `${name!.padEnd(width)}${tag!.padEnd(25)}${id}\n`;
+    const tags = Math.max(25, ...rows.map(([, tag]) => tag!.length + 3));
+    const text = ([name, tag]: string[], id: string) => `${name!.padEnd(width)}${tag!.padEnd(tags)}${id}\n`;
     return out(text(['REPOSITORY', 'TAG'], 'IMAGE ID') + rows.map((r) => text(r, r[2]!.slice(7, 19))).join(''));
   }
   if (hasContainers(m) || /^(container )?(ps|ls|inspect)\b/.test(line)) return containers(args, m);

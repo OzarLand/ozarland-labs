@@ -1,0 +1,149 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 44
+title: Go back to the last image
+summary: Since the last delivery, Glance answers every request with an error. The others are fine. Take one service back, with one line.
+level: advanced
+minutes: 20
+releases: ["2026.1"]
+cloud: island
+changes:
+  deploy_host:
+    registry:
+      address: registry.island.lab:5000/kolla
+      tags: [2026.1-ubuntu-noble-20261201, 2026.1-ubuntu-noble-20261215]
+      broken: ["registry.island.lab:5000/kolla/glance-api:2026.1-ubuntu-noble-20261215"]
+    files:
+      deliveries.txt: |
+        Our own images, in registry.island.lab:5000/kolla. One tag for each delivery.
+
+        2026.1-ubuntu-noble-20261201   first of December. It ran well for two weeks.
+        2026.1-ubuntu-noble-20261215   the last one. It runs everywhere now.
+
+        We keep the last two. Safa
+    past:
+      - write:
+          /etc/kolla/globals.yml: |
+            ---
+            # The settings of this cloud. Everything else keeps the default value of Kolla-Ansible.
+            kolla_base_distro: "ubuntu"
+            kolla_internal_vip_address: "192.0.2.5"
+            network_interface: "ens3"
+            neutron_external_interface: "ens4"
+
+            # The images of the island. A new delivery: change the tag, then pull and deploy.
+            docker_registry: "registry.island.lab:5000"
+            docker_namespace: "kolla"
+            openstack_tag: "2026.1-ubuntu-noble-20261215"
+        run: kolla-ansible deploy -i multinode
+
+objectives:
+  - id: healthy
+    text: "`openstack image list` ends with an error 500, and `docker ps` says that `glance_api` is `healthy`. What does this mean?"
+    question:
+      choices:
+        - text: "The health check asks a small question, and Glance can still answer this one"
+          correct: true
+          why: "`healthy` means that one address of the service answers. It is a good sign, and not a proof. The proof is a real request, like the one that has just failed."
+        - text: "Docker shows an old state, and it will change in a minute"
+          why: "Docker asks every 30 seconds. Wait as long as you like: it stays `healthy`."
+        - text: "The error comes from another service"
+          why: "Keystone gives you a token, and `openstack server list` works. Only the requests to Glance fail."
+      shown_by: "openstack image list >/dev/null 2>&1 || echo 'image list: error'; ssh control-1 docker ps --filter name=glance_api"
+      shows: "(healthy)"
+    hints:
+      - "Look at both: `openstack image list`, then `ssh control-1 docker ps --filter name=glance_api`. Which build is it? The tag ends with a date."
+
+  - id: glance
+    text: "Glance answers: `glance_api` runs the build of the first of December."
+    check: { resource: host, name: control-1, where: { older: glance_api, sick: "" } }
+    hints:
+      - "`cat deliveries.txt` gives the tags, and `cat /etc/kolla/globals.yml` the one that everybody has."
+      - "`openstack_tag` is for all the services. Each service can have its own tag, which wins: for Glance, `glance_tag`."
+      - "Add a line to `globals.yml`: `echo 'glance_tag: \"2026.1-ubuntu-noble-20261201\"' >> /etc/kolla/globals.yml`."
+      - "Then the two commands of [Update one image](../kolla-image/), with the same tag for both: `kolla-ansible pull -i multinode -t glance > pull.txt`, then `kolla-ansible deploy -i multinode -t glance > run.txt`."
+
+  - id: lasts
+    text: "`globals.yml` says it: Glance has the build of the first of December, and all the others keep the last one."
+    check: { resource: deploy, name: deploy, where: { glance_tag: 2026.1-ubuntu-noble-20261201, openstack_tag: 2026.1-ubuntu-noble-20261215 } }
+    hints:
+      - "Leave `openstack_tag` as it is, and add `glance_tag` under it."
+
+  - id: only
+    text: "`glance_api` is the only container that has restarted, on the three servers."
+    check:
+      - { resource: host, name: control-1, where: { touched: glance_api } }
+      - { resource: host, name: compute-1, where: { touched: "" } }
+      - { resource: host, name: compute-2, where: { touched: "" } }
+    hints:
+      - "This one closes with the right run. Did other containers restart? The run had no `-t glance`, or `openstack_tag` changed. Use \"Start over\"."
+
+  - id: forgotten
+    text: "In January, a good delivery comes: `20270115`. Jo changes `openstack_tag`, then runs `pull` and `deploy`. Your line is still there. What does Glance do?"
+    question:
+      choices:
+        - text: "It stays on the first of December: `glance_tag` wins"
+          correct: true
+          why: "This line is a promise that somebody must take back. Without a note, Glance gets no correction any more, and no command complains. Write above it why it is there, and when it can go."
+        - text: "It takes the new build: the last tag wins"
+          why: "The dates do not count. The more precise setting wins, whatever its value."
+        - text: "The run stops, because the two tags differ"
+          why: "Two tags side by side are allowed. You have just used them."
+      shown_by: "echo 'glance_tag: \"2026.1-ubuntu-noble-20261201\"' >> /etc/kolla/globals.yml; sed -i 's/^openstack_tag.*/openstack_tag: \"2026.1-ubuntu-noble-20270115\"/' /etc/kolla/globals.yml; kolla-ansible deploy -i multinode -t glance > run.txt 2>/dev/null; ssh control-1 docker ps --filter name=glance_api"
+      shows: "glance-api:2026.1-ubuntu-noble-20261201"
+    hints:
+      - "`glance_tag` takes the value of `openstack_tag` when nobody gives it another one. You gave it another one."
+
+  - id: shop
+    text: "`shop` answers all the time."
+    keep: true
+    check: { resource: server, name: shop, where: { status: ACTIVE, interrupted: false, reachable: icmp } }
+    hints: []
+
+solution:
+  - openstack image list || echo "an error"
+  - openstack server list
+  - ssh control-1 docker ps --filter name=glance_api
+  - cat deliveries.txt
+  - tail -4 /etc/kolla/globals.yml
+  - "echo '# The build of 15 December answers with errors 500. Remove this line with the next delivery.' >> /etc/kolla/globals.yml"
+  - "echo 'glance_tag: \"2026.1-ubuntu-noble-20261201\"' >> /etc/kolla/globals.yml"
+  - kolla-ansible pull -i multinode -t glance > pull.txt
+  - ssh control-1 docker images | grep glance
+  - kolla-ansible deploy -i multinode -t glance > run.txt
+  - tail -6 run.txt
+  - ssh control-1 docker ps --filter name=glance_api
+  - openstack image list
+  - sleep 40
+  - ping -c 2 203.0.113.150
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: the run comes without the setting
+    commands:
+      - kolla-ansible pull -i multinode -t glance
+      - kolla-ansible deploy -i multinode -t glance
+      - sleep 40
+    open: [healthy, glance, lasts, only, forgotten]
+  - name: the tag of everybody goes back
+    commands:
+      - sed -i 's/20261215/20261201/' /etc/kolla/globals.yml
+      - kolla-ansible deploy -i multinode
+      - sleep 40
+    open: [healthy, glance, lasts, only, forgotten, shop]
+  - name: the tag of everybody goes back, for a run on Glance
+    commands:
+      - sed -i 's/20261215/20261201/' /etc/kolla/globals.yml
+      - kolla-ansible deploy -i multinode -t glance
+      - sleep 40
+    open: [healthy, lasts, forgotten]
+  - name: the tag has a mistake
+    commands:
+      - "echo 'glance_tag: \"2026.1-ubuntu-noble-20261202\"' >> /etc/kolla/globals.yml"
+      - kolla-ansible deploy -i multinode -t glance || true
+      - sleep 40
+    open: [healthy, glance, lasts, only, forgotten]
+
+learn_more:
+  - { title: "Operating Kolla: images and tags", url: "https://docs.openstack.org/kolla-ansible/2026.1/user/operating-kolla.html" }

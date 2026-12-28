@@ -45,8 +45,11 @@ function catalog(state: CloudState) {
     service('orchestration', 'heat', `${places.identity}/v1/${state.projects[0]!.id}`.replace(':5000', ':8004')),
     service('cloudformation', 'heat-cfn', `${places.identity}/v1`.replace(':5000', ':8000')),
   ];
-  return [...all.filter(({ type }) => (type === 'block-storage' ? 'volume' : type) in places), ...heat];
+  const known = [...all.filter(({ type }) => (type === 'block-storage' ? 'volume' : type) in places), ...heat];
+  return known.filter(({ name }) => !state.removed_services?.includes(name));
 }
+
+const serviceView = ({ id, name, type }: ReturnType<typeof catalog>[number]) => ({ id, name, type, enabled: true, links: {} });
 
 function signIn(cloud: Cloud, req: ApiRequest): ApiResponse {
   const { state } = cloud;
@@ -127,8 +130,18 @@ export function identity(cloud: Cloud, req: ApiRequest): ApiResponse {
     if (caller.admin) return;
     throw new ApiError(403, 'forbidden', `You are not authorized to perform the requested action: identity:${action}.`);
   };
-  if (req.method !== 'GET') throw notSimulated(req);
   const [, , kind, id, sub] = req.path.split('/').map(decodeURIComponent);
+  if (kind === 'services' && id && !sub && ['GET', 'DELETE'].includes(req.method)) {
+    adminOnly(`${req.method === 'GET' ? 'get' : 'delete'}_service`);
+    const found = catalog(state).find((s) => s.id === id);
+    if (!found) throw new ApiError(404, 'notFound', `Could not find service: ${id}.`);
+    if (req.method === 'GET') return json(200, { service: serviceView(found) });
+    // The others hold the cloud: what OpenStack does without one of them is not simulated.
+    if (!found.name.startsWith('heat')) throw notSimulated(req);
+    (state.removed_services ??= []).push(found.name);
+    return { status: 204, headers: {}, body: '' };
+  }
+  if (req.method !== 'GET') throw notSimulated(req);
   if (kind === 'auth' && id === 'catalog') return json(200, { catalog: catalog(state), links: {} });
   if ((kind === 'auth' && id === 'projects') || (kind === 'users' && id === caller.user.id && sub === 'projects')) {
     return json(200, { projects: [projectView(caller.project)], links: {} });
@@ -136,7 +149,7 @@ export function identity(cloud: Cloud, req: ApiRequest): ApiResponse {
   if (sub) throw notSimulated(req);
   if (kind === 'services' && !id) {
     adminOnly('list_services');
-    return json(200, { services: filterItems(catalog(state).map((s) => ({ id: s.id, name: s.name, type: s.type, enabled: true, links: {} })), req.query), links: {} });
+    return json(200, { services: filterItems(catalog(state).map(serviceView), req.query), links: {} });
   }
   if (kind === 'projects') {
     if (!id) {

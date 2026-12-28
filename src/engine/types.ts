@@ -424,6 +424,8 @@ export interface CloudState {
   hosts: Host[];
   /** Only when the learner has the deploy host, and `kolla-ansible`. */
   deployment?: Deployment;
+  /** The services that somebody deleted from Keystone, by their name. */
+  removed_services?: string[];
   /** The network at the other end of the external cable. */
   outside?: { cidr: string; gateway: string };
 }
@@ -447,6 +449,8 @@ export interface Deployment {
   in_service: boolean;
   /** The images that have a new build in the registry, by the last part of their name. */
   new_builds: string[];
+  /** The registry of the island: where its images are, their tags from the oldest to the newest, and the images that do not work. */
+  registry?: { address: string; tags: string[]; broken?: string[] };
   /** The two network interfaces of each host: the first has its address, the second has none. */
   interfaces: [string, string];
   /** The texts of the files, by their MD5: many hosts have the same ones. */
@@ -512,6 +516,8 @@ export interface DeployedContainer {
   /** The last part of the name of its image, and whether Docker checks its health. Only for a first deployment. */
   image?: string;
   checked?: boolean;
+  /** The whole name of its image, when it is not the usual one (`usualImage`). */
+  image_name?: string;
   /** It runs the new build of its image. */
   rebuilt?: boolean;
   /** Where its files are on the host, when its name does not say it. */

@@ -86,10 +86,20 @@ export class Cloud {
       const known = service === 'identity';
       return errorResponse(service as Service, known ? new ApiError(500, 'Internal Server Error', 'An unexpected error prevented the server from fulfilling your request.') : new ApiError(501, 'notImplemented', 'What this service says without its database is not simulated.'));
     }
+    // The health check of Glance asks it nothing about the images.
+    if (service === 'image' && this.isBroken('glance_api') && !/^\/(versions)?$/.test(pathname)) {
+      return errorResponse('image', new ApiError(500, 'Internal Server Error', 'The server has either erred or is incapable of performing the requested operation.'));
+    }
     const answer = this.answer(method, new URL(`${CLOUD_URL}/${service}${pathname}${search}`), headers, body);
     // The services write their links with the address of the other labs.
     const moved = Object.entries(places).reduce((text, [name, place]) => text.replaceAll(`${CLOUD_URL}/${name}`, place!), answer.body);
     return { ...answer, body: moved };
+  }
+
+  /** Its image is one of those that do not work. */
+  private isBroken(container: string): boolean {
+    const { registry, hosts = {} } = this.state.deployment ?? {};
+    return Object.values(hosts).some(({ containers: c }) => registry?.broken?.includes(c[container]?.image_name ?? ''));
   }
 
   private answer(method: string, { pathname, searchParams }: URL, headers: Record<string, string>, body: string | null): ApiResponse {

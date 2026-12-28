@@ -57,6 +57,8 @@ after the other. These are written; the rest is on the way.
 | 21. [A week without Jo](labs/kolla-week/) | Four jobs alone, in the right order, while the shop sells |
 | 22. [See before you change](labs/kolla-preview/) | `--check --diff`: what the next run would change, before it writes |
 | 23. [One server is different](labs/kolla-one-server/) | An exception for one compute host, and which file wins |
+| 24. [Go back to the last image](labs/kolla-go-back/) | A bad build of Glance, a registry with dated tags, and one line |
+| 25. [Take a service away](labs/kolla-remove-service/) | One word in `globals.yml` removes nothing: stop first, then forget |
 
 ## How it works
 

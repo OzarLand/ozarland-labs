@@ -5,9 +5,12 @@ import type { Host } from './types.ts';
 /** The last part of the name of an image, without its tag. */
 export const shortName = (image: string) => /([^/:]+)(?::[^/:]+)?$/.exec(image)?.[1] ?? image;
 
-/** Two builds of an image have the same name and the same tag, and only this tells one from the other. */
-export function imageId(name: string, rebuilt = false): string {
-  const seed = `quay.io/openstack.kolla/${name}:2026.1-ubuntu-noble${rebuilt ? ' rebuilt' : ''}`;
+/** The whole name of an image, when the settings say nothing of the registry and of the tag. */
+export const usualImage = (name: string) => `quay.io/openstack.kolla/${name}:2026.1-ubuntu-noble`;
+
+/** Two builds of an image may have the same name and the same tag, and only this tells one from the other. */
+export function imageId(image: string, rebuilt = false): string {
+  const seed = `${image.includes('/') ? image : usualImage(image)}${rebuilt ? ' rebuilt' : ''}`;
   return `sha256:${md5(seed)}${md5(`${seed} `)}`;
 }
 

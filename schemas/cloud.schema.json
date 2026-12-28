@@ -127,6 +127,17 @@
             }
           }
         },
+        "registry": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["address", "tags"],
+          "description": "A registry of the island, with a tag for each delivery, from the oldest to the newest.",
+          "properties": {
+            "address": { "type": "string" },
+            "tags": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+            "broken": { "type": "array", "items": { "type": "string" }, "description": "Whole names of images that do not work. Only for glance-api: it then answers with an error 500." }
+          }
+        },
         "new_builds": { "type": "array", "items": { "$ref": "#/definitions/name" }, "description": "Images with a new build in the registry, under the same tag." },
         "certificate": {
           "type": "object",
