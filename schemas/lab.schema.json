@@ -90,7 +90,7 @@
       "additionalProperties": false,
       "required": ["resource", "name"],
       "properties": {
-        "resource": { "enum": ["keypair", "server", "network", "subnet", "router", "floating_ip", "security_group", "host"] },
+        "resource": { "enum": ["keypair", "server", "network", "subnet", "router", "floating_ip", "security_group", "volume", "host"] },
         "name": { "type": "string" },
         "where": {
           "type": "object",

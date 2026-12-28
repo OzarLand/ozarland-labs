@@ -65,6 +65,7 @@ sys.argv = ["openstack"]  # the client takes its own name from here
 from openstackclient import shell  # noqa: E402
 
 from openstackclient.common.clientmanager import ClientManager  # noqa: E402
+from openstackclient.volume import client as volume_client  # noqa: E402
 from osc_lib.clientmanager import ClientCache  # noqa: E402
 
 BASE_ENV = dict(os.environ)
@@ -113,9 +114,10 @@ def _forget_connections():
     """The client keeps its connections, so its account, until its process ends. Here each command is a new one."""
     for owner in ClientManager.__mro__:
         for name, value in vars(owner).items():
-            # The volume client can only be made once in a process. This cloud has no volumes: it can stay.
-            if isinstance(value, ClientCache) and name != "volume":
+            if isinstance(value, ClientCache):
                 value._handle = None
+    # The client removes this line each time it makes a volume client, and fails when it is no longer there.
+    volume_client.API_VERSIONS.setdefault("2", "cinderclient.v2.client.Client")
 
 
 def run(request):

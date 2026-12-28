@@ -36,7 +36,7 @@ export function json(status: number, body: unknown, headers: Record<string, stri
   };
 }
 
-export type Service = 'identity' | 'image' | 'compute' | 'network';
+export type Service = 'identity' | 'image' | 'compute' | 'network' | 'volume';
 
 const TITLES: Record<number, string> = {
   400: 'Bad Request',
@@ -44,6 +44,7 @@ const TITLES: Record<number, string> = {
   403: 'Forbidden',
   404: 'Not Found',
   409: 'Conflict',
+  413: 'Request Entity Too Large',
   500: 'Internal Server Error',
   501: 'Not Implemented',
 };
@@ -55,6 +56,7 @@ export function errorResponse(service: Service, error: ApiError): ApiResponse {
     case 'identity':
       return json(status, { error: { code: status, message, title: TITLES[status] ?? 'Error' } });
     case 'compute':
+    case 'volume':
       return json(status, { [kind]: { code: status, message } });
     case 'network':
       return json(status, { NeutronError: { type: kind, message, detail: '' } });

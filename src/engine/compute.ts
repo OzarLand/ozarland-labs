@@ -1,5 +1,6 @@
 /** Nova: flavors, key pairs, and the life of the VMs. */
 import { md5 } from 'js-md5';
+import { noAnswer, rebuildDisks, serverVolumes, unplugVolumes } from './volumes.ts';
 import { ApiError, CLOUD_URL, json, notSimulated } from './http.ts';
 import type { ApiRequest, ApiResponse } from './http.ts';
 import type { Caller, Cloud } from './cloud.ts';
@@ -92,6 +93,7 @@ function applyStep(cloud: Cloud, server: Server, task: Task, at: number): void {
       return;
     case 'delete':
       unplugServer(cloud, server);
+      unplugVolumes(cloud.state, server);
       cloud.state.servers = cloud.state.servers.filter((s) => s.id !== server.id);
       return;
     case 'stop':
@@ -100,10 +102,12 @@ function applyStep(cloud: Cloud, server: Server, task: Task, at: number): void {
       return finish('stopped');
     case 'reboot':
       server.interrupted = true;
+      if (task.hard) rebuildDisks(cloud.state, server);
       askAddress(cloud.state, server, at);
       portsTo('ACTIVE');
       return finish('active');
     case 'start':
+      server.disks = server.mappings.map(({ volume_id, device }) => ({ volume_id, device }));
       askAddress(cloud.state, server, at);
       portsTo('ACTIVE');
       return finish('active');
@@ -237,7 +241,7 @@ function serverView(c: Context, server: Server, version: number) {
     'OS-EXT-STS:task_state': taskState(server),
     'OS-EXT-STS:vm_state': server.vm_state,
     'OS-EXT-STS:power_state': { building: 0, active: 1, stopped: 4, error: 0 }[server.vm_state === 'resized' ? server.resized_from! : server.vm_state],
-    'os-extended-volumes:volumes_attached': [],
+    'os-extended-volumes:volumes_attached': server.mappings.map((m) => ({ id: m.volume_id, ...(version >= 3 ? { delete_on_termination: false } : {}) })),
     ...(server.fault ? { fault: server.fault } : {}),
     ...(caller.admin
       ? {
@@ -295,7 +299,7 @@ function createServer(c: Context, req: ApiRequest): ApiResponse {
   }
   const disks: Record<string, unknown>[] = asked.block_device_mapping_v2 ?? [];
   if (disks.some((d) => d.source_type !== 'image' || d.destination_type !== 'local') || disks.length > 1) {
-    throw unknown('This simulated cloud has no volumes yet.');
+    throw unknown('This simulated cloud does not start a VM from a volume, nor with one.');
   }
   if (typeof asked.name !== 'string' || !asked.name.trim() || asked.name.length > 255) {
     throw bad("Invalid input for field/attribute name. Value must be a name of 1 to 255 characters.");
@@ -353,6 +357,8 @@ function createServer(c: Context, req: ApiRequest): ApiResponse {
     interrupted: false,
     online: false,
     dns: [],
+    mappings: [],
+    disks: [],
     open: false,
     actions: [newAction('create', now)],
   }));
@@ -457,19 +463,16 @@ function act(c: Context, server: Server, body: Record<string, any>, req: ApiRequ
       return begin('start', 'start', ['stopped'], PACE.start);
     case 'os-stop':
       return begin('stop', 'stop', ['active', 'error'], PACE.stop);
-    case 'reboot':
-      return begin('reboot', 'reboot', ['active', ...(body.reboot?.type === 'HARD' ? (['stopped', 'error'] as const) : [])], PACE.reboot);
+    case 'reboot': {
+      const hard = body.reboot?.type === 'HARD';
+      const answer = begin('reboot', 'reboot', ['active', ...(hard ? (['stopped', 'error'] as const) : [])], PACE.reboot);
+      server.task!.hard = hard;
+      return answer;
+    }
     case 'os-getConsoleOutput': {
       if (!server.host) throw conflict(`Instance ${server.id} is not ready`);
       if (!agentReady(state.hosts.find((h) => h.name === server.host)!, cloud.now())) {
-        // Nova asks the agent, waits a minute for its answer, and gives up.
-        cloud.advance(60);
-        throw new ApiError(
-          500,
-          'computeFault',
-          'Unexpected API Error. Please report this at http://bugs.launchpad.net/nova/ and attach the Nova API log if ' +
-            "possible.\n<class 'oslo_messaging.exceptions.MessagingTimeout'>",
-        );
+        throw noAnswer(cloud);
       }
       const text = consoleText(cloud, server, state.images.find((i) => i.id === server.image_id));
       const length = body[name]?.length;
@@ -577,6 +580,7 @@ function servers(c: Context, req: ApiRequest, parts: string[]): ApiResponse {
     throw notSimulated(req);
   }
   if (sub === 'action' && req.method === 'POST') return act(c, server, req.body, req);
+  if (sub === 'os-volume_attachments') return serverVolumes(cloud, caller, server, req, subId, version);
   if (req.method !== 'GET') throw notSimulated(req);
   if (sub === 'os-interface' && !subId) {
     const interfaceAttachments = state.ports
@@ -590,7 +594,6 @@ function servers(c: Context, req: ApiRequest, parts: string[]): ApiResponse {
       }));
     return json(200, { interfaceAttachments });
   }
-  if (sub === 'os-volume_attachments' && !subId) return json(200, { volumeAttachments: [] });
   if (sub === 'os-security-groups' && !subId) {
     const security_groups = state.security_groups
       .filter((g) => g.project_id === server.project_id && server.security_groups.includes(g.name))
@@ -611,9 +614,22 @@ function servers(c: Context, req: ApiRequest, parts: string[]): ApiResponse {
     if (!subId) return json(200, { instanceActions: [...server.actions].reverse().map(view) });
     const action = server.actions.find((a) => a.request_id === subId);
     if (!action) throw missing(`Action for request_id ${subId} on instance ${server.id} not found`);
-    return json(200, { instanceAction: { ...view(action), events: [] } });
+    // Nova shows its events to the administrator, and to everyone from 2.51.
+    const events = action.result === undefined || !(caller.admin || version >= 51) ? [] : [eventView(action)];
+    return json(200, { instanceAction: { ...view(action), events } });
   }
   throw notSimulated(req);
+}
+
+/** What the agent of the host noted about an action. The trace of an error is not simulated. */
+function eventView({ action, start_time, updated_at, result }: Server['actions'][number]) {
+  return {
+    event: `compute_${action}`,
+    start_time: micro(start_time),
+    finish_time: result ? micro(updated_at) : null,
+    result: result ?? null,
+    traceback: null,
+  };
 }
 
 // ---------------------------------------------------------------- key pairs

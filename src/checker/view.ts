@@ -36,6 +36,8 @@ export interface CloudView {
   subnet: { name: string; network: string; cidr: string; dhcp: boolean }[];
   /** `external` is the network of the gateway; `networks` are those plugged in on the inside. */
   router: { name: string; external: string; networks: string[]; subnets: string[] }[];
+  /** `server` has it for Cinder, `in_vm` for the hypervisor. */
+  volume: { name: string; status: string; size: number; server: string; in_vm: string }[];
   floating_ip: { name: string; network: string; server: string }[];
   security_group: { name: string }[];
   /** Compute hosts, which only the administrator sees. */
@@ -111,6 +113,16 @@ export function viewOf(state: CloudState, now = Date.now() + state.clock_shift):
         name: f.address,
         network: networkName(f.network_id),
         server: state.servers.find((s) => s.id === port?.device_id)?.name ?? '',
+      };
+    }),
+    volume: own(state.volumes).map((v) => {
+      const holder = state.attachments.find((a) => a.volume_id === v.id && a.status === 'attached')?.server_id;
+      return {
+        name: v.name,
+        status: v.status,
+        size: v.size,
+        server: state.servers.find((s) => s.id === holder)?.name ?? '',
+        in_vm: state.servers.filter((s) => s.disks.some((d) => d.volume_id === v.id)).map((s) => s.name).join(' '),
       };
     }),
     security_group: own(state.security_groups).map((g) => ({ name: g.name })),

@@ -1,4 +1,4 @@
-/** `docker`, `systemctl`, `journalctl` and `virsh` on a compute host, as Kolla-Ansible leaves it. */
+/** `docker`, `systemctl`, `journalctl` and `virsh` on a host of the cloud, as Kolla-Ansible leaves it. */
 import { dhcpNetworks } from '../engine/dhcp.ts';
 import { agentOf, agentReady, agentRuns, domains, instanceName, unitOf } from '../engine/hosts.ts';
 import type { HostAction } from '../engine/hosts.ts';
@@ -67,6 +67,13 @@ const CONTAINERS: Record<Host['role'], Known[]> = {
     ['neutron_dhcp_agent', 'neutron-dhcp-agent', true],
     ['neutron_openvswitch_agent', 'neutron-openvswitch-agent', true],
     ...COMMON,
+  ],
+  storage: [
+    ['cinder_backup', 'cinder-backup', true],
+    ['cinder_volume', 'cinder-volume', true],
+    ['iscsid', 'iscsid', false],
+    ['tgtd', 'tgtd', false],
+    ...COMMON.filter(([name]) => !name.startsWith('openvswitch')),
   ],
 };
 /** The DHCP agent runs one dnsmasq for each network, in a container of its own that outlives it. */
@@ -374,8 +381,17 @@ export function virsh(args: string[], { host, state }: Machine): ToolResult {
   }
   const wanted = rest[0] ?? '';
   const domain = known.find((d) => d.name === wanted || d.id === wanted);
-  if (!['domuuid', 'domname', 'domstate'].includes(command)) return absent(`virsh ${command}`);
+  if (!['domuuid', 'domname', 'domstate', 'domblklist'].includes(command)) return absent(`virsh ${command}`);
   if (!domain) return fail(`error: failed to get domain '${wanted}'`, 1);
+  if (command === 'domblklist') {
+    if (rest.length > 1) return absent(`virsh ${args.join(' ')}`);
+    // With iSCSI, a volume is a disk of the host.
+    const plugged = state.servers.find((s) => s.id === domain.id && s.host === host.name)?.disks ?? [];
+    const disks = [['vda', `/var/lib/nova/instances/${domain.id}/disk`], ...plugged.map((d, i) => [d.device.replace('/dev/', ''), `/dev/sd${'bcdefghijklmnopqrstuvwxyz'[i]}`])];
+    const lines = columns([['Target', 'Source'], ...disks], 3).trimEnd().split('\n');
+    const width = Math.max(...lines.map((l) => l.length)) + 2;
+    return out(` ${lines[0]}\n${'-'.repeat(width)}\n${lines.slice(1).map((l) => ` ${l}\n`).join('')}\n`);
+  }
   if (command === 'domuuid') return out(`${domain.id}\n\n`);
   if (command === 'domname') return out(`${domain.name}\n\n`);
   return out(`${domain.running ? 'running' : 'shut off'}\n\n`);

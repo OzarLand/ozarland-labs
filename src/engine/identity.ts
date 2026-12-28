@@ -34,6 +34,7 @@ function catalog() {
     service('image', 'glance', `${CLOUD_URL}/image`),
     service('compute', 'nova', `${CLOUD_URL}/compute/v2.1`),
     service('network', 'neutron', `${CLOUD_URL}/network`),
+    service('block-storage', 'cinder', `${CLOUD_URL}/volume/v3`),
   ];
 }
 

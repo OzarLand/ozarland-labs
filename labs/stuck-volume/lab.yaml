@@ -1,0 +1,196 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 11
+title: A volume stuck in detaching
+summary: A volume was to move from one VM to another, and it is stuck between the two. Three services disagree. Find the truth, then repair.
+level: advanced
+minutes: 30
+releases: ["2026.1"]
+cloud: small-cloud
+changes:
+  title: The shop's cloud
+  admin: true
+  storage_hosts:
+    - { name: storage-1 }
+  security_groups:
+    - name: web
+      description: Web servers
+      rules:
+        - { protocol: icmp }
+        - { protocol: tcp, ports: [22] }
+  servers:
+    - { name: shop, image: ubuntu-24.04, flavor: m1.small, network: private, address: 10.0.0.11, host: compute-1, status: ACTIVE, security_groups: [web] }
+    - { name: shop-2, image: ubuntu-24.04, flavor: m1.small, network: private, address: 10.0.0.12, host: compute-2, status: ACTIVE, security_groups: [web] }
+  floating_ips:
+    - { address: 203.0.113.50, network: public, server: shop }
+
+objectives:
+  - id: moved
+    text: "`prices` is attached to `shop-2`, and to no other VM."
+    check: { resource: volume, name: prices, where: { status: in-use, server: shop-2, in_vm: shop-2 } }
+    hints:
+      - "Is every service of the chain alive? As the administrator: `openstack volume service list`, then `openstack compute service list`."
+      - "A service that is `down` is started on its host. `docker ps -a` shows its container, and `systemctl start kolla-nova_compute-container.service` or `kolla-cinder_volume-container.service` starts it. Wait twenty seconds, and look at the volume again: the work may end by itself."
+      - "Still `detaching`? Ask the hypervisor. `openstack server show shop -c OS-EXT-SRV-ATTR:instance_name`, with the ID of the VM as the administrator, gives its name for libvirt. Then, on `compute-1`: `docker exec nova_libvirt virsh domblklist`, and that name. The volume is `vdb`."
+      - "The order was lost, so give it again. Nova only detaches a volume that is `in-use`: `openstack volume set --state in-use prices`, as the administrator, then `openstack server remove volume shop prices`. When the VM no longer has the disk, Nova notices it, and only cleans the records."
+      - "Once `prices` is `available`: `openstack server add volume shop-2 prices`."
+
+  - id: shop
+    text: "`shop` never stops, and it still answers."
+    keep: true
+    check: { resource: server, name: shop, where: { interrupted: false, reachable: icmp } }
+    hints: []
+
+causes:
+  - id: waiting
+    label: The agent of the host was down, and the order waited
+    changes:
+      hosts:
+        - { name: compute-1, fault: agent-stopped }
+      volumes:
+        - { name: prices, size: 20, server: shop, detach: waiting }
+    explain: |
+      1. `openstack compute service list` showed `nova-compute` as `down` on `compute-1`.
+      2. The event of the detach had no end, and `virsh domblklist` still showed `vdb`: nothing had been done.
+
+      The order was in RabbitMQ. It waited for `nova-compute`, which took it as soon as it came back.
+
+      **The lesson:** repair the service first, then wait. Here there was nothing to force.
+    solution:
+      - openstack volume show prices -c status -c attachments
+      - source admin-openrc
+      - openstack volume service list
+      - openstack compute service list
+      - ssh compute-1 docker ps -a --filter name=nova_compute
+      - ssh compute-1 systemctl start kolla-nova_compute-container.service
+      - sleep 20
+      - source openrc
+      - openstack volume show prices -c status -c attachments
+      - openstack server add volume shop-2 prices
+      - sleep 10
+      - openstack server volume list shop-2
+
+  - id: lost
+    label: The agent of the host was restarted in the middle of the work
+    changes:
+      hosts:
+        - { name: compute-1, fault: agent-restarted }
+      volumes:
+        - { name: prices, size: 20, server: shop, detach: lost }
+    explain: |
+      1. Every service was `up`. But the event of the detach had no end.
+      2. The log of `nova-compute` showed the start of the detach, then the start of the agent, a few seconds later. It had
+         been restarted in between, and the order was lost.
+      3. `virsh domblklist` still showed `vdb`. So `in-use` was the true state of the volume.
+
+      Once Cinder said `in-use` again, a normal detach did the whole work.
+
+      **The lesson:** a service that is `up` now may have been down then. Look at the hour of its last start.
+    solution:
+      - openstack volume show prices -c status -c attachments
+      - source admin-openrc
+      - openstack volume service list
+      - openstack compute service list
+      - openstack server event list $(openstack server list --all-projects --name '^shop$' -f value -c ID)
+      - ssh compute-1 tail -n 4 /var/log/kolla/nova/nova-compute.log
+      - ssh compute-1 docker exec nova_libvirt virsh domblklist $(openstack server show $(openstack server list --all-projects --name '^shop$' -f value -c ID) -f value -c OS-EXT-SRV-ATTR:instance_name)
+      - openstack volume set --state in-use prices
+      - source openrc
+      - openstack server remove volume shop prices
+      - sleep 10
+      - openstack volume show prices -c status -c attachments
+      - openstack server add volume shop-2 prices
+      - sleep 10
+
+  - id: refused
+    label: The VM gave the disk back, and Cinder did not hear it
+    changes:
+      storage_hosts:
+        - { name: storage-1, fault: agent-stopped }
+      volumes:
+        - { name: prices, size: 20, server: shop, detach: refused }
+    explain: |
+      1. `openstack volume service list` showed `cinder-volume` as `down`.
+      2. `virsh domblklist` no longer showed `vdb`: the VM had given the disk back.
+      3. The log of `nova-compute` ended with `Delete attachment failed`. Nova had asked Cinder five times to close the
+         attachment, then had given up.
+
+      Starting `cinder-volume` was needed, but not enough: nobody was going to ask again. The second detach found no disk in
+      the VM, and cleaned the records of Nova and Cinder.
+
+      **The lesson:** a service that comes back does not finish the work of others. Look at the event: `Error` means that
+      someone has to ask again.
+    solution:
+      - openstack volume show prices -c status -c attachments
+      - source admin-openrc
+      - openstack volume service list
+      - openstack compute service list
+      - ssh storage-1 docker ps -a --filter name=cinder_volume
+      - ssh storage-1 systemctl start kolla-cinder_volume-container.service
+      - sleep 20
+      - openstack volume service list
+      - ssh compute-1 docker exec nova_libvirt virsh domblklist $(openstack server show $(openstack server list --all-projects --name '^shop$' -f value -c ID) -f value -c OS-EXT-SRV-ATTR:instance_name)
+      - ssh compute-1 tail -n 2 /var/log/kolla/nova/nova-compute.log
+      - openstack volume set --state in-use prices
+      - source openrc
+      - openstack server remove volume shop prices
+      - sleep 10
+      - openstack server add volume shop-2 prices
+      - sleep 10
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: the volume is declared free while the VM still has it
+    cause: lost
+    commands:
+      - source admin-openrc
+      - openstack volume set --state available prices
+      - source openrc
+      - openstack server add volume shop-2 prices
+      - sleep 10
+    open: [moved]
+  - name: the agent is restarted, and nobody asks again
+    cause: lost
+    commands:
+      - ssh compute-1 systemctl restart kolla-nova_compute-container.service
+      - sleep 20
+      - openstack server add volume shop-2 prices
+      - sleep 10
+    open: [moved]
+  - name: the detach is asked again while Cinder says detaching
+    cause: refused
+    commands:
+      - ssh storage-1 systemctl start kolla-cinder_volume-container.service
+      - sleep 20
+      - openstack server remove volume shop prices
+      - sleep 10
+      - openstack server add volume shop-2 prices
+      - sleep 10
+    open: [moved]
+  - name: the status is repaired, and the service is not
+    cause: refused
+    commands:
+      - source admin-openrc
+      - openstack volume set --state in-use prices
+      - source openrc
+      - openstack server remove volume shop prices
+      - sleep 400
+      - openstack server add volume shop-2 prices
+      - sleep 10
+    open: [moved]
+  - name: the records of Cinder are erased, and the VM is restarted to clean the rest
+    cause: lost
+    commands:
+      - source admin-openrc
+      - openstack volume set --state available --detached prices
+      - openstack server reboot --hard $(openstack server list --all-projects --name '^shop$' -f value -c ID)
+      - sleep 10
+      - source openrc
+      - openstack server add volume shop-2 prices
+      - sleep 10
+    open: [shop]
+
+learn_more:
+  - { title: "Volume stuck in attaching, reserved or detaching", url: "https://academy.ozarland.com/runbooks/volumes/volume-stuck-in-attaching-or-detaching/" }
+  - { title: "Reading the logs of Cinder", url: "https://academy.ozarland.com/runbooks/logs/reading-cinder-logs/" }
