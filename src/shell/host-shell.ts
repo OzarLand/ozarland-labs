@@ -2,10 +2,13 @@
 import { defineCommand } from 'just-bash';
 import { agentOf, isUp } from '../engine/hosts.ts';
 import { bareFiles, bareCommands } from './bare-host.ts';
-import { docker, extraFiles, ip, journalctl, logText, restart, systemctl, uptime } from './host-tools.ts';
+import { docker, extraFiles, ip, journalctl, logText, otherLogs, restart, systemctl, uptime } from './host-tools.ts';
 import type { Machine } from './host-tools.ts';
-import { ETC } from '../engine/deployed.ts';
+import { ETC, hasAgents } from '../engine/deployed.ts';
 import { RemoteShell, filesUnder, replaceFiles } from './remote-shell.ts';
+
+/** On a real host, a link to a volume of Docker. Here, the folder itself. */
+const LOGS = '/var/log/kolla';
 
 export class HostShell extends RemoteShell {
   private readonly log: string;
@@ -17,13 +20,14 @@ export class HostShell extends RemoteShell {
   constructor(name: string, machine: () => Machine, sleep: (seconds: number) => Promise<void>) {
     const { state } = machine();
     const bare = state.deployment?.hosts[name]?.bare ?? false;
+    const serves = state.deployment?.in_service ?? false;
     const log = agentOf(machine().host).log;
     super(
       {
         name,
         user: 'root',
         home: '/root',
-        files: bare ? bareFiles : { [log]: '', ...extraFiles(machine()) },
+        files: bare ? { ...bareFiles, ...(serves ? { [log]: '', ...otherLogs(machine()) } : {}) } : { [log]: '', ...extraFiles(machine()) },
         commands: [
           ...(bare
             ? bareCommands(machine)
@@ -38,7 +42,7 @@ export class HostShell extends RemoteShell {
           defineCommand('shutdown', (args) => restart('shutdown', args, machine())),
           defineCommand('poweroff', (args) => restart('poweroff', args, machine())),
         ],
-        elsewhere: [...(bare ? ['apt-get', 'journalctl', 'df', 'lscpu'] : ['free']), 'nano', 'vi', 'vim', 'openstack', 'kolla-ansible', 'ssh', 'ping', 'nc', 'ipmitool', 'virsh', 'dmesg', 'top', 'ps', 'pgrep', 'ss', 'uname', 'dnf', 'apt'],
+        elsewhere: [...(bare ? ['apt-get', ...(serves ? [] : ['journalctl']), 'df', 'lscpu'] : ['free']), 'nano', 'vi', 'vim', 'openstack', 'kolla-ansible', 'ssh', 'ping', 'nc', 'ipmitool', 'virsh', 'dmesg', 'top', 'ps', 'pgrep', 'ss', 'uname', 'dnf', 'apt'],
         advice: 'on a host of the cloud. Go back to your computer with "exit".',
       },
       sleep,
@@ -55,13 +59,13 @@ export class HostShell extends RemoteShell {
   protected override async refresh(): Promise<void> {
     const { host, now, state } = this.machine();
     const bare = state.deployment?.hosts[host.name]?.bare ?? false;
-    const lines = bare ? [] : host.log.filter((l) => l.at <= now);
+    const lines = bare && !state.deployment!.in_service ? [] : host.log.filter((l) => l.at <= now);
     // Only what is new, so that the file stays as the learner left it.
     for (const entry of lines.slice(this.written)) await this.bash.fs.appendFile(this.log, `${logText(entry)}\n`);
     this.written = lines.length;
     const { deployment } = state;
     if (!deployment) return;
-    const files = Object.entries(deployment.hosts[host.name]!.files).filter(([path]) => bare || path.startsWith(`${ETC}/`));
+    const files = Object.entries(deployment.hosts[host.name]!.files).filter(([path]) => (bare && path !== LOGS) || path.startsWith(`${ETC}/`));
     const now_there = Object.fromEntries(files.map(([path, sum]) => [path, deployment.texts[sum]!]));
     await replaceFiles(this.bash.fs, this.config, now_there);
     this.config = now_there;
@@ -69,12 +73,15 @@ export class HostShell extends RemoteShell {
 
   protected override async report(): Promise<void> {
     const { state, host } = this.machine();
-    if (!state.deployment || state.deployment.hosts[host.name]!.bare) return;
+    if (!state.deployment || !hasAgents(state.deployment, host.name)) return;
     // The files of the other services are only there to be read.
     const files = await filesUnder(this.bash.fs, ETC);
-    for (const path of Object.keys(extraFiles(this.machine()))) delete files[path];
-    if (JSON.stringify(Object.entries(files).sort()) === JSON.stringify(Object.entries(this.config).sort())) return;
-    this.config = files;
+    if (!state.deployment.hosts[host.name]!.bare) for (const path of Object.keys(extraFiles(this.machine()))) delete files[path];
+    // The learner changes the files of Kolla-Ansible only: the simulation forgets what they do to the others.
+    const before = Object.entries(this.config).filter(([path]) => path.startsWith(`${ETC}/`));
+    if (JSON.stringify(Object.entries(files).sort()) === JSON.stringify(before.sort())) return;
+    this.config = { ...this.config, ...files };
+    for (const [path] of before) if (!(path in files)) delete this.config[path];
     await this.machine().edit(files);
   }
 }

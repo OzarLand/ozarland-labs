@@ -3,9 +3,10 @@ import { RESERVED, wantedForCompute } from '../engine/deployed.ts';
 import { RESERVED_RAM, domains, helperRuns, plugsNow, serviceUp } from '../engine/hosts.ts';
 import { deployView } from './deploy-files.ts';
 import type { DeployView, Files } from './deploy-files.ts';
-import type { CloudState, Host, Port } from '../engine/types.ts';
+import type { CloudState, DeployedContainer, Host, Port } from '../engine/types.ts';
 import { serverStatus } from '../engine/compute.ts';
 import { CONTAINERS } from '../engine/containers.ts';
+import { healthOf } from '../engine/health.ts';
 import { interfacesOf } from '../engine/network.ts';
 import { countsRight } from '../engine/placement.ts';
 import { servesNewPorts } from '../engine/dhcp.ts';
@@ -73,6 +74,12 @@ export interface CloudView {
     docker: boolean;
     /** Every container of its role is there. */
     complete: boolean;
+    /** Containers, by their names in one line: those that started since the lab did, and those that are stopped or unhealthy. */
+    touched: string;
+    sick: string;
+    /** Containers that run the new build of their image, and those with "debug = True". */
+    renewed: string[];
+    debugs: string[];
     /** How many a first deployment has put there. */
     containers: number;
     /** `running`: something keeps its clock right. */
@@ -87,6 +94,21 @@ export interface CloudView {
 function isComplete({ deployment }: CloudState, { name, role }: Host): boolean {
   const place = deployment?.hosts[name];
   return !place?.bare || CONTAINERS[role].every(([container]) => container in place.containers);
+}
+
+function containersOf(state: CloudState, host: Host, now: number) {
+  const { deployment } = state;
+  const all = Object.entries(deployment?.hosts[host.name]?.containers ?? {}).sort(([a], [b]) => a.localeCompare(b));
+  const those = (test: (c: DeployedContainer, name: string) => boolean) => all.filter(([name, c]) => test(c, name)).map(([name]) => name);
+  return {
+    touched: those((c) => c.started_at !== null).join(' '),
+    sick: those((c, name) => {
+      const { running, health } = healthOf(state, host, name, c.checked ?? false, now);
+      return !running || health === 'unhealthy';
+    }).join(' '),
+    renewed: those((c) => c.rebuilt === true),
+    debugs: those((c) => Object.values(c.loaded).some((sum) => /^debug\s*=\s*true\s*$/im.test(deployment!.texts[sum] ?? ''))),
+  };
 }
 
 export type Resource = keyof CloudView;
@@ -194,6 +216,7 @@ export function viewOf(state: CloudState, files: Files = {}, now = Date.now() + 
       docker: state.deployment?.hosts[h.name]?.docker ?? true,
       clock: state.deployment?.hosts[h.name]?.clock ?? 'running',
       disturbed: Object.entries(state.deployment?.hosts[h.name]?.containers ?? {}).some(([n, c]) => n !== 'nova_compute' && c.started_at !== null),
+      ...containersOf(state, h, now),
       restarted: Object.entries(h.helpers).filter(([, c]) => c.restarted && helperRuns(c, now)).map(([n]) => n),
     })),
   };

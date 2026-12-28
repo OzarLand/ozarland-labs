@@ -3,7 +3,7 @@ import type { Answers } from '../checker/check.ts';
 import type { CloudState } from '../engine/types.ts';
 
 /** Raise it when the shape of the state or of the progress changes: what was saved before is then dropped. */
-const FORMAT = 15;
+const FORMAT = 16;
 
 export interface Progress {
   state: CloudState;

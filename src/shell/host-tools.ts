@@ -1,10 +1,11 @@
 /** `docker`, `systemctl`, `journalctl` and `virsh` on a host of the cloud, as Kolla-Ansible leaves it. */
 import { dhcpNetworks } from '../engine/dhcp.ts';
-import { LIBVIRT, OVS_AGENT, agentOf, agentReady, agentRuns, domains, helperReady, helperRuns, hostAddress, instanceName, stopTime, unitOf } from '../engine/hosts.ts';
+import { LIBVIRT, OVS_AGENT, agentOf, agentRuns, domains, helperRuns, hostAddress, instanceName, stopTime, unitOf } from '../engine/hosts.ts';
 import type { HostAction } from '../engine/hosts.ts';
 import type { CloudState, Host, JournalLine, LogLine } from '../engine/types.ts';
-import { CONTAINERS } from '../engine/containers.ts';
+import { CONTAINERS, imageId } from '../engine/containers.ts';
 import type { Known } from '../engine/containers.ts';
+import { LONG_AGO, healthOf } from '../engine/health.ts';
 import { fail, out } from './network-tools.ts';
 import type { ToolResult } from './network-tools.ts';
 import { stableHex } from '../engine/ids.ts';
@@ -75,6 +76,9 @@ export const extraFiles = (m: Machine): Record<string, string> => ({
   ...(m.host.role === 'network' || m.host.role === 'control' ? { '/var/log/kolla/neutron/neutron-metadata-agent.log': NO_LOG } : {}),
 });
 
+/** The logs of the other services: there, and not written. */
+export const otherLogs = (m: Machine) => Object.fromEntries(Object.entries(extraFiles(m)).filter(([path]) => path.startsWith('/var/log/')));
+
 /** `grep` and `cat` inside the container of the Open vSwitch agent, which has a copy of the file. */
 function readInside(program: string, args: string[], m: Machine): ToolResult {
   const path = `/etc/neutron/plugins/ml2/${OVS_FILE}`;
@@ -140,31 +144,23 @@ function ago(ms: number): string {
   return `${Math.floor(h / 24 / 30)} months`;
 }
 
-const HEALTH_CHECK = 30_000;
-
 function container(m: Machine, name: string) {
   const { host, now } = m;
   const [, image, checked] = containersOf(m).find(([n]) => n === name)!;
-  const bare = m.state.deployment?.hosts[host.name]?.bare ?? false;
-  const isAgent = !bare && name === agentOf(host).container;
-  const helper = bare ? undefined : host.helpers[name];
-  const running = isAgent ? agentRuns(host, now) : !helper || helperRuns(helper, now);
-  const stopped = isAgent ? host.agent.stopped_at : (helper?.stopped_at ?? null);
-  // Some containers restart alone; the other containers started with the host, or long ago.
-  const ends = helper?.stops_at ?? 0;
-  const started = isAgent ? host.agent.started_at : helper ? (now < ends ? helper.before : helper.started_at) : Math.max(host.booted_at, m.state.deployment?.hosts[host.name]?.containers[name]?.started_at ?? now - 15 * 86_400_000);
-  let health = '';
-  if (running && checked) {
-    if (now - started! < HEALTH_CHECK) health = 'starting';
-    else health = (isAgent ? agentReady(host, now) : now < ends || !helper || helperReady(host, name, now)) ? 'healthy' : 'unhealthy';
-  }
+  const place = m.state.deployment?.hosts[host.name];
+  const bare = place?.bare ?? false;
+  const { running, started, stopped, health } = healthOf(m.state, host, name, checked, now);
+  // Once its tag is on another build, an image has no name any more.
+  const { rebuilt = false, created_at } = place?.containers[name] ?? {};
+  const forgotten = bare && rebuilt !== place!.rebuilt.includes(image);
   const shown = health === 'starting' ? 'health: starting' : health;
   return {
     name,
-    id: stableHex(`${host.name} ${name}`).slice(0, 12),
-    image: `quay.io/openstack.kolla/${image}:2026.1-ubuntu-noble`,
+    id: stableHex(`${host.name} ${name} ${created_at ?? ''}`.trimEnd()).slice(0, 12),
+    image: forgotten ? imageId(image, rebuilt).slice(7, 19) : `quay.io/openstack.kolla/${image}:2026.1-ubuntu-noble`,
+    image_id: imageId(image, rebuilt),
     running,
-    created: bare ? `${ago(now - started!)} ago` : '2 months ago',
+    created: bare ? `${ago(now - (created_at ?? now - LONG_AGO))} ago` : '2 months ago',
     started,
     stopped,
     health,
@@ -247,8 +243,9 @@ export async function docker(args: string[], m: Machine): Promise<ToolResult> {
     const { id, running } = container(m, name);
     if (!running) return fail(`Error response from daemon: container ${id} is not running`, 1);
     if (name === 'nova_libvirt' && program === 'virsh') return virsh(programArgs, m);
-    if (name === OVS_AGENT) return readInside(program, programArgs, m);
-    return readCopies(name, program, programArgs, m) ?? absent(`"${[program, ...programArgs].join(' ')}" inside the container ${name}`);
+    const copy = readCopies(name, program, programArgs, m);
+    if (!copy && name === OVS_AGENT && !m.state.deployment?.in_service) return readInside(program, programArgs, m);
+    return copy ?? absent(`"${[program, ...programArgs].join(' ')}" inside the container ${name}`);
   }
   if (command === 'inspect') {
     let format = '';
@@ -265,6 +262,7 @@ export async function docker(args: string[], m: Machine): Promise<ToolResult> {
       const c = container(m, name);
       const line = fill(format, {
         '.Name': `/${c.name}`,
+        '.Image': c.image_id,
         '.State.Status': c.running ? 'running' : 'exited',
         '.State.Running': String(c.running),
         '.State.ExitCode': '0',

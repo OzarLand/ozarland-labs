@@ -13,17 +13,16 @@ const labs = readLabs();
 vi.setConfig({ testTimeout: 240_000 });
 
 const client = await startClient(labs[0]!.cloud);
-const starts = new Map(await Promise.all(labs.map(async (l) => [l.id, await kollaStart(l.cloud)] as const)));
 
 const DELETE_EVERYTHING = [
   'for s in $(openstack server list -f value -c ID); do openstack server delete --wait $s; done',
   'for n in $(openstack network list -f value -c ID); do openstack network delete $n; done',
 ];
 
-describe.each(labs)('$id', ({ id, cloud: start, objectives, causes, solution, wrong_attempts }) => {
+describe.each(labs)('$id', ({ cloud: start, objectives, causes, solution, wrong_attempts }) => {
   /** Plays the commands on the cloud of the lab, broken by a cause when it has some. */
   const play = async (commands: string[], cause = causes[0]?.id, answers: Answers = {}) => {
-    const { cloud, run, shell } = client.fresh(changeCloud(start, causes.find((c) => c.id === cause)?.changes), starts.get(id));
+    const { cloud, run, shell } = client.fresh(changeCloud(start, causes.find((c) => c.id === cause)?.changes), await kollaStart(start));
     const results = [];
     for (const command of commands) results.push({ command, ...(await run(command)) });
     cloud.advance(60);

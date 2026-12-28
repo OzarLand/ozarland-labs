@@ -4,13 +4,14 @@ import { noAnswer, rebuildDisks, serverVolumes, unplugVolumes } from './volumes.
 import { ApiError, CLOUD_URL, json, notSimulated } from './http.ts';
 import type { ApiRequest, ApiResponse } from './http.ts';
 import type { Caller, Cloud } from './cloud.ts';
-import { agentReady, bindsPorts, dueAt, plugsNow, writeBindingFailure, hostAddress, instanceName, lastReport, leaveBehind, serviceUp } from './hosts.ts';
+import { agentReady, bindsPorts, dueAt, plugsNow, writeBindingFailure, hostAddress, instanceName, isUp, lastReport, leaveBehind, serviceUp } from './hosts.ts';
 import { askAddress } from './dhcp.ts';
 import { newId, stableId } from './ids.ts';
 import { page } from './lists.ts';
 import { applyMove, coldMigrate, closeMove, evacuate, listMigrations, liveMigrate, MOVES } from './moves.ts';
 import type { Move } from './moves.ts';
 import { plugServer, unplugServer } from './network.ts';
+import { writeChoice } from './scheduler.ts';
 import { chooseHost, computes, flavorOf, noValidHost, usedOn } from './placement.ts';
 import type { CloudState, Flavor, Host, Image, Server, Task, VmState } from './types.ts';
 
@@ -70,7 +71,9 @@ function applyStep(cloud: Cloud, server: Server, task: Task, at: number): void {
   switch (task.name) {
     case 'create':
       if (task.step === 'schedule') {
-        const host = chooseHost(cloud.state, flavorOf(cloud.state, server), (h) => serviceUp(h, at));
+        const usable = (h: Host) => serviceUp(h, at);
+        writeChoice(cloud.state, server, usable, at);
+        const host = chooseHost(cloud.state, flavorOf(cloud.state, server), usable);
         if (!host) return fail(noValidHost(cloud.state, flavorOf(cloud.state, server)));
         server.host = host.name;
         server.task = { ...task, step: 'plug', next_at: task.started_at + PACE.plug };
@@ -858,7 +861,7 @@ function services({ cloud, state, caller }: Context, req: ApiRequest, id: string
     // The services of the control host are only there when the lab shows this host.
     const central = state.hosts
       .filter((h) => h.role === 'control')
-      .flatMap((h) => ['nova-scheduler', 'nova-conductor'].map((name) => ({ ...view(h), id: stableId(`${name} ${h.name}`), binary: name, zone: 'internal' })));
+      .flatMap((h) => ['nova-scheduler', 'nova-conductor'].map((name) => ({ ...view(h), id: stableId(`${name} ${h.name}`), binary: name, zone: 'internal', ...(name === 'nova-conductor' && isUp(h, cloud.now()) ? { state: 'up', updated_at: micro(cloud.now()) } : {}) })));
     const found = [...central, ...computes(state).map(view)].filter((s) => (!host || s.host === host) && (!binary || s.binary === binary));
     return json(200, { services: found });
   }

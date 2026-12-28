@@ -24,7 +24,7 @@ export type HostAction =
   | 'reboot';
 
 /** The fault a lab puts on a host. */
-export type HostFault = 'agent-stopped' | 'agent-cut-off' | 'agent-restarted' | 'no-power' | 'metadata-stopped' | 'switch-stopped' | 'network-agent-stopped' | 'rebooted';
+export type HostFault = 'agent-stopped' | 'agent-cut-off' | 'agent-restarted' | 'no-power' | 'metadata-stopped' | 'switch-stopped' | 'network-agent-stopped' | 'rebooted' | 'file-changed';
 
 /** The agent of a host that a lab can break, and where it writes. */
 const AGENTS = {
@@ -152,8 +152,11 @@ export function dueAt(state: CloudState, server: Server): number {
   const { task } = server;
   if (!task) return Infinity;
   const host = state.hosts.find((h) => h.name === (task.host ?? server.host));
-  // The scheduler works on the control plane.
-  if (!host || task.step === 'schedule') return task.next_at;
+  if (task.step === 'schedule') {
+    const control = state.hosts.find((h) => h.role === 'control');
+    return control ? Math.max(task.next_at, readyAt(control) ?? Infinity) : task.next_at;
+  }
+  if (!host) return task.next_at;
   // Nova asks libvirt, and waits for the Open vSwitch agent to plug a VM that starts.
   if (task.name === 'create') {
     // Nova builds the VM once Neutron says that it is plugged, and gives up after five minutes.
@@ -281,6 +284,11 @@ export function prepareHost(state: CloudState, host: Host, now: number, fault?: 
       writeStart(host, since + SECOND);
       host.agent.started_at = since + SECOND;
       return writeAgentStart(host, since + 4 * SECOND);
+    case 'file-changed':
+      writeStop(host, since);
+      stopAgent(host, since);
+      writeStart(host, since + SECOND);
+      return startAgent(state, host, since + SECOND);
     case 'agent-cut-off': {
       host.agent = { ...host.agent, connected: false, last_report: since };
       const id = stableId(`${host.name} rabbit`);
@@ -333,7 +341,24 @@ function stopAgent(host: Host, now: number): void {
 function startAgent(state: CloudState, host: Host, at: number): void {
   if (!loadFiles(state, host, agentOf(host).container)) return;
   // A new process opens a new connection.
-  Object.assign(host.agent, { started_at: at, connected: true, returning: true });
+  const wrong = wrongQueue(state, host);
+  Object.assign(host.agent, { started_at: at, connected: !wrong, returning: true });
+  if (!wrong) return;
+  const id = stableId(`${host.name} rabbit`);
+  for (const [after, wait] of [[4, 1], [8, 2], [13, 4], [20, 6]] as const) {
+    const text = `[${id}] AMQP server on ${wrong} is unreachable: [Errno 113] EHOSTUNREACH. Trying again in ${wait} seconds.`;
+    writeLog(host, at + after * SECOND, 'ERROR', 'oslo.messaging._drivers.impl_rabbit', text, periodic(host, 'report'));
+  }
+}
+
+/** The address of RabbitMQ in the file that the agent runs with, when nobody answers there. */
+function wrongQueue(state: CloudState, host: Host): string | undefined {
+  if (!state.deployment?.in_service) return undefined;
+  const { hosts } = state.deployment;
+  const given = setting(runningNova(state.deployment, host.name, agentOf(host).container), 'DEFAULT', 'transport_url');
+  const [, address, port] = /@([^@:]+):(\d+)\/*$/.exec(given ?? '') ?? [];
+  const right = state.hosts.some((h) => hostAddress(state, h) === address && 'rabbitmq' in hosts[h.name]!.containers);
+  return right && port === '5672' ? undefined : `${address}:${port}`;
 }
 
 /** `nova-compute` tells Placement how much memory it keeps for the host. When it cannot, Placement keeps the last amount. */
@@ -397,6 +422,8 @@ export function operate(cloud: Cloud, name: string, action: HostAction, containe
     state.deployment!.hosts[name]!.clock = action === 'unit-stop' ? 'stopped' : 'running';
     return;
   }
+  const kept = state.deployment?.hosts[name]?.containers[container ?? agentOf(host).container];
+  if (kept && /-(re)?start$/.test(action)) kept.started_at = now;
   if (container && container !== agentOf(host).container) {
     if (container === OVS_SWITCH && action !== 'unit-start' && helperRuns(host.helpers[container]!, now)) cutNetwork(state, host);
     if (action !== 'unit-stop') loadFiles(state, host, container);

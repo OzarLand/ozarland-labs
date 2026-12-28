@@ -16,11 +16,11 @@ import { filesUnder, quoted, replaceFiles } from './remote-shell.ts';
 import type { RemoteShell } from './remote-shell.ts';
 import { cloudHolds } from '../engine/services.ts';
 import { curl, sshKeygen } from './deploy-host.ts';
-import { ETC, SOURCES } from '../engine/deployed.ts';
+import { ETC, HOME, SOURCES } from '../engine/deployed.ts';
 import { Files } from './files.ts';
 import { NotSimulated, VmShell, isOpen } from './vm-shell.ts';
 
-export const HOME = '/home/learner';
+export { HOME };
 /** The virtual environment of the path about Kolla-Ansible. */
 export const VENV = `${HOME}/kolla-venv`;
 /** The programs that come with Kolla-Ansible. */

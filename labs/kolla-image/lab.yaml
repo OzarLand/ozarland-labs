@@ -1,0 +1,110 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 31
+title: Update one image
+summary: A correction for Glance is out. Bring it to the cloud, and leave the others alone, even if they have new images too.
+level: intermediate
+minutes: 20
+releases: ["2026.1"]
+cloud: island
+changes:
+  deploy_host:
+    new_builds: [glance-api, nova-api, nova-compute, mariadb-server, neutron-openvswitch-agent, horizon]
+    files:
+      message.txt: |
+        A new build of the images is out, with the correction for Glance that we wait for.
+        The names and the tag are the same as before: 2026.1-ubuntu-noble.
+        Other images have a new build too. The shop is open, so today only Glance moves.
+        Jo
+
+objectives:
+  - id: why
+    text: "Run `kolla-ansible deploy -i multinode -t glance` first. It ends well, and Glance does not move. Why?"
+    question:
+      choices:
+        - text: "The server already has an image with this name and this tag, so `deploy` does not ask the registry"
+          correct: true
+          why: "`deploy` downloads an image only when it is absent. The new build has the same name and the same tag: from the server, nothing looks new. Someone must go and look: this is `pull`."
+        - text: "Glance has no new image"
+          why: "It has one: Jo says so. But nobody has brought it to `control-1` yet. Compare `docker images` before and after a `pull`."
+        - text: "`deploy` never replaces a container that runs"
+          why: "It does, as soon as the image of the server is not the one of the container. You will see it in a moment."
+      shown_by: "kolla-ansible deploy -i multinode -t glance > run.txt 2>/dev/null; grep HANDLER run.txt || echo 'no restart'"
+      shows: no restart
+    hints:
+      - "Look at the image on the server: `ssh control-1 docker images | grep glance`. The last column identifies the build. Look again after the `pull`."
+
+  - id: glance
+    text: "`glance_api` runs the new build."
+    check: { resource: host, name: control-1, where: { renewed: glance_api, sick: "" } }
+    hints:
+      - "Two commands, both with `-t glance`: `kolla-ansible pull -i multinode -t glance`, then `kolla-ansible deploy -i multinode -t glance`."
+      - "After the `pull` alone, `ssh control-1 docker ps | grep glance` shows a number in place of the name of the image: the container still runs the old build, which has lost its name."
+
+  - id: only
+    text: "Nothing else has restarted, on any of the three servers."
+    check:
+      - { resource: host, name: control-1, where: { touched: glance_api } }
+      - { resource: host, name: compute-1, where: { touched: "" } }
+      - { resource: host, name: compute-2, where: { touched: "" } }
+    hints:
+      - "This one closes when `glance_api` is the only container that has moved. If others did, one of your runs had no `-t glance`. A restart cannot be undone: use \"Start over\"."
+
+  - id: tomorrow
+    text: "Suppose that you pull **everything** today. Tomorrow, Jo changes one small setting and runs `deploy`, without a tag. What restarts?"
+    question:
+      choices:
+        - text: "Every container whose image has changed, the database included"
+          correct: true
+          why: "`pull` stops nothing, so it looks harmless. But it loads the next run. Jo thinks of one setting, and MariaDB, Nova and the network agents restart in the middle of the day."
+        - text: "Only the service of this setting"
+          why: "`deploy` compares more than the settings. For each container, it also compares its image with the one of the server."
+        - text: "Nothing: the images were already there"
+          why: "This is exactly the danger. They are on the servers, and the containers still run the old ones. The next `deploy` puts this right, everywhere."
+      shown_by: kolla-ansible pull -i multinode > pull.txt 2>/dev/null; kolla-ansible deploy -i multinode 2>/dev/null | grep HANDLER
+      shows: Restart MariaDB
+    hints:
+      - "`deploy` made a new `glance_api` because the image of the server was no longer the one of the container. After a `pull` of everything, for how many containers is this true?"
+
+  - id: shop
+    text: "`shop` answers all the time."
+    keep: true
+    check: { resource: server, name: shop, where: { status: ACTIVE, interrupted: false, reachable: icmp } }
+    hints: []
+
+solution:
+  - cat message.txt
+  - ssh control-1 docker images | grep glance
+  - kolla-ansible deploy -i multinode -t glance > run.txt
+  - grep HANDLER run.txt || echo "no restart"
+  - kolla-ansible pull -i multinode -t glance > pull.txt
+  - "grep changed: pull.txt"
+  - ssh control-1 docker images | grep glance
+  - ssh control-1 docker ps | grep glance
+  - kolla-ansible deploy -i multinode -t glance > run.txt
+  - grep -A3 HANDLER run.txt
+  - ssh control-1 docker ps | grep glance
+  - sleep 30
+  - openstack image list
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: nobody asked the registry
+    commands:
+      - kolla-ansible deploy -i multinode -t glance
+    open: [why, glance, only, tomorrow]
+  - name: the image is there, and the container is the old one
+    commands:
+      - kolla-ansible pull -i multinode -t glance
+      - ssh control-1 docker restart glance_api || true
+    open: [why, glance, only, tomorrow]
+  - name: everything is pulled, then deployed
+    commands:
+      - kolla-ansible pull -i multinode
+      - kolla-ansible deploy -i multinode
+      - sleep 30
+    open: [why, only, tomorrow]
+
+learn_more:
+  - { title: "Images and registries, in Kolla-Ansible", url: "https://docs.openstack.org/kolla-ansible/2026.1/user/operating-kolla.html" }
