@@ -6,6 +6,7 @@ import type { FromWorker, ToWorker } from './messages.ts';
 
 export interface EngineEvents {
   onProgress(loaded: number): void;
+  onOutput(text: string): void;
   /** The cloud may have changed. */
   onState(state: CloudState): void;
 }
@@ -48,6 +49,8 @@ export class Engine {
         switch (data.type) {
           case 'progress':
             return this.events.onProgress(data.loaded);
+          case 'output':
+            return this.events.onOutput(data.text);
           case 'ready':
             return resolve();
           case 'failed':
@@ -87,6 +90,10 @@ export class Engine {
 
   async operate(host: string, action: HostAction, container?: string): Promise<void> {
     await this.ask({ type: 'operate', host, action, ...(container ? { container } : {}) });
+  }
+
+  async edit(host: string, files: Record<string, string>): Promise<void> {
+    await this.ask({ type: 'edit', host, files });
   }
 
   async replace(state: CloudState): Promise<void> {

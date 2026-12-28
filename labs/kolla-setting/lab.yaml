@@ -1,0 +1,130 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 19
+title: Change one setting of Nova
+summary: The hosts need more memory for themselves. Write one setting on the deploy host, let Kolla-Ansible bring it to the cloud, and check that nothing else moved.
+level: intermediate
+minutes: 25
+releases: ["2026.1"]
+cloud: small-cloud
+changes:
+  title: The cloud of the island, and its deploy host
+  admin: true
+  control_hosts:
+    - { name: control-1 }
+  security_groups:
+    - name: web
+      description: Web servers
+      rules:
+        - { protocol: icmp }
+        - { protocol: tcp, ports: [22] }
+  servers:
+    - { name: shop, image: ubuntu-24.04, flavor: m1.small, network: private, address: 10.0.0.11, host: compute-1, status: ACTIVE, security_groups: [web] }
+    - { name: db, image: ubuntu-24.04, flavor: m1.medium, network: private, address: 10.0.0.20, host: compute-1, status: ACTIVE }
+  floating_ips:
+    - { address: 203.0.113.50, network: public, server: shop }
+
+objectives:
+  - id: runs
+    text: "On `compute-1` and `compute-2`, `nova_compute` runs with `reserved_host_memory_mb = 4096`."
+    check:
+      - { resource: host, name: compute-1, where: { reserved_ram_mb: 4096, service: up } }
+      - { resource: host, name: compute-2, where: { reserved_ram_mb: 4096, service: up } }
+    hints:
+      - "Kolla-Ansible writes the files of the cloud from its own templates. To add a setting, you write a small file on the deploy host, in `/etc/kolla/config/`. Kolla-Ansible adds it to the file that it makes. Its name says who gets the setting: here, `nova-compute` and nobody else."
+      - "The file is `/etc/kolla/config/nova/nova-compute.conf`. It holds two lines: `[DEFAULT]`, then `reserved_host_memory_mb = 4096`. Make the folder with `mkdir -p /etc/kolla/config/nova`, then write each line with `echo`: `>` for the first, `>>` for the second."
+      - "Send it to the hosts: `kolla-ansible reconfigure -i multinode -t nova`. It writes the files, then restarts the containers whose files changed."
+      - "The file is on the hosts, and the objective stays open? Look at `ssh compute-1 grep -B3 reserved /etc/kolla/nova-compute/nova.conf`. Without the line `[DEFAULT]` above it in your file, the setting is outside its section, and Nova does not see it. `cat` your file: it has two lines, in this order."
+
+  - id: lasts
+    text: "The setting comes from the deploy host: the next run of Kolla-Ansible keeps it."
+    check:
+      - { resource: host, name: compute-1, where: { kolla_reserved_ram_mb: 4096 } }
+      - { resource: host, name: compute-2, where: { kolla_reserved_ram_mb: 4096 } }
+    hints:
+      - "Did you change `nova.conf` on `compute-1` itself? Kolla-Ansible writes this file again at each run, and your change disappears. The deploy host is the place where a setting lasts."
+
+  - id: quiet
+    text: "Kolla-Ansible restarts no other container than `nova_compute`."
+    keep: true
+    check:
+      - { resource: host, name: control-1, where: { disturbed: false } }
+      - { resource: host, name: compute-1, where: { disturbed: false } }
+      - { resource: host, name: compute-2, where: { disturbed: false } }
+    hints:
+      - "A container that restarted cannot be undone. Your setting went to other services: the name of your file decides who gets it, and `config/nova.conf` is for all of Nova. Use \"Start over\", then write a file for `nova-compute` only."
+
+  - id: shop
+    text: "`shop` answers all the time."
+    keep: true
+    check: { resource: server, name: shop, where: { status: ACTIVE, interrupted: false, reachable: icmp } }
+    hints: []
+
+solution:
+  - cat multinode | head -20
+  - cat /etc/kolla/globals.yml
+  - ls -A /etc/kolla/config
+  - ssh compute-1 grep reserved_host_memory_mb /etc/kolla/nova-compute/nova.conf || echo "not set"
+  - mkdir -p /etc/kolla/config/nova
+  - echo "[DEFAULT]" > /etc/kolla/config/nova/nova-compute.conf
+  - echo "reserved_host_memory_mb = 4096" >> /etc/kolla/config/nova/nova-compute.conf
+  - kolla-ansible genconfig -i multinode -t nova
+  - ssh compute-1 grep reserved_host_memory_mb /etc/kolla/nova-compute/nova.conf
+  - ssh compute-1 docker exec nova_compute grep reserved_host_memory_mb /etc/nova/nova.conf || echo "not yet"
+  - kolla-ansible reconfigure -i multinode -t nova
+  - ssh compute-1 docker exec nova_compute grep reserved_host_memory_mb /etc/nova/nova.conf
+  - ssh compute-1 docker ps --filter name=nova
+  - sleep 10
+  - source admin-openrc
+  - openstack resource provider inventory list $(openstack resource provider list --name compute-1 -f value -c uuid)
+  - ping -c 2 203.0.113.50
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: the files are written, and nothing restarts
+    commands:
+      - mkdir -p /etc/kolla/config/nova
+      - echo "[DEFAULT]" > /etc/kolla/config/nova/nova-compute.conf
+      - echo "reserved_host_memory_mb = 4096" >> /etc/kolla/config/nova/nova-compute.conf
+      - kolla-ansible genconfig -i multinode -t nova
+    open: [runs]
+  - name: the file is changed by hand on the hosts
+    commands:
+      - for h in compute-1 compute-2; do ssh $h "sed -i 's/^\[DEFAULT\]/[DEFAULT]\nreserved_host_memory_mb = 4096/' /etc/kolla/nova-compute/nova.conf"; done
+      - for h in compute-1 compute-2; do ssh $h systemctl restart kolla-nova_compute-container.service; done
+      - sleep 10
+    open: [lasts]
+  - name: every service of Nova gets the setting
+    commands:
+      - echo "[DEFAULT]" > /etc/kolla/config/nova.conf
+      - echo "reserved_host_memory_mb = 4096" >> /etc/kolla/config/nova.conf
+      - kolla-ansible reconfigure -i multinode -t nova
+      - sleep 10
+    open: [quiet]
+  - name: the section is missing
+    commands:
+      - mkdir -p /etc/kolla/config/nova
+      - echo "reserved_host_memory_mb = 4096" > /etc/kolla/config/nova/nova-compute.conf
+      - kolla-ansible reconfigure -i multinode -t nova
+      - sleep 10
+    open: [runs, lasts]
+  - name: the file of the deploy host is removed after the run
+    commands:
+      - mkdir -p /etc/kolla/config/nova
+      - echo "[DEFAULT]" > /etc/kolla/config/nova/nova-compute.conf
+      - echo "reserved_host_memory_mb = 4096" >> /etc/kolla/config/nova/nova-compute.conf
+      - kolla-ansible reconfigure -i multinode -t nova
+      - rm /etc/kolla/config/nova/nova-compute.conf
+      - sleep 10
+    open: [lasts]
+  - name: the setting is written in globals.yml
+    commands:
+      - 'echo "reserved_host_memory_mb: 4096" >> /etc/kolla/globals.yml'
+      - kolla-ansible reconfigure -i multinode -t nova
+      - sleep 10
+    open: [runs, lasts]
+
+learn_more:
+  - { title: "Reconfigure Nova: what restarts, and where", url: "https://academy.ozarland.com/day2/2026.1/operations/reconfigure-nova/" }
+  - { title: "The configuration of the services, in Kolla-Ansible", url: "https://docs.openstack.org/kolla-ansible/2026.1/admin/advanced-configuration.html" }

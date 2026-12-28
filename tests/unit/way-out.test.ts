@@ -98,6 +98,7 @@ it('opens a session in a VM, then in the next one, and comes back one step at a 
   start();
   const terminal = new Shell(
     {
+      edit: async () => {},
       runClient: async () => ({ code: 0, stdout: '', stderr: '', files: {} }),
       advance: async (s) => cloud.advance(s),
       operate: async (host, action) => operate(cloud, host, action),

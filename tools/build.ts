@@ -7,6 +7,7 @@ import { build } from 'esbuild';
 import type { Metafile } from 'esbuild';
 import { homeBody, labBody, layout } from '../src/web/page.ts';
 import { ROOT, readLabs } from './content.ts';
+import { kollaStart } from './kolla-start.ts';
 
 const SITE = path.join(ROOT, 'site');
 const from = (file: string) => path.join(ROOT, file);
@@ -30,14 +31,17 @@ const runtimeFiles = [
   from('.cache/client/client.zip'),
   from('client/bootstrap.py'),
 ];
+/** Only for the labs with a deploy host. */
+const kollaFiles = [from('.cache/client/kolla.zip'), from('client/kolla.py')];
 const digest = createHash('sha256');
-for (const file of runtimeFiles) digest.update(readFileSync(file));
+const allFiles = [...runtimeFiles, ...kollaFiles];
+for (const file of allFiles) digest.update(readFileSync(file));
 const runtime = digest.digest('hex').slice(0, 12);
-for (const file of runtimeFiles) write(`runtime/${runtime}/${path.basename(file)}`, readFileSync(file));
-const size = (count: (file: string) => number) => runtimeFiles.reduce((sum, file) => sum + count(file), 0);
+for (const file of allFiles) write(`runtime/${runtime}/${path.basename(file)}`, readFileSync(file));
+const size = (files: string[], count: (file: string) => number) => files.reduce((sum, file) => sum + count(file), 0);
 /** What the worker reads through `fetch`; the two modules are loaded by the browser itself. */
-const download = size((f) => (f.endsWith('.mjs') ? 0 : statSync(f).size));
-const megabytes = Math.ceil(size((f) => gzipSync(readFileSync(f)).length) / 1e6);
+const download = (files: string[]) => size(files, (f) => (f.endsWith('.mjs') ? 0 : statSync(f).size));
+const megabytes = (files: string[]) => Math.ceil(size(files, (f) => gzipSync(readFileSync(f)).length) / 1e6);
 
 const common = {
   bundle: true,
@@ -100,19 +104,22 @@ write(
 );
 const commands = JSON.parse(readFileSync(from('.cache/client/commands.json'), 'utf8'));
 for (const [i, lab] of labs.entries()) {
+  const kolla = await kollaStart(lab.cloud);
+  const files = kolla ? allFiles : runtimeFiles;
   const data = {
     id: lab.id,
     version: lab.version,
     cloud: lab.cloud,
     objectives: lab.objectives,
     causes: lab.causes.map(({ id, label, changes }) => ({ id, label, changes })),
-    commands,
+    commands: { openstack: commands, ...(kolla ? { 'kolla-ansible': ['deploy', 'genconfig', 'reconfigure'] } : {}) },
+    kolla,
     urls: {
       worker: `../../${built(app.metafile, 'worker')}`,
       runtime: `../../runtime/${runtime}/`,
       service: '../../service-worker.js',
     },
-    download,
+    download: download(files),
   };
   write(
     `labs/${lab.id}/index.html`,
@@ -120,7 +127,7 @@ for (const [i, lab] of labs.entries()) {
       root: '../../',
       title: `${lab.title} · OzarLand labs`,
       description: lab.summary,
-      body: labBody({ ...lab, next: labs[i + 1], megabytes, data }),
+      body: labBody({ ...lab, next: labs[i + 1], megabytes: megabytes(files), data }),
       bodyClass: 'page-lab',
       styles: [built(styles.metafile, 'xterm'), style],
       scripts: [built(app.metafile, 'lab')],
@@ -128,7 +135,7 @@ for (const [i, lab] of labs.entries()) {
   );
 }
 
-/** The licence of every npm package that ends up in the site. The Python ones are inside `client.zip`. */
+/** The licence of every npm package that ends up in the site. The Python ones are inside `client.zip` and `kolla.zip`. */
 function licences(): string {
   const inputs = [...Object.keys(app.metafile.inputs), ...Object.keys(styles.metafile.inputs)];
   const names = new Set(['pyodide']);
@@ -148,7 +155,7 @@ function licences(): string {
     const text = file ? readFileSync(path.join(folder, file), 'utf8') : `Licence: ${license}`;
     return `${name} ${version} (${license})\n${'='.repeat(60)}\n${text.trim()}`;
   });
-  const python = readFileSync(from('client/requirements.txt'), 'utf8').match(/^[\w.-]+==\S+/gm)!;
+  const pinned = (file: string) => readFileSync(from(file), 'utf8').match(/^[\w.-]+==\S+/gm)!;
   const intro = [
     'Software used by the OzarLand labs, with its licences.',
     '',
@@ -156,10 +163,20 @@ function licences(): string {
     'in the folder "<package>.dist-info" of each. psutil and setuptools are not included.',
     'Pyodide is distributed under the Mozilla Public License 2.0; its source is at https://github.com/pyodide/pyodide.',
     '',
-    ...python,
+    ...pinned('client/requirements.txt'),
+    '',
+    'The labs with a deploy host also run the packages below, from runtime/<version>/kolla.zip, with their licence texts',
+    'beside them. ansible-core and the Ansible collections are distributed under the GNU General Public License, version 3',
+    'or later, and so is runtime/<version>/kolla.py, which makes them run in a browser. The archive holds their source',
+    'files as their authors published them; only the parts that no lab uses are left out, such as tests and other',
+    'collections. The complete sources are at https://pypi.org/project/ansible-core/ and',
+    'https://pypi.org/project/ansible/. What prepares the archive is client/pack.py, in',
+    'https://github.com/OzarLand/ozarland-labs.',
+    '',
+    ...pinned('client/kolla-requirements.txt'),
   ].join('\n');
   return [intro, ...parts].join('\n\n\n');
 }
 write('licences.txt', licences());
 write('.nojekyll', '');
-console.log(`site/: ${labs.length} lab(s), client ${runtime}, about ${megabytes} MB for a first visit`);
+console.log(`site/: ${labs.length} lab(s), client ${runtime}, about ${megabytes(runtimeFiles)} MB for a first visit, ${megabytes(allFiles)} MB with kolla-ansible`);

@@ -60,7 +60,7 @@ async function type(command: string): Promise<void> {
 try {
   await page.goto(url);
   await shot('0-home');
-  assert.equal(await page.locator('.card').count(), 19);
+  assert.equal(await page.locator('.card').count(), 20);
   await page.click('[data-lab="first-vm"]');
   await shot('1-lab');
   assert.equal(await met(), 0);
@@ -194,6 +194,18 @@ try {
   await page.waitForFunction(() => document.querySelectorAll('#objectives li.met').length === 3, null, { timeout: 40_000 });
   await page.waitForTimeout(1500);
   await shot('9-no-address');
+  assert.equal(await overflow(), 0);
+
+  // The deploy host: the real kolla-ansible brings a setting to the hosts.
+  await openLab('kolla-setting');
+  assert.equal(await met(), 2);
+  await type('mkdir -p /etc/kolla/config/nova');
+  await type('echo "[DEFAULT]" > /etc/kolla/config/nova/nova-compute.conf');
+  await type('echo "reserved_host_memory_mb = 4096" >> /etc/kolla/config/nova/nova-compute.conf');
+  await type('kolla-ansible reconfigure -i multinode -t nova');
+  await page.waitForFunction(() => document.querySelectorAll('#objectives li.met').length === 4, null, { timeout: 180_000 });
+  await page.waitForTimeout(1500);
+  await shot('9-kolla');
   assert.equal(await overflow(), 0);
 
   // Inside a VM, reached through another one.

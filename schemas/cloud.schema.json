@@ -49,6 +49,17 @@
         }
       }
     },
+    "control_hosts": {
+      "type": "array",
+      "maxItems": 1,
+      "description": "The host of the APIs and of the databases. The computer of the learner is then the deploy host, with kolla-ansible. Not with network_hosts nor storage_hosts.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name"],
+        "properties": { "name": { "$ref": "#/definitions/name" } }
+      }
+    },
     "network_hosts": {
       "type": "array",
       "maxItems": 1,

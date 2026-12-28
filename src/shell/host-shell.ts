@@ -3,12 +3,15 @@ import { defineCommand } from 'just-bash';
 import { agentOf, isUp } from '../engine/hosts.ts';
 import { docker, extraFiles, ip, journalctl, logText, restart, systemctl, uptime } from './host-tools.ts';
 import type { Machine } from './host-tools.ts';
-import { RemoteShell } from './remote-shell.ts';
+import { ETC } from '../engine/deployed.ts';
+import { RemoteShell, filesUnder, replaceFiles } from './remote-shell.ts';
 
 export class HostShell extends RemoteShell {
   private readonly log: string;
   private readonly machine: () => Machine;
   private written = 0;
+  /** What the cloud has in `/etc/kolla` on this host. */
+  private config: Record<string, string> = {};
 
   constructor(name: string, machine: () => Machine, sleep: (seconds: number) => Promise<void>) {
     const log = agentOf(machine().host).log;
@@ -28,8 +31,8 @@ export class HostShell extends RemoteShell {
           defineCommand('shutdown', (args) => restart('shutdown', args, machine())),
           defineCommand('poweroff', (args) => restart('poweroff', args, machine())),
         ],
-        elsewhere: ['openstack', 'ssh', 'ping', 'nc', 'ipmitool', 'virsh', 'dmesg', 'top', 'free', 'ps', 'pgrep', 'ss', 'uname', 'dnf', 'apt'],
-        advice: 'on a compute host. Go back to your computer with "exit".',
+        elsewhere: ['openstack', 'kolla-ansible', 'ssh', 'ping', 'nc', 'ipmitool', 'virsh', 'dmesg', 'top', 'free', 'ps', 'pgrep', 'ss', 'uname', 'dnf', 'apt'],
+        advice: 'on a host of the cloud. Go back to your computer with "exit".',
       },
       sleep,
     );
@@ -43,10 +46,26 @@ export class HostShell extends RemoteShell {
   }
 
   protected override async refresh(): Promise<void> {
-    const { host, now } = this.machine();
+    const { host, now, state } = this.machine();
     const lines = host.log.filter((l) => l.at <= now);
     // Only what is new, so that the file stays as the learner left it.
     for (const entry of lines.slice(this.written)) await this.bash.fs.appendFile(this.log, `${logText(entry)}\n`);
     this.written = lines.length;
+    const { deployment } = state;
+    if (!deployment) return;
+    const files = Object.entries(deployment.hosts[host.name]!.files).filter(([path]) => path.startsWith(`${ETC}/`));
+    const now_there = Object.fromEntries(files.map(([path, sum]) => [path, deployment.texts[sum]!]));
+    await replaceFiles(this.bash.fs, this.config, now_there);
+    this.config = now_there;
+  }
+
+  protected override async report(): Promise<void> {
+    if (!this.machine().state.deployment) return;
+    // The files of the other services are only there to be read.
+    const files = await filesUnder(this.bash.fs, ETC);
+    for (const path of Object.keys(extraFiles(this.machine()))) delete files[path];
+    if (JSON.stringify(Object.entries(files).sort()) === JSON.stringify(Object.entries(this.config).sort())) return;
+    this.config = files;
+    await this.machine().edit(files);
   }
 }

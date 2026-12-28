@@ -27,6 +27,7 @@ messages read in the code of OpenStack 2026.1. It has not been compared with a r
 | [A volume stuck in detaching](labs/stuck-volume/) | Cinder, Nova and the hypervisor disagree. Find who is right, then repair. One of three faults |
 | [The cloud says it is full](labs/ghost-allocations/) | A host is almost empty and gets no VM: Placement counts one that is not there. One of two faults |
 | [The island is down](labs/island-down/) | After a storm, four things are broken at once. Look at everything, then repair in the right order |
+| [Change one setting of Nova](labs/kolla-setting/) | On the deploy host, with the real `kolla-ansible`: write one setting, bring it to the hosts, check what restarted |
 | [Playground](labs/playground/) | The same cloud, without an exercise |
 
 ## How it works
@@ -62,6 +63,11 @@ page ── terminal ── simulated bash ──┐
 
 ## What it does not do
 
+- `kolla-ansible` is the real one, 22.2.0, with ansible-core: its playbooks, roles and templates run in the page. The
+  hosts behind it are simulated and only know Nova, with `genconfig`, `reconfigure` and `deploy`, always with `-t nova`.
+  Of the settings that you write, only `reserved_host_memory_mb` changes how the cloud works; a run writes the others in
+  the files, and that is all. The result and
+  the times have not been compared with a run on real hosts.
 - The VMs have no system inside. `ping`, `ssh` and `nc -z` follow the packet through the floating IP, the router, the
   state of the VM and its security groups, then stop: nobody can log in. The console text, the answer times and the
   build times are invented.
@@ -91,6 +97,7 @@ To change something, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Licence
 
-[Apache 2.0](LICENSE). The published site also carries the software listed in its `licences.txt`.
+[Apache 2.0](LICENSE), except [`client/kolla.py`](client/kolla.py): it works inside Ansible, so it has Ansible's licence, the
+GNU General Public License, version 3 or later. The published site also carries the software listed in its `licences.txt`.
 
 OzarLand is a community project. It is not affiliated with the OpenInfra Foundation or the OpenStack project.

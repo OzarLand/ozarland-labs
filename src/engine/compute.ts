@@ -11,7 +11,7 @@ import { page } from './lists.ts';
 import { applyMove, coldMigrate, closeMove, evacuate, listMigrations, liveMigrate, MOVES } from './moves.ts';
 import type { Move } from './moves.ts';
 import { plugServer, unplugServer } from './network.ts';
-import { chooseHost, computes, flavorOf, noValidHost, RESERVED_RAM, usedOn } from './placement.ts';
+import { chooseHost, computes, flavorOf, noValidHost, usedOn } from './placement.ts';
 import type { CloudState, Flavor, Host, Image, Server, Task, VmState } from './types.ts';
 
 const LATEST = 103;
@@ -824,9 +824,13 @@ function services({ cloud, state, caller }: Context, req: ApiRequest, id: string
   if (req.method === 'GET' && !id) {
     if (!caller.admin) throw policy('os_compute_api:os-services:list');
     const host = req.query.get('host');
-    const binary = req.query.get('binary') ?? 'nova-compute';
-    const found = binary === 'nova-compute' ? computes(state).filter((h) => !host || h.name === host) : [];
-    return json(200, { services: found.map(view) });
+    const binary = req.query.get('binary');
+    // The services of the control host are only there when the lab shows this host.
+    const central = state.hosts
+      .filter((h) => h.role === 'control')
+      .flatMap((h) => ['nova-scheduler', 'nova-conductor'].map((name) => ({ ...view(h), id: stableId(`${name} ${h.name}`), binary: name, zone: 'internal' })));
+    const found = [...central, ...computes(state).map(view)].filter((s) => (!host || s.host === host) && (!binary || s.binary === binary));
+    return json(200, { services: found });
   }
   if (req.method === 'PUT' && id && microversion(req) >= 53) {
     if (!caller.admin) throw policy('os_compute_api:os-services:update');
@@ -878,8 +882,8 @@ function hypervisors({ cloud, state }: Context, req: ApiRequest, id: string | un
             vcpus: host.vcpus,
             vcpus_used: used.vcpus,
             memory_mb: host.ram,
-            memory_mb_used: RESERVED_RAM + used.ram,
-            free_ram_mb: host.ram - RESERVED_RAM - used.ram,
+            memory_mb_used: host.reserved_ram + used.ram,
+            free_ram_mb: host.ram - host.reserved_ram - used.ram,
             local_gb: host.disk,
             local_gb_used: used.disk,
             free_disk_gb: host.disk - used.disk,

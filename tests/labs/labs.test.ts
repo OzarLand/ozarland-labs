@@ -1,24 +1,29 @@
 /** Plays every lab with the real client: the solution must pass, and shortcuts must not. */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Answers } from '../../src/checker/check.ts';
 import { openObjectives } from '../../src/checker/check.ts';
 import { viewOf } from '../../src/checker/view.ts';
 import { changeCloud } from '../../src/engine/build.ts';
 import { readLabs } from '../../tools/content.ts';
+import { kollaStart } from '../../tools/kolla-start.ts';
 import { startClient } from './client.ts';
 
 const labs = readLabs();
+// A run of Kolla-Ansible takes half a minute.
+vi.setConfig({ testTimeout: 240_000 });
+
 const client = await startClient(labs[0]!.cloud);
+const starts = new Map(await Promise.all(labs.map(async (l) => [l.id, await kollaStart(l.cloud)] as const)));
 
 const DELETE_EVERYTHING = [
   'for s in $(openstack server list -f value -c ID); do openstack server delete --wait $s; done',
   'for n in $(openstack network list -f value -c ID); do openstack network delete $n; done',
 ];
 
-describe.each(labs)('$id', ({ cloud: start, objectives, causes, solution, wrong_attempts }) => {
+describe.each(labs)('$id', ({ id, cloud: start, objectives, causes, solution, wrong_attempts }) => {
   /** Plays the commands on the cloud of the lab, broken by a cause when it has some. */
   const play = async (commands: string[], cause = causes[0]?.id, answers: Answers = {}) => {
-    const { cloud, run } = client.fresh(changeCloud(start, causes.find((c) => c.id === cause)?.changes));
+    const { cloud, run } = client.fresh(changeCloud(start, causes.find((c) => c.id === cause)?.changes), starts.get(id));
     const results = [];
     for (const command of commands) results.push({ command, ...(await run(command)) });
     cloud.advance(60);

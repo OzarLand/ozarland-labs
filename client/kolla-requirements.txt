@@ -1,0 +1,13 @@
+# What `kolla-ansible` needs besides the packages of requirements.txt. Read by tools/build-client.ts.
+# jinja2, markupsafe and bcrypt come from Pyodide.
+#
+# The package "ansible" only gives the collections: 12.3.0 is the last one whose collections are all within the limits
+# of requirements.yml, in Kolla-Ansible 22.2.0. It asks for another ansible-core, so no tool can resolve this list.
+ansible-core==2.20.12 \
+    --hash=sha256:10689282a47d85ba5c304a4518e3afce645d318e2c5ef900253a5ad05cf07d58
+ansible==12.3.0 \
+    --hash=sha256:cd156f82fa87f7a899212b0efa9f7ca3a24d609212de9f78428a572eb01e5414
+kolla-ansible==22.2.0 \
+    --hash=sha256:010e077c95d172e152f253bba4c0af43b537c987439d1c4601e9edc6adaeac34
+resolvelib==1.2.1 \
+    --hash=sha256:fb06b66c8da04172d9e72a21d7d06186d8919e32ae5ab5cdf5b9d920be805ac2

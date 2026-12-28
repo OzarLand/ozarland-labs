@@ -5,6 +5,7 @@ The commands, their options, their output and their error messages are those of 
 """
 
 import io
+import itertools
 import json
 import logging
 import os
@@ -74,9 +75,17 @@ BASE_ENV = dict(os.environ)
 class Screen(io.StringIO):
     """Collects what the client prints. On a terminal, the client fits its tables to the width."""
 
-    def __init__(self, terminal):
+    def __init__(self, terminal, live=False):
         super().__init__()
         self.terminal = terminal
+        self.live = live
+
+    def write(self, text):
+        """A long command shows its output while it runs."""
+        if not self.live:
+            return super().write(text)
+        lab_cloud.show(text)
+        return len(text)
 
     @property
     def encoding(self):
@@ -90,18 +99,19 @@ class Screen(io.StringIO):
 autopage.AutoPager.to_terminal = lambda self: False
 
 
-def _read_files(home):
+def _read_files(folders):
     files = {}
-    for path in pathlib.Path(home).rglob("*"):
+    for path in itertools.chain.from_iterable(pathlib.Path(folder).rglob("*") for folder in folders):
         # The client keeps its own cache there: it is not the learner's.
         if path.is_file() and ".cache" not in path.parts:
             files[str(path)] = path.read_bytes().decode(errors="replace")
     return files
 
 
-def _write_files(home, wanted):
-    pathlib.Path(home).mkdir(parents=True, exist_ok=True)
-    for path in _read_files(home):
+def _write_files(folders, wanted):
+    for folder in folders:
+        pathlib.Path(folder).mkdir(parents=True, exist_ok=True)
+    for path in _read_files(folders):
         if path not in wanted:
             os.unlink(path)
     for path, text in wanted.items():
@@ -120,26 +130,34 @@ def _forget_connections():
     volume_client.API_VERSIONS.setdefault("2", "cinderclient.v2.client.Client")
 
 
+def _openstack(args):
+    _forget_connections()
+    return shell.main(args)
+
+
+# What the learner can run. `kolla.py` adds `kolla-ansible` in the labs that have it.
+PROGRAMS = {"openstack": _openstack}
+
+
 def run(request):
     """Runs one command line. The learner's files come in with it and go out with its result."""
     request = json.loads(request)
-    _forget_connections()
     os.environ.clear()
     os.environ.update(BASE_ENV)
     os.environ.update(request["env"])
-    _write_files(request["home"], request["files"])
+    _write_files(request["folders"], request["files"])
     os.chdir(request["cwd"] if os.path.isdir(request["cwd"]) else request["home"])
 
     streams = sys.stdin, sys.stdout, sys.stderr
     sys.stdin, sys.stdout, sys.stderr = (
         io.StringIO(request["stdin"]),
-        Screen(request["terminal"]),
-        Screen(request["terminal"]),
+        Screen(request["terminal"], request["live"]),
+        Screen(request["terminal"], request["live"]),
     )
     os.get_terminal_size = lambda *args: os.terminal_size((request["columns"], 40))
-    sys.argv = ["openstack", *request["args"]]
+    sys.argv = [request["program"], *request["args"]]
     try:
-        code = shell.main(request["args"])
+        code = PROGRAMS[request["program"]](request["args"])
     except SystemExit as stop:
         code = stop.code
     except Exception as error:  # the client prints its own errors: this one is ours
@@ -152,5 +170,5 @@ def run(request):
         logging.getLogger().handlers.clear()
     if isinstance(code, str):
         err, code = f"{err}{code}\n", 1
-    files = _read_files(request["home"])
+    files = _read_files(request["folders"])
     return json.dumps({"stdout": out, "stderr": err, "code": int(code or 0), "files": files})

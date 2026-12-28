@@ -8,6 +8,7 @@
 import { md5 } from 'js-md5';
 import type { Cloud } from './cloud.ts';
 import { stableId } from './ids.ts';
+import { RESERVED, loadFiles, runningNova, setting } from './deployed.ts';
 import type { CloudState, Helper, Host, LogLine, Server } from './types.ts';
 
 /** What someone can do to a host without the API: on the host itself, or to its power. */
@@ -42,6 +43,11 @@ const AGENTS = {
     log: '/var/log/kolla/cinder/cinder-volume.log',
     started: ['cinder.volume.manager', 'Driver initialization completed successfully.'],
   },
+  control: {
+    container: 'nova_scheduler',
+    log: '/var/log/kolla/nova/nova-scheduler.log',
+    started: ['nova.service', 'Starting scheduler node (version 33.0.2)'],
+  },
 } as const;
 export const LIBVIRT = 'nova_libvirt';
 export const OVS_AGENT = 'neutron_openvswitch_agent';
@@ -49,7 +55,7 @@ export const OVS_AGENT = 'neutron_openvswitch_agent';
 export const OVS_SWITCH = 'openvswitch_vswitchd';
 export const METADATA_AGENT = 'neutron_metadata_agent';
 /** The other containers that a lab can restart. */
-const HELPERS: Record<Host['role'], string[]> = { compute: [LIBVIRT, OVS_AGENT, OVS_SWITCH], network: [METADATA_AGENT], storage: [] };
+const HELPERS: Record<Host['role'], string[]> = { compute: [LIBVIRT, OVS_AGENT, OVS_SWITCH], network: [METADATA_AGENT], storage: [], control: [METADATA_AGENT] };
 export const agentOf = (host: Host) => AGENTS[host.role];
 export const unitOf = (container: string) => `kolla-${container}-container.service`;
 const unitOfAgent = (host: Host) => unitOf(agentOf(host).container);
@@ -63,6 +69,8 @@ export const stopTime = (container: string) => (container === OVS_AGENT ? 60 * S
 /** From the erased flows, or an empty switch, to the new ones. */
 const REWIRE = 10 * SECOND;
 const DAY = 24 * 60 * MINUTE;
+/** `reserved_host_memory_mb`, in Nova. */
+export const RESERVED_RAM = 512;
 /** `service_down_time`, in Nova: silent for longer, a service is `down`. */
 const DOWN_AFTER = 60 * SECOND;
 /** From the start of the container to the first report. */
@@ -223,7 +231,7 @@ function writeAgentStart(host: Host, at: number): void {
 
 // ---------------------------------------------------------------- building
 
-type Machine = Pick<Host, 'forced_down' | 'power' | 'booted_at' | 'off_since' | 'agent' | 'helpers' | 'drops_flows' | 'flows_back_at' | 'leftovers' | 'cut_off_vms' | 'ran_twice' | 'clean_restart' | 'journal' | 'log'>;
+type Machine = Pick<Host, 'forced_down' | 'reserved_ram' | 'power' | 'booted_at' | 'off_since' | 'agent' | 'helpers' | 'drops_flows' | 'flows_back_at' | 'leftovers' | 'cut_off_vms' | 'ran_twice' | 'clean_restart' | 'journal' | 'log'>;
 
 export const newMachine = (now: number, role: Host['role']): Machine => ({
   forced_down: false,
@@ -245,6 +253,7 @@ export const newMachine = (now: number, role: Host['role']): Machine => ({
       return [name, { started_at: at, stopped_at: null, stops_at: null, before: null, restarted: false, journal }];
     }),
   ),
+  reserved_ram: RESERVED_RAM,
   drops_flows: false,
   flows_back_at: 0,
   leftovers: [],
@@ -304,7 +313,7 @@ export function prepareHost(state: CloudState, host: Host, now: number, fault?: 
       return operateHelper(host, OVS_AGENT, 'unit-stop', since);
     case 'rebooted':
       cutPower(state, host, since);
-      return powerOn(host, since);
+      return powerOn(state, host, since);
     case 'no-power':
       cutPower(state, host, since);
       host.power = 'broken';
@@ -321,9 +330,26 @@ function stopAgent(host: Host, now: number): void {
   agent.returning = false;
 }
 
-function startAgent(host: Host, at: number): void {
+function startAgent(state: CloudState, host: Host, at: number): void {
+  if (!loadFiles(state, host, agentOf(host).container)) return;
   // A new process opens a new connection.
   Object.assign(host.agent, { started_at: at, connected: true, returning: true });
+}
+
+/** `nova-compute` tells Placement how much memory it keeps for the host. When it cannot, Placement keeps the last amount. */
+function tellReserved(state: CloudState, host: Host, at: number): void {
+  if (!state.deployment || host.role !== 'compute') return;
+  const asked = setting(runningNova(state.deployment, host.name), 'DEFAULT', RESERVED) || String(RESERVED_RAM);
+  const failed = (reason: string): void => {
+    writeLog(host, at, 'ERROR', 'nova.compute.manager', `Error updating resources for node ${host.name}.${reason}`, periodic(host, 'init'));
+  };
+  if (!/^[+-]?\d+$/.test(asked) || Number(asked) < 0) {
+    const why = /^-\d+$/.test(asked) ? 'Should be greater than or equal to 0' : `invalid literal for int() with base 10: '${asked}'`;
+    return failed(`: oslo_config.cfg.ConfigFileValueError: Value for option ${RESERVED} from LocationInfo(location=<Locations.user: (4, True)>, detail='/etc/nova/nova.conf') is not valid: ${why}`);
+  }
+  // Placement refuses an inventory that keeps more than there is.
+  if (Number(asked) > host.ram) return failed('');
+  host.reserved_ram = Number(asked);
 }
 
 function cutPower(state: CloudState, host: Host, now: number): void {
@@ -365,9 +391,11 @@ function operateHelper(host: Host, name: string, action: HostAction, now: number
 export function operate(cloud: Cloud, name: string, action: HostAction, container?: string): void {
   cloud.settle();
   const now = cloud.now();
-  const host = cloud.state.hosts.find((h) => h.name === name)!;
+  const { state } = cloud;
+  const host = state.hosts.find((h) => h.name === name)!;
   if (container && container !== agentOf(host).container) {
-    if (container === OVS_SWITCH && action !== 'unit-start' && helperRuns(host.helpers[container]!, now)) cutNetwork(cloud.state, host);
+    if (container === OVS_SWITCH && action !== 'unit-start' && helperRuns(host.helpers[container]!, now)) cutNetwork(state, host);
+    if (action !== 'unit-stop') loadFiles(state, host, container);
     return operateHelper(host, container, action, now);
   }
   const { agent } = host;
@@ -377,7 +405,7 @@ export function operate(cloud: Cloud, name: string, action: HostAction, containe
       if (agent.unit_active) return;
       agent.unit_active = true;
       writeStart(host, now);
-      if (!runs) startAgent(host, now);
+      if (!runs) startAgent(state, host, now);
       return;
     case 'unit-stop':
       if (agent.unit_active) writeStop(host, now);
@@ -388,9 +416,9 @@ export function operate(cloud: Cloud, name: string, action: HostAction, containe
       stopAgent(host, now);
       agent.unit_active = true;
       writeStart(host, now + SECOND);
-      return startAgent(host, now + SECOND);
+      return startAgent(state, host, now + SECOND);
     case 'container-start':
-      if (!runs) startAgent(host, now);
+      if (!runs) startAgent(state, host, now);
       return;
     case 'container-stop':
       if (!runs) return;
@@ -399,34 +427,35 @@ export function operate(cloud: Cloud, name: string, action: HostAction, containe
       if (agent.unit_active) {
         systemd(host, now, `${unitOfAgent(host)}: Deactivated successfully.`);
         systemd(host, now + UNIT_RESTART, `${unitOfAgent(host)}: Scheduled restart job, restart counter is at 1.`, `Started ${described(host)}.`);
-        startAgent(host, now + UNIT_RESTART);
+        startAgent(state, host, now + UNIT_RESTART);
       }
       return;
     case 'container-restart':
       stopAgent(host, now);
-      return startAgent(host, now);
+      return startAgent(state, host, now);
     case 'power-off':
-      if (host.power === 'on') cutPower(cloud.state, host, now);
+      if (host.power === 'on') cutPower(state, host, now);
       return;
     case 'reboot':
     case 'power-on':
-      if (action === 'reboot' && host.power === 'on') cutPower(cloud.state, host, now);
+      if (action === 'reboot' && host.power === 'on') cutPower(state, host, now);
       if (host.power !== 'off') return;
-      return powerOn(host, now);
+      return powerOn(state, host, now);
   }
 }
 
-function powerOn(host: Host, now: number): void {
+function powerOn(state: CloudState, host: Host, now: number): void {
   host.power = 'on';
   host.booted_at = now + BOOT;
   host.off_since ??= now;
   host.agent.unit_active = true;
+  for (const name of Object.keys(state.deployment?.hosts[host.name]?.containers ?? {})) loadFiles(state, host, name);
   for (const [name, helper] of Object.entries(host.helpers)) {
     Object.assign(helper, { started_at: host.booted_at, restarted: true });
     systemd(helper, host.booted_at, `Started ${describe(unitOf(name))}.`);
   }
   writeStart(host, host.booted_at);
-  startAgent(host, host.booted_at);
+  startAgent(state, host, host.booted_at);
 }
 
 const cutNetwork = (state: CloudState, host: Host) => {
@@ -449,6 +478,7 @@ export function settleHosts(cloud: Pick<Cloud, 'state' | 'now'>): void {
     if (host.agent.returning) {
       host.agent.returning = false;
       writeAgentStart(host, ready - 2 * SECOND);
+      tellReserved(cloud.state, host, ready);
       for (const left of host.leftovers.filter((l) => l.reason === 'evacuated')) {
         const text = 'Destroying instance as it has been evacuated from this host but still exists in the hypervisor';
         writeLog(host, ready, 'INFO', 'nova.compute.manager', `[instance: ${left.id}] ${text}`, periodic(host, 'init'));

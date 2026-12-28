@@ -42,7 +42,7 @@ function view(host: Host, kind: Kind, now: number) {
 export function agents({ cloud, state, caller }: Context, req: ApiRequest, id: string | undefined): ApiResponse {
   // Neutron hides what the caller may not see, instead of refusing.
   const all = caller.admin
-    ? state.hosts.flatMap((h) => (h.role === 'network' ? [OVS, DHCP, L3, METADATA] : h.role === 'compute' ? [OVS] : []).map((k) => view(h, k, cloud.now())))
+    ? state.hosts.flatMap((h) => (h.role === 'network' || h.role === 'control' ? [OVS, DHCP, L3, METADATA] : h.role === 'compute' ? [OVS] : []).map((k) => view(h, k, cloud.now())))
     : [];
   if (!id) return json(200, { agents: filterItems(all, req.query) });
   const found = all.find((a) => a.id === id);
