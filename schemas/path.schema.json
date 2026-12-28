@@ -1,0 +1,39 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "A path: labs in an order",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["title", "summary", "intro", "parts"],
+  "properties": {
+    "title": { "type": "string", "minLength": 1 },
+    "summary": { "type": "string", "minLength": 1 },
+    "intro": { "type": "string", "minLength": 1, "description": "Markdown." },
+    "parts": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["title", "summary", "labs"],
+        "properties": {
+          "title": { "type": "string", "minLength": 1 },
+          "summary": { "type": "string", "minLength": 1 },
+          "labs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["number"],
+              "oneOf": [{ "required": ["lab"] }, { "required": ["title"] }],
+              "properties": {
+                "number": { "type": "integer", "minimum": 1 },
+                "lab": { "type": "string", "pattern": "^[a-z0-9-]+$", "description": "A folder of labs/." },
+                "title": { "type": "string", "minLength": 1, "description": "For a lab that is not written yet." }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,51 @@
+# The path about Kolla-Ansible: a deploy host, and three new servers on which nothing is deployed yet.
+title: Three servers for the island
+release: "2026.1"
+project: island
+user: learner
+# The learner is the one who builds the cloud.
+admin: true
+
+quota:
+  instances: 10
+  cores: 20
+  ram: 51200
+  key_pairs: 100
+  networks: 100
+  subnets: 100
+  routers: 10
+  floating_ips: 50
+  security_groups: 10
+  security_group_rules: 100
+  ports: 500
+
+control_hosts:
+  - { name: control-1, vcpus: 8, ram_mb: 16384, disk_gb: 500 }
+hosts:
+  - { name: compute-1, vcpus: 8, ram_mb: 16384, disk_gb: 500 }
+  - { name: compute-2, vcpus: 16, ram_mb: 32768, disk_gb: 1000 }
+
+deploy_host:
+  servers: empty
+  kolla_ansible: active
+  interfaces: [ens3, ens4]
+  inventory: none
+  configuration: none
+  files:
+    request.txt: |
+      A cloud for the island, please.
+
+      - control-1 answers the commands, keeps the databases, and carries the traffic of the VMs to the outside.
+      - compute-1 and compute-2 run the VMs.
+      - Each server has two network cards. The first one has the address of the server.
+        The second one is plugged into the outside, and stays without an address.
+      - The servers are in 192.0.2.0/24. I kept 192.0.2.5 for the cloud itself: no machine has it.
+      - Ubuntu 24.04 everywhere. OpenStack 2026.1. No volumes for now.
+
+      You can log in to the three servers from your computer with ssh. Thank you!
+      Jo
+
+# A new cloud has none of these.
+flavors: []
+images: []
+networks: []

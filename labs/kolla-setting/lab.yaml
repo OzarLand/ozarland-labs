@@ -33,7 +33,7 @@ objectives:
       - { resource: host, name: compute-2, where: { reserved_ram_mb: 4096, service: up } }
     hints:
       - "Kolla-Ansible writes the files of the cloud from its own templates. To add a setting, you write a small file on the deploy host, in `/etc/kolla/config/`. Kolla-Ansible adds it to the file that it makes. Its name says who gets the setting: here, `nova-compute` and nobody else."
-      - "The file is `/etc/kolla/config/nova/nova-compute.conf`. It holds two lines: `[DEFAULT]`, then `reserved_host_memory_mb = 4096`. Make the folder with `mkdir -p /etc/kolla/config/nova`, then write each line with `echo`: `>` for the first, `>>` for the second."
+      - "The file is `/etc/kolla/config/nova/nova-compute.conf`. It holds two lines: `[DEFAULT]`, then `reserved_host_memory_mb = 4096`. Make the folder with `mkdir -p /etc/kolla/config/nova`, then write the file with `nano /etc/kolla/config/nova/nova-compute.conf`. `echo` works too: `>` for the first line, `>>` for the second."
       - "Send it to the hosts: `kolla-ansible reconfigure -i multinode -t nova`. It writes the files, then restarts the containers whose files changed."
       - "The file is on the hosts, and the objective stays open? Look at `ssh compute-1 grep -B3 reserved /etc/kolla/nova-compute/nova.conf`. Without the line `[DEFAULT]` above it in your file, the setting is outside its section, and Nova does not see it. `cat` your file: it has two lines, in this order."
 

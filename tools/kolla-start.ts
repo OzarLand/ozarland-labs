@@ -1,6 +1,6 @@
 /**
- * What the learner finds in a lab with a deploy host: a cloud where Kolla-Ansible has already deployed Nova, and the files
- * of the deploy host. The real `kolla-ansible` makes it, once, on empty hosts.
+ * What the learner finds in a lab with a deploy host: its files, and servers that are empty or where Kolla-Ansible has
+ * already deployed Nova. The programs of the lab make it themselves, once.
  */
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -10,10 +10,10 @@ import { OpenStackClient, openrc } from '../src/client/runtime.ts';
 import { buildCloud } from '../src/engine/build.ts';
 import type { CloudDescription, KollaStart } from '../src/engine/build.ts';
 import { Cloud } from '../src/engine/cloud.ts';
-import { newDeployment } from '../src/engine/deployed.ts';
+import { ETC, newDeployment } from '../src/engine/deployed.ts';
+import { HOME, VENV } from '../src/shell/shell.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
-const HOME = '/home/learner';
 const read = (file: string) => readFileSync(path.join(ROOT, file));
 
 /** The parts of the client, as files give them. */
@@ -23,63 +23,71 @@ export const clientFiles = (kolla: boolean) => ({
   ...(kolla ? { kolla: { archive: new Uint8Array(read('.cache/client/kolla.zip')), glue: read('client/kolla.py').toString() } } : {}),
 });
 
-const GLOBALS = `---
+const globals = ([first, second]: [string, string]) => `---
 # The settings of this cloud. Everything else keeps the default value of Kolla-Ansible.
 kolla_base_distro: "ubuntu"
 kolla_internal_vip_address: "192.0.2.5"
-network_interface: "eth0"
-neutron_external_interface: "eth1"
+network_interface: "${first}"
+neutron_external_interface: "${second}"
 `;
 
-/** The inventory of Kolla-Ansible with the hosts of the lab, and a password for each name. They open nothing. */
+/** The example files, then the same with the hosts of the lab and a password for each name. These open nothing. */
 const FILES = `
 import json, re, yaml
 def lab_files(groups):
     share = "/kolla/share/kolla-ansible"
     inventory = open(f"{share}/ansible/inventory/multinode").read()
     heads = "".join(f"[{name}]\\n" + "".join(f"{host}\\n" for host in hosts) + "\\n" for name, hosts in json.loads(groups).items())
-    names = yaml.safe_load(open(f"{share}/etc_examples/kolla/passwords.yml"))
+    example = {name: open(f"{share}/etc_examples/kolla/{name}.yml").read() for name in ("globals", "passwords")}
     def fake(name, value):
         if isinstance(value, dict):
             return {key: f"{name}_{key}" for key in value}
         return "lab" if name == "keystone_admin_password" else f"lab_{name}"
-    passwords = {name: fake(name, value) for name, value in names.items()}
-    return json.dumps({"inventory": heads + inventory[inventory.index("[deployment]"):], "passwords": yaml.safe_dump(passwords, explicit_start=True)})
+    passwords = {name: fake(name, value) for name, value in yaml.safe_load(example["passwords"]).items()}
+    ready = {"inventory": heads + inventory[inventory.index("[deployment]"):], "passwords": yaml.safe_dump(passwords, explicit_start=True)}
+    return json.dumps({"example": {"inventory": inventory, **example}, "ready": ready})
 lab_files
 `;
 
-async function deploy(description: CloudDescription): Promise<KollaStart> {
+async function make(description: CloudDescription): Promise<KollaStart> {
+  const { servers = 'deployed', kolla_ansible: tools = 'system', interfaces = ['eth0', 'eth1'], inventory = 'ready', configuration = 'ready', files: more = {} } = description.deploy_host ?? {};
   const state = buildCloud(description);
-  state.deployment = newDeployment(state.hosts.map((h) => h.name));
+  const names = state.hosts.map((h) => h.name);
+  state.deployment = newDeployment(names, { tools, interfaces });
+  for (const name of names) state.deployment.hosts[name]!.bare = servers === 'empty';
   const cloud = new Cloud(state);
   const python = await loadPyodide({ stdout: () => {}, stderr: () => {} });
   const client = new OpenStackClient({ python, ...clientFiles(true) }, cloud);
   const hosts = (role: string) => state.hosts.filter((h) => h.role === role).map((h) => h.name);
   const control = hosts('control');
   const groups = { control, network: control, compute: hosts('compute'), monitoring: control, storage: [] };
-  const { inventory, passwords } = JSON.parse(python.runPython(FILES)(JSON.stringify(groups)));
-  const files = { [`${HOME}/multinode`]: inventory, '/etc/kolla/globals.yml': GLOBALS, '/etc/kolla/passwords.yml': passwords };
-  const { code, stdout, stderr } = client.run({
-    program: 'kolla-ansible',
-    args: ['deploy', '-i', 'multinode', '-t', 'nova'],
-    env: openrc(cloud),
-    cwd: HOME,
-    home: HOME,
-    folders: [HOME, '/etc/kolla'],
-    stdin: '',
-    files,
-    terminal: false,
-    columns: 200,
-    live: false,
-  });
-  if (code !== 0) throw new Error(`The first deployment failed.\n${stdout.slice(-4000)}\n${stderr.slice(-4000)}`);
+  const { example, ready } = JSON.parse(python.runPython(FILES)(JSON.stringify(groups)));
+
+  let files: Record<string, string> = Object.fromEntries(Object.entries(more).map(([name, text]) => [`${HOME}/${name}`, text]));
+  if (inventory !== 'none') files[`${HOME}/multinode`] = { example, ready }[inventory].inventory;
+  if (configuration === 'example') Object.assign(files, { [`${ETC}/globals.yml`]: example.globals, [`${ETC}/passwords.yml`]: example.passwords });
+  if (configuration === 'ready') Object.assign(files, { [`${ETC}/globals.yml`]: globals(interfaces), [`${ETC}/passwords.yml`]: ready.passwords });
+
+  const run = (program: string, args: string[], env: Record<string, string>) => {
+    const request = { cwd: HOME, home: HOME, folders: [HOME, ETC], stdin: '', terminal: false, columns: 200, live: false };
+    const result = client.run({ program, args, env, files, ...request });
+    if (result.code !== 0) throw new Error(`${program} ${args.join(' ')} failed.\n${result.stdout.slice(-4000)}\n${result.stderr.slice(-4000)}`);
+    files = result.files;
+  };
+  if (tools === 'active') {
+    const env = { HOME, VIRTUAL_ENV: VENV };
+    run('python3', ['-m', 'venv', VENV], env);
+    run('pip', ['install', 'git+https://opendev.org/openstack/kolla-ansible@stable/2026.1'], env);
+    run('kolla-ansible', ['install-deps'], env);
+  }
+  if (servers === 'deployed') run('kolla-ansible', ['deploy', '-i', 'multinode', '-t', 'nova'], openrc(cloud));
   const { deployment } = cloud.state;
   // It happened long before the learner came.
   for (const host of Object.values(deployment!.hosts)) for (const container of Object.values(host.containers)) container.started_at = null;
   return { deployment: deployment!, files };
 }
 
-/** Takes half a minute: kept in `.cache` as long as nothing that it depends on changes. */
+/** A deployment takes half a minute: kept in `.cache` as long as nothing that it depends on changes. */
 export async function kollaStart(description: CloudDescription): Promise<KollaStart | undefined> {
   if (!description.control_hosts) return undefined;
   const digest = createHash('sha256').update(JSON.stringify(description));
@@ -87,7 +95,7 @@ export async function kollaStart(description: CloudDescription): Promise<KollaSt
   for (const file of ['.cache/client/kolla.zip', '.cache/client/client.zip', 'client/bootstrap.py', 'client/kolla.py', 'tools/kolla-start.ts', ...engine]) digest.update(read(file));
   const kept = path.join(ROOT, `.cache/kolla/${digest.digest('hex').slice(0, 16)}.json`);
   if (existsSync(kept)) return JSON.parse(readFileSync(kept, 'utf8'));
-  const start = await deploy(description);
+  const start = await make(description);
   mkdirSync(path.dirname(kept), { recursive: true });
   writeFileSync(kept, JSON.stringify(start));
   return start;

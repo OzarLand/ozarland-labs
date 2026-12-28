@@ -42,10 +42,12 @@ const tab = async (which: string) => phone && (await page.click(`[data-show="${w
 const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 const shifted = () => page.evaluate(() => document.documentElement.scrollTop + document.body.scrollTop);
 
-/** Goes from the home page to a lab and starts its terminal. */
-async function openLab(id: string): Promise<void> {
-  await page.goto(url);
+/** Goes from the home page, or from the page of a path, to a lab and starts its terminal. */
+async function openLab(id: string, from = ''): Promise<void> {
+  await page.goto(url + from);
   await page.click(`[data-lab="${id}"]`);
+  // Until its script is there, the page does not hear the tabs.
+  await page.waitForSelector('#start-button:enabled', { state: 'attached' });
   await tab('terminal');
   await page.click('#start-button');
   await ready();
@@ -196,8 +198,56 @@ try {
   await shot('9-no-address');
   assert.equal(await overflow(), 0);
 
+  // The path about Kolla-Ansible. First lab: three empty servers, and questions.
+  const kolla = 'paths/kolla-ansible/';
+  await page.goto(url);
+  await page.click('a[href="paths/kolla-ansible/"]');
+  await page.waitForSelector('.soon');
+  await shot('8-path');
+  assert.equal(await overflow(), 0);
+  await openLab('kolla-servers', kolla);
+  await type('ssh control-1 ip a');
+  await type('ssh compute-2 free -h');
+  await page.waitForTimeout(1500);
+  await shot('8-servers');
+  assert.equal(await overflow(), 0);
+
+  // The installation, which the solution plays.
+  await openLab('kolla-install', kolla);
+  await shot('8-install-text');
+  for (const command of await page.locator('#solution .command code').allTextContents()) await type(command);
+  await page.waitForFunction(() => document.querySelectorAll('#objectives li:not(.met)').length === 0, null, { timeout: 60_000 });
+  await page.waitForTimeout(1500);
+  await shot('8-install');
+  assert.equal(await overflow(), 0);
+
+  // The inventory, changed in the editor of the page.
+  await openLab('kolla-inventory', kolla);
+  await type('nano multinode');
+  await page.waitForSelector('#editor-text');
+  const inventory = await page.inputValue('#editor-text');
+  await shot('8-editor');
+  assert.equal(await overflow(), 0);
+  const groups = '[control]\ncontrol-1\n[network]\ncontrol-1\n[compute]\ncompute-1\ncompute-2\n[monitoring]\ncontrol-1\n[storage]\n\n';
+  await page.fill('#editor-text', groups + inventory.slice(inventory.indexOf('[deployment]')));
+  await page.click('#editor [type="submit"]');
+  await page.waitForFunction(() => document.querySelectorAll('#objectives li.met').length === 3);
+  await type('ansible -i multinode all -m ping');
+  await page.waitForFunction(() => document.querySelectorAll('#objectives li.met').length === 4, null, { timeout: 60_000 });
+  await page.waitForTimeout(1500);
+  await shot('8-inventory');
+
+  // The settings, and the passwords.
+  await openLab('kolla-configuration', kolla);
+  await shot('8-configuration-text');
+  for (const command of await page.locator('#solution .command code').allTextContents()) await type(command);
+  await page.waitForFunction(() => document.querySelectorAll('#objectives li:not(.met)').length === 0, null, { timeout: 60_000 });
+  await page.waitForTimeout(1500);
+  await shot('8-configuration');
+  assert.equal(await overflow(), 0);
+
   // The deploy host: the real kolla-ansible brings a setting to the hosts.
-  await openLab('kolla-setting');
+  await openLab('kolla-setting', kolla);
   assert.equal(await met(), 2);
   await type('mkdir -p /etc/kolla/config/nova');
   await type('echo "[DEFAULT]" > /etc/kolla/config/nova/nova-compute.conf');

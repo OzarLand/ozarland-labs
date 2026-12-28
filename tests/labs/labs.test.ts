@@ -23,11 +23,11 @@ const DELETE_EVERYTHING = [
 describe.each(labs)('$id', ({ id, cloud: start, objectives, causes, solution, wrong_attempts }) => {
   /** Plays the commands on the cloud of the lab, broken by a cause when it has some. */
   const play = async (commands: string[], cause = causes[0]?.id, answers: Answers = {}) => {
-    const { cloud, run } = client.fresh(changeCloud(start, causes.find((c) => c.id === cause)?.changes), starts.get(id));
+    const { cloud, run, shell } = client.fresh(changeCloud(start, causes.find((c) => c.id === cause)?.changes), starts.get(id));
     const results = [];
     for (const command of commands) results.push({ command, ...(await run(command)) });
     cloud.advance(60);
-    return { results, open: openObjectives(viewOf(cloud.state), objectives, answers) };
+    return { results, open: openObjectives(viewOf(cloud.state, await shell.files()), objectives, answers) };
   };
   const toReach = objectives.filter((o) => !o.keep).map((o) => o.id);
   const questions = objectives.flatMap((o) => (o.question ? [{ ...o, ...o.question }] : []));

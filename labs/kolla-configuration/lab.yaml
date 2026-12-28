@@ -1,0 +1,94 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 24
+title: Choose the settings of the cloud
+summary: Hundreds of settings, and only four that you must decide. Then make all the passwords in one command.
+level: beginner
+minutes: 15
+releases: ["2026.1"]
+cloud: three-servers
+changes:
+  deploy_host: { inventory: ready, configuration: example }
+
+objectives:
+  - id: system
+    text: "`globals.yml` says that the containers are built on Ubuntu, like the servers."
+    check: { resource: deploy, name: deploy, where: { base_distro: ubuntu } }
+    hints:
+      - "The setting is `kolla_base_distro`. Its line starts with `#`: it is a comment, and the default value counts. Remove the `#` and write `ubuntu`."
+
+  - id: interfaces
+    text: "The two network cards have their job: `network_interface` is the one with the address, `neutron_external_interface` is the free one."
+    check: { resource: deploy, name: deploy, where: { network_interface: ens3, external_interface: ens4 } }
+    hints:
+      - "Look at a server: `ssh compute-1 ip -br a`. The default names, `eth0` and `eth1`, do not exist there."
+      - "`network_interface: \"ens3\"` and `neutron_external_interface: \"ens4\"`. If you swap them, the services get a card without an address, and Neutron takes the card that you use to reach the server."
+
+  - id: address
+    text: "`kolla_internal_vip_address` is an address of the network of the servers that no machine has."
+    check: { resource: deploy, name: deploy, where: { internal_address: free } }
+    hints:
+      - "Jo kept one for you: `cat request.txt`. Check that nobody answers there, with `ping`."
+      - "Not the address of `control-1`: it already has it. The cloud needs one more, that can move to another server one day."
+
+  - id: passwords
+    text: "`passwords.yml` has no empty password."
+    check: { resource: deploy, name: deploy, where: { passwords: true, empty_passwords: 0 } }
+    hints:
+      - "Do not write them by hand: there are more than a hundred. A command came with Kolla-Ansible for that."
+      - "`kolla-genpwd` fills the empty ones in `/etc/kolla/passwords.yml`, and leaves the others alone."
+
+solution:
+  - cat request.txt
+  - ssh compute-1 ip -br a
+  - ping -c 1 192.0.2.5 || echo "free"
+  - |-
+    sed -i 's/^#kolla_base_distro:.*/kolla_base_distro: "ubuntu"/' /etc/kolla/globals.yml
+  - |-
+    sed -i 's/^#kolla_internal_vip_address:.*/kolla_internal_vip_address: "192.0.2.5"/' /etc/kolla/globals.yml
+  - |-
+    sed -i 's/^#network_interface:.*/network_interface: "ens3"/' /etc/kolla/globals.yml
+  - |-
+    sed -i 's/^#neutron_external_interface:.*/neutron_external_interface: "ens4"/' /etc/kolla/globals.yml
+  - grep -v -e '^#' -e '^$' /etc/kolla/globals.yml
+  - kolla-genpwd
+  - grep keystone_admin_password /etc/kolla/passwords.yml
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: the default system stays
+    commands:
+      - |-
+        echo 'kolla_internal_vip_address: "192.0.2.5"' >> /etc/kolla/globals.yml
+      - |-
+        echo 'network_interface: "ens3"' >> /etc/kolla/globals.yml
+      - |-
+        echo 'neutron_external_interface: "ens4"' >> /etc/kolla/globals.yml
+      - kolla-genpwd
+    open: [system]
+  - name: the internal address is the one of control-1, and the cards are swapped
+    commands:
+      - |-
+        echo 'kolla_base_distro: "ubuntu"' >> /etc/kolla/globals.yml
+      - |-
+        echo 'kolla_internal_vip_address: "192.0.2.13"' >> /etc/kolla/globals.yml
+      - |-
+        echo 'network_interface: "ens4"' >> /etc/kolla/globals.yml
+      - |-
+        echo 'neutron_external_interface: "ens3"' >> /etc/kolla/globals.yml
+      - kolla-genpwd
+    open: [interfaces, address]
+  - name: the address of the example is kept, and the passwords are forgotten
+    commands:
+      - sed -i -e 's/^#kolla_internal_vip_address/kolla_internal_vip_address/' /etc/kolla/globals.yml
+      - |-
+        echo 'kolla_base_distro: "ubuntu"' >> /etc/kolla/globals.yml
+      - |-
+        echo 'network_interface: "ens3"' >> /etc/kolla/globals.yml
+      - |-
+        echo 'neutron_external_interface: "ens4"' >> /etc/kolla/globals.yml
+    open: [address, passwords]
+
+learn_more:
+  - { title: "The settings of the quick start", url: "https://docs.openstack.org/kolla-ansible/2026.1/user/quickstart.html" }

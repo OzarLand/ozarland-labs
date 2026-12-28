@@ -37,7 +37,7 @@ async function start(runtime: string): Promise<void> {
     return answer;
   };
   const { loadPyodide } = await import(`${runtime}pyodide.mjs`);
-  const deploys = cloud.state.deployment !== undefined;
+  const deploys = (cloud.state.deployment?.tools ?? 'none') !== 'none';
   const [python, archive, bootstrap, kolla] = await Promise.all([
     loadPyodide({ indexURL: runtime, stdout: () => {}, stderr: () => {} }) as Promise<PyodideInterface>,
     get('client.zip').then((r) => r.arrayBuffer()),

@@ -7,7 +7,8 @@ import { LAB_PASSWORD } from '../engine/build.ts';
 import type { User } from '../engine/types.ts';
 
 export interface RunRequest {
-  program: 'openstack' | 'kolla-ansible';
+  /** A name of the table `PROGRAMS` of `client/bootstrap.py` or `client/kolla.py`. */
+  program: string;
   args: string[];
   env: Record<string, string>;
   cwd: string;
@@ -56,13 +57,16 @@ function variables(cloud: Cloud, user: User): Record<string, string> {
   };
 }
 
+/** The servers are new: there is no cloud yet, so no account. */
+const isEmpty = ({ state }: Cloud) => Object.values(state.deployment?.hosts ?? {}).some((h) => h.bare);
+
 /** What a new terminal knows: it is signed in as the learner. */
-export const openrc = (cloud: Cloud): Record<string, string> => variables(cloud, cloud.state.users[0]!);
+export const openrc = (cloud: Cloud): Record<string, string> => (isEmpty(cloud) ? {} : variables(cloud, cloud.state.users[0]!));
 
 /** When the learner is also the administrator, two files to go from one account to the other with `source`. */
 export function openrcFiles(cloud: Cloud, home: string): Record<string, string> {
   const { users } = cloud.state;
-  if (users.length < 2) return {};
+  if (users.length < 2 || isEmpty(cloud)) return {};
   return Object.fromEntries(
     users.map((user) => {
       const text = Object.entries(variables(cloud, user)).map(([name, value]) => `export ${name}=${value}\n`);
@@ -86,7 +90,7 @@ export class OpenStackClient {
       },
       advance: (seconds: number) => this.cloud.advance(seconds),
       show: (text: string) => show?.(text),
-      refuse: (args: string) => refuse(JSON.parse(args)),
+      refuse: (args: string) => refuse(JSON.parse(args), isEmpty(this.cloud)),
       module: (host: string, name: string, args: string, content: string | null | undefined, dry: boolean) =>
         JSON.stringify(runModule(this.cloud, host, name, JSON.parse(args), content ?? undefined, dry)),
     });

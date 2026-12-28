@@ -6,7 +6,7 @@ import type { HostFault } from './hosts.ts';
 import { stableHex, stableId, stableMac } from './ids.ts';
 import { ROUTER_GATEWAY, ROUTER_INTERFACE } from './network.ts';
 import { allocate, allocations, resourcesOf } from './placement.ts';
-import type { CloudState, Deployment, Port, SecurityGroupRule, Server, Volume } from './types.ts';
+import type { CloudState, Deployment, KollaTools, Port, SecurityGroupRule, Server, Volume } from './types.ts';
 import { writeRefusal } from './volumes.ts';
 
 interface RuleDescription {
@@ -15,6 +15,20 @@ interface RuleDescription {
   /** One port, or two: the first and the last. */
   ports?: [number, number?];
   from?: string;
+}
+
+/** The computer of the learner, in a lab with `control_hosts`. */
+export interface DeployHost {
+  /** `empty`: an Ubuntu, and nothing else. */
+  servers?: 'empty' | 'deployed';
+  kolla_ansible?: KollaTools;
+  /** Names of the two network interfaces of each server. */
+  interfaces?: [string, string];
+  /** `example`: as Kolla-Ansible gives it. `ready`: with the servers of the lab. */
+  inventory?: 'none' | 'example' | 'ready';
+  configuration?: 'none' | 'example' | 'ready';
+  /** Other files, by their name in the home folder. */
+  files?: Record<string, string>;
 }
 
 /** What a file of `clouds/` holds. Its shape is checked by `schemas/cloud.schema.json`. */
@@ -41,7 +55,9 @@ export interface CloudDescription {
   /** The host of the volumes. Without one, the cloud has it, and nobody sees where. */
   storage_hosts?: { name: string; fault?: HostFault }[];
   /** The host of the APIs and of the databases. The computer of the learner is then the deploy host, with `kolla-ansible`. */
-  control_hosts?: { name: string; fault?: undefined }[];
+  control_hosts?: { name: string; vcpus?: number; ram_mb?: number; disk_gb?: number; fault?: undefined }[];
+  /** What is already done there. By default, all of it: Kolla-Ansible has deployed the cloud. */
+  deploy_host?: DeployHost;
   flavors: { name: string; id: string; vcpus: number; ram_mb: number; disk_gb: number }[];
   images: {
     name: string;
@@ -105,13 +121,13 @@ export type CloudChanges = {
   [K in keyof CloudDescription]?: NonNullable<CloudDescription[K]> extends (infer T)[] ? Partial<T>[] : CloudDescription[K];
 };
 
-/** In a list, an item is recognised by its name, or by its address when it has none. An unknown one is added. */
+/** An object keeps its other fields. In a list, an item is recognised by its name, or by its address when it has none. An unknown one is added. */
 export function changeCloud(base: CloudDescription, changes: CloudChanges = {}): CloudDescription {
   const result: Record<string, unknown> = { ...base };
   const key = (item: any) => item.name ?? item.address;
   for (const [field, value] of Object.entries(changes)) {
     if (!Array.isArray(value)) {
-      result[field] = value;
+      result[field] = value && typeof value === 'object' ? { ...(result[field] as object | undefined), ...value } : value;
       continue;
     }
     const items = [...((result[field] as object[] | undefined) ?? [])];

@@ -42,6 +42,17 @@ export interface Lab {
   end: string;
 }
 
+/** One lab after the other, from the first command to daily work. */
+export interface LabPath {
+  id: string;
+  title: string;
+  summary: string;
+  /** In HTML. */
+  intro: string;
+  /** Without `lab`, it is not written yet. */
+  parts: { title: string; summary: string; labs: { number: number; title: string; lab?: string }[] }[];
+}
+
 /** A lab as its file describes it. */
 type LabFile = Pick<Lab, 'version' | 'order' | 'title' | 'summary' | 'level' | 'minutes' | 'releases'> &
   Partial<Pick<Lab, 'objectives' | 'causes' | 'solution' | 'wrong_attempts' | 'learn_more'>> & {
@@ -132,4 +143,22 @@ export function readLabs(): Lab[] {
     .filter((entry) => entry.isDirectory())
     .map((entry) => readLab(entry.name))
     .sort((a, b) => a.order - b.order);
+}
+
+/** The paths, each with labs that exist. */
+export function readPaths(labs: Lab[]): LabPath[] {
+  return readdirSync(path.join(ROOT, 'paths')).map((name) => {
+    const file = `paths/${name}`;
+    const text = parse(read(file)) as Omit<LabPath, 'id'>;
+    check(file, text, 'path.schema.json');
+    const parts = text.parts.map((part) => ({
+      ...part,
+      labs: part.labs.map((step) => {
+        const lab = labs.find((l) => l.id === step.lab);
+        if (step.lab && !lab) throw new Error(`${file}: there is no lab "${step.lab}"`);
+        return { ...step, title: lab?.title ?? step.title };
+      }),
+    }));
+    return { ...text, id: name.replace(/\.yaml$/, ''), intro: markdown.render(text.intro), parts };
+  });
 }
