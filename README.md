@@ -59,6 +59,7 @@ after the other. These are written; the rest is on the way.
 | 23. [One server is different](labs/kolla-one-server/) | An exception for one compute host, and which file wins |
 | 24. [Go back to the last image](labs/kolla-go-back/) | A bad build of Glance, a registry with dated tags, and one line |
 | 25. [Take a service away](labs/kolla-remove-service/) | One word in `globals.yml` removes nothing: stop first, then forget |
+| 26. [Lock the passwords](labs/kolla-vault/) | `ansible-vault`, a key, and a copy that somebody forgot |
 
 ## How it works
 

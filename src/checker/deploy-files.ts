@@ -66,6 +66,12 @@ export interface DeployView {
   heat_announced: boolean;
   /** A full backup of the database is on this computer. */
   backup: boolean;
+  /** `ansible-vault` has encrypted `passwords.yml`. */
+  passwords_locked: boolean;
+  /** A run ended well with this encrypted file. */
+  ran_locked: boolean;
+  /** Files where anyone can read the passwords of `passwords.yml`: the file itself, or a copy. */
+  clear_passwords: number;
   /** Passwords that `prechecks` refuses because they are empty. */
   empty_passwords: number;
 }
@@ -156,6 +162,9 @@ export function deployView(state: CloudState, files: Files, home = '/home/learne
     heat: yes(given.enable_heat ?? true),
     heat_announced: ['heat', 'heat-cfn'].some((n) => !state.removed_services?.includes(n)),
     backup: paths.some((p) => p.endsWith('.gz') && files[p] === BACKUP_TEXT),
+    passwords_locked: /^\$ANSIBLE_VAULT;/.test(files[`${ETC}/passwords.yml`] ?? ''),
+    ran_locked: state.deployment?.ran_locked ?? false,
+    clear_passwords: Object.values(files).filter((text) => /^database_password: *\S/m.test(text)).length,
     // The same search as the task "Checking empty passwords" of the role prechecks.
     empty_passwords: (files[`${ETC}/passwords.yml`] ?? '').split('\n').filter((l) => /^[^#].*:\s*$/.test(l) && !l.includes('ssh_key')).length,
   };

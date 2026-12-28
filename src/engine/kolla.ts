@@ -38,7 +38,7 @@ export const absent = (what: string) => failed(`${what} is not simulated in this
 // ---------------------------------------------------------------- the command line
 
 /** Options followed by a value. */
-const VALUED = ['-t', '--tags', '-i', '--inventory', '-l', '--limit', '-e', '--extra', '--skip-tags', '--configdir', '--passwords', '--vault-id', '--vault-password-file'];
+const VALUED = ['-t', '--tags', '-i', '--inventory', '-l', '--limit', '-e', '--extra', '--skip-tags', '--configdir', '--passwords', '--vault-id', '--vault-password-file', '--vault-pass-file'];
 
 /** Why this lab cannot run a command of `kolla-ansible`, said before it starts. */
 export function refuse(args: string[], deployment: Deployment): string | undefined {
