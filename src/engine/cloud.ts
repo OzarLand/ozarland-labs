@@ -1,0 +1,79 @@
+/**
+ * The fictional cloud: it answers the OpenStack HTTP API from a state kept in memory.
+ *
+ * The rules and messages are read in the code of the release it plays (2026.1: Nova 33.0.2, Neutron 28.0.2,
+ * Glance 32.0.0, Keystone 29.0.2). What it does not know, it refuses with an error 501.
+ */
+import { ApiError, errorResponse } from './http.ts';
+import type { ApiRequest, ApiResponse, Service } from './http.ts';
+import { identity } from './identity.ts';
+import { image } from './image.ts';
+import { compute, settleServers } from './compute.ts';
+import { network } from './network.ts';
+import type { CloudState } from './types.ts';
+
+const SERVICES: Record<Service, (cloud: Cloud, req: ApiRequest) => ApiResponse> = {
+  identity,
+  image,
+  compute,
+  network,
+};
+
+export class Cloud {
+  state: CloudState;
+  private readonly realNow: () => number;
+
+  constructor(state: CloudState, realNow: () => number = Date.now) {
+    this.state = state;
+    this.realNow = realNow;
+  }
+
+  /** Simulated time, in milliseconds. */
+  now(): number {
+    return this.realNow() + this.state.clock_shift;
+  }
+
+  /** Moves the simulated clock forward: this is what waiting means in the lab. */
+  advance(seconds: number): void {
+    this.state.clock_shift += Math.max(0, seconds) * 1000;
+    this.settle();
+  }
+
+  /** Applies everything that should have happened by now. */
+  settle(): void {
+    settleServers(this);
+  }
+
+  /** Answers one request of the client. */
+  handle(method: string, url: string, headers: Record<string, string>, body: string | null): ApiResponse {
+    this.settle();
+    const { pathname, searchParams } = new URL(url);
+    const [, name = '', ...rest] = pathname.split('/');
+    const service = name as Service;
+    if (!Object.hasOwn(SERVICES, service)) {
+      return errorResponse('compute', new ApiError(404, 'itemNotFound', 'The resource could not be found.'));
+    }
+    const lowered = Object.fromEntries(Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]));
+    const req: ApiRequest = {
+      method,
+      path: `/${rest.join('/')}`.replace(/(.)\/$/, '$1'),
+      query: searchParams,
+      headers: lowered,
+      body: body ? JSON.parse(body) : null,
+    };
+    try {
+      return SERVICES[service](this, req);
+    } catch (error) {
+      if (error instanceof ApiError) return errorResponse(service, error);
+      throw error;
+    }
+  }
+
+  /** Every service but the sign-in page asks for a token. */
+  requireToken(req: ApiRequest): void {
+    const token = req.headers['x-auth-token'];
+    if (!token || !this.state.tokens.includes(token)) {
+      throw new ApiError(401, 'unauthorized', 'The request you have made requires authentication.');
+    }
+  }
+}

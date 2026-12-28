@@ -1,0 +1,111 @@
+name: pages
+
+# Checks the engine and the labs, builds the site and publishes it with GitHub
+# Pages. Every pull request is checked; only main is deployed. The source of
+# GitHub Pages is set to "GitHub Actions" in Settings, Pages.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Check and build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install the dependencies
+        run: npm ci
+
+      - name: Check the types
+        run: npm run typecheck
+
+      - name: Test the engine and the terminal
+        run: npm test
+
+      - name: Keep the openstack client between runs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: .cache/wheels
+          key: wheels-${{ hashFiles('client/requirements.txt', 'package-lock.json') }}
+
+      - name: Prepare the openstack client
+        run: npm run client
+
+      - name: Play the labs with the real client
+        run: npm run check-labs
+
+      - name: Build the site
+        run: npm run build
+
+      - name: Play the first lab in Chrome, on a computer screen and on a phone screen
+        run: |
+          npm run test:browser -- desktop
+          npm run test:browser -- phone
+
+      - name: Upload the screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: screenshots
+          path: test-results
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Upload the built site for inspection
+        if: github.event_name == 'pull_request' || github.ref != 'refs/heads/main'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: site
+          path: site
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload the GitHub Pages artifact
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
+        with:
+          path: site
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - name: Check the GitHub Pages configuration
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5

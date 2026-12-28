@@ -1,0 +1,92 @@
+/**
+ * Prepares the real `openstack` client for the browser: `.cache/client/client.zip` and `commands.json`.
+ *
+ * The versions and their hashes are pinned in `client/requirements.txt`. Packages with compiled code come from
+ * Pyodide, which builds them for WebAssembly; the others come from PyPI. Every file is checked before use.
+ */
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { loadPyodide } from 'pyodide';
+
+const ROOT = path.resolve(import.meta.dirname, '..');
+const WHEELS = path.join(ROOT, '.cache/wheels');
+const OUT = path.join(ROOT, '.cache/client');
+
+/** Built for WebAssembly by Pyodide. Their version is Pyodide's, not the one of the requirements file. */
+const FROM_PYODIDE = ['cffi', 'cryptography', 'msgpack', 'pyyaml', 'wrapt'];
+/** `psutil` cannot run in a browser: `client/bootstrap.py` stands in for it. `setuptools` is a build tool. */
+const LEFT_OUT = ['psutil', 'setuptools'];
+
+interface Wheel {
+  file: string;
+  url: string;
+  sha256: string;
+}
+
+function pinned(): { name: string; version: string; hashes: Set<string> }[] {
+  const text = readFileSync(path.join(ROOT, 'client/requirements.txt'), 'utf8').replaceAll('\\\n', ' ');
+  return text.split('\n').flatMap((line) => {
+    const match = /^([\w.-]+)==(\S+)/.exec(line);
+    if (!match) return [];
+    const hashes = new Set([...line.matchAll(/sha256:([0-9a-f]{64})/g)].map((m) => m[1]!));
+    return [{ name: match[1]!, version: match[2]!, hashes }];
+  });
+}
+
+async function get(url: string): Promise<Buffer> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const answer = await fetch(url);
+      if (!answer.ok) throw new Error(`${url}: HTTP ${answer.status}`);
+      return Buffer.from(await answer.arrayBuffer());
+    } catch (error) {
+      if (attempt === 4) throw error;
+      await new Promise((r) => setTimeout(r, 1000 * 2 ** attempt));
+    }
+  }
+}
+
+async function onPypi({ name, version, hashes }: ReturnType<typeof pinned>[number]): Promise<Wheel> {
+  const { urls } = JSON.parse((await get(`https://pypi.org/pypi/${name}/${version}/json`)).toString());
+  const wheel = urls.find((u: any) => u.filename.endsWith('-none-any.whl') && hashes.has(u.digests.sha256));
+  if (!wheel) throw new Error(`${name} ${version} has no pure Python wheel with a pinned hash`);
+  return { file: wheel.filename, url: wheel.url, sha256: wheel.digests.sha256 };
+}
+
+function inPyodide(): Wheel[] {
+  const require = createRequire(import.meta.url);
+  const lock = require('pyodide/pyodide-lock.json');
+  const base = `https://cdn.jsdelivr.net/pyodide/v${require('pyodide/package.json').version}/full`;
+  return FROM_PYODIDE.map((name) => {
+    const { file_name, sha256 } = lock.packages[name];
+    return { file: file_name, sha256, url: `${base}/${file_name}` };
+  });
+}
+
+async function download({ file, url, sha256 }: Wheel): Promise<string> {
+  const target = path.join(WHEELS, file);
+  const digest = (data: Buffer) => createHash('sha256').update(data).digest('hex');
+  if (existsSync(target) && digest(readFileSync(target)) === sha256) return target;
+  const data = await get(url);
+  if (digest(data) !== sha256) throw new Error(`${file}: the file received is not the one that was pinned`);
+  writeFileSync(target, data);
+  return target;
+}
+
+mkdirSync(WHEELS, { recursive: true });
+mkdirSync(OUT, { recursive: true });
+const pure = pinned().filter(({ name }) => !FROM_PYODIDE.includes(name) && !LEFT_OUT.includes(name));
+const wheels = [...(await Promise.all(pure.map(onPypi))), ...inPyodide()];
+const files = await Promise.all(wheels.map(download));
+
+const python = await loadPyodide();
+python.FS.mkdirTree('/wheels');
+for (const file of files) python.FS.writeFile(`/wheels/${path.basename(file)}`, new Uint8Array(readFileSync(file)));
+python.runPython(readFileSync(path.join(ROOT, 'client/pack.py'), 'utf8'));
+const commands = python.runPython('import glob; pack(sorted(glob.glob("/wheels/*.whl")))');
+const archive: Uint8Array = python.FS.readFile('/client.zip');
+writeFileSync(path.join(OUT, 'client.zip'), archive);
+writeFileSync(path.join(OUT, 'commands.json'), commands);
+console.log(`client.zip: ${files.length} packages, ${(archive.length / 1e6).toFixed(1)} MB; ${JSON.parse(commands).length} commands`);

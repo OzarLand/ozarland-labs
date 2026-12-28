@@ -1,0 +1,65 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+title: Create your first VM
+summary: Give the cloud your SSH key, start a virtual machine, and read what the cloud did for you.
+level: beginner
+minutes: 15
+releases: ["2026.1"]
+cloud: small-cloud
+
+objectives:
+  - id: key
+    text: The cloud knows a key pair named `mykey`.
+    check: { resource: keypair, name: mykey }
+    hints:
+      - "The commands about keys all start with `openstack keypair`. Press Tab to see what can follow."
+      - "`openstack keypair create` prints the private key on the screen. Its option `--private-key` saves it in a file instead."
+
+  - id: vm
+    text: "A VM named `vm-demo` is `ACTIVE`: image `cirros`, flavor `m1.small`, network `private`."
+    check:
+      resource: server
+      name: vm-demo
+      where: { status: ACTIVE, image: cirros, flavor: m1.small, networks: private }
+    hints:
+      - "Four lists give you every name you need: `openstack image list`, `openstack flavor list`, `openstack network list` and `openstack keypair list`."
+      - "`openstack server create --help` shows the options. You need `--image`, `--flavor`, `--network` and `--key-name`, then the name of the VM."
+      - "A VM in `ERROR` does not repair itself. Read the reason with `openstack server show vm-demo -c status -c fault`, delete the VM, then create it again."
+
+  - id: vm-key
+    text: "`vm-demo` was created with the key `mykey`."
+    check:
+      resource: server
+      name: vm-demo
+      where: { key: mykey }
+    hints:
+      - "The key is copied into the VM when it starts for the first time. Choose it when you create the VM: it cannot be added later with this kind of command."
+      - "If your VM has no key, delete it with `openstack server delete vm-demo` and create it again with `--key-name mykey`."
+
+solution:
+  - openstack keypair create --private-key mykey.pem mykey
+  - openstack server create --image cirros --flavor m1.small --network private --key-name mykey --wait vm-demo
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: the VM is created without the key
+    commands:
+      - openstack keypair create --private-key mykey.pem mykey
+      - openstack server create --image cirros --flavor m1.small --network private --wait vm-demo
+    open: [vm-key]
+  - name: the VM is plugged into the external network
+    commands:
+      - openstack keypair create --private-key mykey.pem mykey
+      - openstack server create --image cirros --flavor m1.small --network public --key-name mykey --wait vm-demo
+    open: [vm]
+  - name: the VM has another flavor
+    commands:
+      - openstack keypair create --private-key mykey.pem mykey
+      - openstack server create --image cirros --flavor m1.tiny --network private --key-name mykey --wait vm-demo
+    open: [vm]
+  - name: the commands are only printed
+    commands:
+      - echo openstack keypair create mykey
+      - echo openstack server create --image cirros --flavor m1.small --network private --key-name mykey vm-demo
+    open: [key, vm, vm-key]

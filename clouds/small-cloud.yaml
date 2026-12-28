@@ -1,0 +1,45 @@
+# A small fictional cloud: two compute hosts, one project, one private network with a way out.
+title: Small cloud
+release: "2026.1"
+project: island
+user: learner
+
+quota:
+  instances: 10
+  cores: 20
+  ram: 51200
+  key_pairs: 100
+  networks: 100
+  subnets: 100
+
+hosts:
+  - { name: compute-1, vcpus: 8, ram_mb: 16384, disk_gb: 100 }
+  - { name: compute-2, vcpus: 8, ram_mb: 16384, disk_gb: 100 }
+
+flavors:
+  - { id: "1", name: m1.tiny, vcpus: 1, ram_mb: 512, disk_gb: 1 }
+  - { id: "2", name: m1.small, vcpus: 1, ram_mb: 2048, disk_gb: 20 }
+  - { id: "3", name: m1.medium, vcpus: 2, ram_mb: 4096, disk_gb: 40 }
+
+images:
+  - name: cirros
+    size_mb: 21
+    disk_mb: 112
+    os_distro: cirros
+    login: "login as 'cirros' user. default password: 'gocubsgo'. use 'sudo' for root."
+  - name: ubuntu-24.04
+    size_mb: 598
+    disk_mb: 3584
+    min_disk_gb: 10
+    min_ram_mb: 1024
+    os_distro: ubuntu
+
+networks:
+  - name: private
+    subnet: { name: private-subnet, cidr: 10.0.0.0/24, dns: [192.0.2.53] }
+  - name: public
+    external: true
+    subnet: { name: public-subnet, cidr: 203.0.113.0/24 }
+
+routers:
+  - { name: router1, external: public, networks: [private] }

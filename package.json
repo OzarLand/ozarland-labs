@@ -1,0 +1,37 @@
+{
+  "name": "ozarland-labs",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "client": "node tools/build-client.ts",
+    "build": "node tools/build.ts",
+    "serve": "node tools/serve.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --dir tests/unit",
+    "check-labs": "vitest run --dir tests/labs",
+    "test:browser": "node tests/browser/first-vm.ts"
+  },
+  "dependencies": {
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "js-md5": "^0.8.3",
+    "just-bash": "3.6.5",
+    "pyodide": "314.0.8"
+  },
+  "devDependencies": {
+    "@types/markdown-it": "^14.2.0",
+    "@types/node": "^22.0.0",
+    "ajv": "^8.21.0",
+    "esbuild": "^0.28.2",
+    "markdown-it": "^14.0.0",
+    "playwright-core": "1.63.0",
+    "typescript": "^5.9.0",
+    "vitest": "^5.1.2",
+    "yaml": "^2.9.1"
+  }
+}
