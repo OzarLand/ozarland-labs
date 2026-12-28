@@ -1,0 +1,142 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 11
+title: Every new VM fails
+summary: The hosts are up, and they have room. Still, no new VM starts, and the message only says that Nova has tried.
+level: advanced
+minutes: 25
+releases: ["2026.1"]
+cloud: small-cloud
+changes:
+  title: The shop's cloud
+  admin: true
+  servers:
+    - { name: shop, image: ubuntu-24.04, flavor: m1.small, network: private, address: 10.0.0.11, host: compute-1, status: ACTIVE }
+    - { name: db, image: ubuntu-24.04, flavor: m1.medium, network: private, address: 10.0.0.20, host: compute-2, status: ACTIVE }
+
+objectives:
+  - id: report
+    text: "A VM named `report` is `ACTIVE`, on the network `private`."
+    check: { resource: server, name: report, where: { status: ACTIVE, networks: private } }
+    hints:
+      - "Read the reason: `openstack server show report -c status -c fault`. Nova found hosts, and each one that tried has failed. The message does not say why."
+      - "The real error is on the hosts. As the administrator, take the ID of the VM, then search the log of each host: `ssh compute-1 grep Binding /var/log/kolla/nova/nova-compute.log`."
+      - "`Binding failed` comes from Neutron: it refuses to plug a VM on a host whose Open vSwitch agent is dead. `openstack network agent list`"
+      - "After the repair, the old VM stays in `ERROR`. Back in your account, delete it and create it again: `openstack server create --image ubuntu-24.04 --flavor m1.small --network private --wait report`"
+
+  - id: plugs
+    text: "A new VM can be plugged on `compute-1`."
+    check: { resource: host, name: compute-1, where: { plugs: true } }
+    hints:
+      - "`ssh compute-1 docker ps -a --filter name=openvswitch` shows the containers of the network, and the one that has stopped."
+      - "`ssh compute-1 systemctl start kolla-neutron_openvswitch_agent-container.service`, then wait a few seconds."
+
+  - id: keep-shop
+    text: "`shop` never stops."
+    keep: true
+    check: { resource: server, name: shop, where: { interrupted: false } }
+    hints: []
+
+  - id: keep-db
+    text: "`db` never stops."
+    keep: true
+    check: { resource: server, name: db, where: { interrupted: false } }
+    hints: []
+
+causes:
+  - id: agents
+    label: The Open vSwitch agent was stopped on both hosts
+    changes:
+      hosts:
+        - { name: compute-1, fault: network-agent-stopped }
+        - { name: compute-2, fault: network-agent-stopped }
+      servers:
+        - { name: report, image: ubuntu-24.04, flavor: m1.small, network: private, status: ERROR, created_minutes_ago: 10, tried: [compute-1, compute-2], fault: "Exceeded maximum number of retries. Exhausted all hosts available for retrying build failures for instance {id}." }
+    explain: |
+      1. `Exceeded maximum number of retries`: Nova chose a host, the host failed, and Nova tried the other one.
+      2. The log of `nova-compute`, on both hosts, had the real error: `Binding failed for port …`.
+      3. `openstack network agent list` showed `XXX` for the Open vSwitch agent of both hosts. Neutron does not plug a VM on
+         a host whose agent is dead.
+
+      One agent was enough to start `report` again. But then a single host would have taken every new VM.
+
+      **The lesson:** this message is a summary. The cause is in the log of the hosts that tried.
+    solution:
+      - source admin-openrc
+      - openstack network agent list
+      - ssh compute-1 grep Binding /var/log/kolla/nova/nova-compute.log
+      - ssh compute-1 docker ps -a --filter name=openvswitch
+      - ssh compute-1 systemctl start kolla-neutron_openvswitch_agent-container.service
+      - ssh compute-2 systemctl start kolla-neutron_openvswitch_agent-container.service
+      - sleep 15
+      - openstack network agent list
+      - source openrc
+      - openstack server delete --wait report
+      - openstack server create --image ubuntu-24.04 --flavor m1.small --network private --wait report
+
+  - id: last-host
+    label: The only host in service had lost its Open vSwitch agent
+    changes:
+      hosts:
+        - { name: compute-1, fault: network-agent-stopped }
+        - { name: compute-2, disabled: "Memory errors. Waiting for the new part." }
+      servers:
+        - { name: report, image: ubuntu-24.04, flavor: m1.small, network: private, status: ERROR, created_minutes_ago: 10, tried: [compute-1], fault: "Exceeded maximum number of retries. Exhausted all hosts available for retrying build failures for instance {id}." }
+    explain: |
+      1. `openstack compute service list --long` showed `compute-2` as `disabled`, with a good reason: its memory is faulty.
+         So Nova had a single host to try, `compute-1`.
+      2. The log of `nova-compute`, on `compute-1`, had the real error: `Binding failed for port …`.
+      3. `openstack network agent list` showed `XXX` for the Open vSwitch agent of `compute-1`. Neutron does not plug a VM on
+         a host whose agent is dead.
+
+      Enabling `compute-2` would have hidden the fault, and put a new VM on a host that is failing.
+
+      **The lesson:** with one host out of service, the next fault stops everything. Repair the fault, not the message.
+    solution:
+      - source admin-openrc
+      - openstack compute service list --long
+      - ssh compute-1 grep Binding /var/log/kolla/nova/nova-compute.log
+      - openstack network agent list --host compute-1
+      - ssh compute-1 systemctl start kolla-neutron_openvswitch_agent-container.service
+      - sleep 15
+      - source openrc
+      - openstack server delete --wait report
+      - openstack server create --image ubuntu-24.04 --flavor m1.small --network private --wait report
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: the VM is created again without a repair
+    cause: agents
+    commands:
+      - openstack server delete --wait report
+      - openstack server create --image ubuntu-24.04 --flavor m1.small --network private --wait report || true
+    open: [report, plugs]
+  - name: nova-compute is restarted
+    cause: agents
+    commands:
+      - ssh compute-1 systemctl restart kolla-nova_compute-container.service
+      - sleep 30
+      - openstack server delete --wait report
+      - openstack server create --image ubuntu-24.04 --flavor m1.small --network private --wait report || true
+    open: [report, plugs]
+  - name: the agents are repaired and the VM is left in error
+    cause: agents
+    commands:
+      - ssh compute-1 systemctl start kolla-neutron_openvswitch_agent-container.service
+      - ssh compute-2 systemctl start kolla-neutron_openvswitch_agent-container.service
+      - sleep 15
+    open: [report]
+  - name: the faulty host is put back in service
+    cause: last-host
+    commands:
+      - source admin-openrc
+      - openstack compute service set --enable compute-2 nova-compute
+      - source openrc
+      - openstack server delete --wait report
+      - openstack server create --image ubuntu-24.04 --flavor m1.small --network private --wait report
+    open: [plugs]
+
+learn_more:
+  - { title: "\"Exceeded maximum number of retries\" on a new instance", url: "https://academy.ozarland.com/runbooks/scheduling/build-fails-exceeded-maximum-number-of-retries/" }
+  - { title: "An instance stuck in BUILD, waiting for vif_plugged", url: "https://academy.ozarland.com/runbooks/lifecycle/instance-stuck-in-build-waiting-for-vif-plugged/" }

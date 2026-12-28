@@ -1,7 +1,7 @@
 # A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
 format: 1
 version: 1
-order: 11
+order: 12
 title: A VM that will not go away
 summary: Someone deleted a VM half an hour ago, and it is still there. Deleting it again is easy. Is it the right thing to do?
 level: advanced

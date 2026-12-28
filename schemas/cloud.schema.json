@@ -43,8 +43,8 @@
           "drops_flows": { "type": "boolean", "description": "drop_flows_on_start is True: its Open vSwitch agent cuts the network of its VMs when it starts." },
           "disabled": { "type": "string", "description": "Takes the host out of the scheduler, for this reason." },
           "fault": {
-            "enum": ["agent-stopped", "agent-cut-off", "agent-restarted", "no-power", "rebooted", "switch-stopped"],
-            "description": "nova-compute was stopped, or lost RabbitMQ, or was restarted, or the machine lost its power, or was restarted with its VMs, or ovs-vswitchd was stopped, a while ago."
+            "enum": ["agent-stopped", "agent-cut-off", "agent-restarted", "no-power", "rebooted", "switch-stopped", "network-agent-stopped"],
+            "description": "nova-compute was stopped, or lost RabbitMQ, or was restarted, or the machine lost its power, or was restarted with its VMs, or ovs-vswitchd or its Neutron agent was stopped, a while ago."
           }
         }
       }
@@ -231,7 +231,8 @@
           "network": { "$ref": "#/definitions/name" },
           "address": { "$ref": "#/definitions/address" },
           "status": { "enum": ["ACTIVE", "SHUTOFF", "ERROR"] },
-          "fault": { "type": "string" },
+          "fault": { "type": "string", "description": "{id} is replaced by the ID of the VM." },
+          "tried": { "type": "array", "items": { "$ref": "#/definitions/name" }, "description": "Hosts that failed to build it because Neutron refused its port: it is in their log." },
           "host": { "$ref": "#/definitions/name" },
           "key": { "$ref": "#/definitions/name" },
           "created_minutes_ago": { "$ref": "#/definitions/size" },

@@ -10,7 +10,7 @@ import type { Cloud } from './cloud.ts';
 import { bad, conflict, micro, missing, policy, startTask, taskState, unknown } from './compute.ts';
 import type { Context } from './compute.ts';
 import { askAddress } from './dhcp.ts';
-import { hostAddress, leaveBehind, runsOn, serviceUp } from './hosts.ts';
+import { bindsPorts, hostAddress, leaveBehind, runsOn, serviceUp } from './hosts.ts';
 import { ApiError, json } from './http.ts';
 import type { ApiRequest, ApiResponse } from './http.ts';
 import { newId } from './ids.ts';
@@ -67,7 +67,8 @@ export function applyMove(
     const name = task.name as keyof typeof RUNNING;
     // Nova looks at the source first, then at the storage of the host it chose.
     if (name === 'live-migrate' && !serviceUp(source, at)) return giveUp(`Compute service of ${source.name} is unavailable at this time.`);
-    const usable = (h: Host) => serviceUp(h, at) && h !== source && (!task.host || h.name === task.host);
+    // A host that cannot plug the VM is left out, as for a new one.
+    const usable = (h: Host) => serviceUp(h, at) && bindsPorts(h, at) && h !== source && (!task.host || h.name === task.host);
     const host = chooseHost(state, flavorOf(state, server), usable);
     if (!host) return giveUp(noValidHost(state, flavorOf(state, server)));
     if (task.block) return giveUp(`${source.name} is not on local storage: Block migration can not be used with shared storage.`);

@@ -1,7 +1,7 @@
 # A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
 format: 1
 version: 1
-order: 15
+order: 16
 title: A volume stuck in detaching
 summary: A volume was to move from one VM to another, and it is stuck between the two. Three services disagree. Find the truth, then repair.
 level: advanced

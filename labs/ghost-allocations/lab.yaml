@@ -1,7 +1,7 @@
 # A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
 format: 1
 version: 1
-order: 16
+order: 17
 title: The cloud says it is full
 summary: A host is almost empty, and Nova finds no room for a new VM. Someone counts wrong. Compare the books, then correct one line.
 level: advanced

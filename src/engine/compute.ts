@@ -4,7 +4,7 @@ import { noAnswer, rebuildDisks, serverVolumes, unplugVolumes } from './volumes.
 import { ApiError, CLOUD_URL, json, notSimulated } from './http.ts';
 import type { ApiRequest, ApiResponse } from './http.ts';
 import type { Caller, Cloud } from './cloud.ts';
-import { agentReady, dueAt, hostAddress, instanceName, lastReport, leaveBehind, serviceUp } from './hosts.ts';
+import { agentReady, bindsPorts, dueAt, plugsNow, writeBindingFailure, hostAddress, instanceName, lastReport, leaveBehind, serviceUp } from './hosts.ts';
 import { askAddress } from './dhcp.ts';
 import { newId, stableId } from './ids.ts';
 import { page } from './lists.ts';
@@ -18,7 +18,7 @@ const LATEST = 103;
 const GIB = 1024 ** 3;
 
 /** How long each kind of work takes, in simulated milliseconds. Invented: every real cloud has its own pace. */
-const PACE = { schedule: 1000, plug: 2000, boot: 8000, delete: 3000, start: 3000, stop: 4000, reboot: 5000 };
+const PACE = { schedule: 1000, plug: 2000, retry: 10_000, boot: 8000, delete: 3000, start: 3000, stop: 4000, reboot: 5000 };
 
 export const bad = (message: string) => new ApiError(400, 'badRequest', message);
 export const missing = (message: string) => new ApiError(404, 'itemNotFound', message);
@@ -29,6 +29,8 @@ export const policy = (rule: string) => forbidden(`Policy doesn't allow ${rule} 
 
 const NETWORK_REFUSED = (id: string) =>
   `Build of instance ${id} aborted: Failed to allocate the network(s), not rescheduling.`;
+export const NO_MORE_HOSTS = (id: string) =>
+  `Exceeded maximum number of retries. Exhausted all hosts available for retrying build failures for instance ${id}.`;
 
 const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d+Z$/, 'Z');
 export const micro = (ms: number) => new Date(ms).toISOString().replace('Z', '000');
@@ -83,7 +85,24 @@ function applyStep(cloud: Cloud, server: Server, task: Task, at: number): void {
           return fail(NETWORK_REFUSED(server.id));
         }
         plugServer(cloud, server, at);
-        server.task = { ...task, step: 'finish', next_at: task.started_at + PACE.boot };
+        const host = cloud.state.hosts.find((h) => h.name === server.host)!;
+        if (server.network_ids.length && !bindsPorts(host, at)) {
+          // Neutron refuses the port. The host gives the VM back, and Nova tries the next one.
+          writeBindingFailure(host, server.id, cloud.state.ports.find((p) => p.device_id === server.id)!.id, at);
+          unplugServer(cloud, server);
+          const tried = [...(task.tried ?? []), host.name];
+          server.host = null;
+          const next = chooseHost(cloud.state, flavorOf(cloud.state, server), (h) => serviceUp(h, at) && !tried.includes(h.name));
+          if (!next) return fail(NO_MORE_HOSTS(server.id));
+          server.host = next.name;
+          server.task = { ...task, tried, next_at: at + PACE.retry };
+          return;
+        }
+        server.task = { ...task, step: 'finish', next_at: at + PACE.boot - PACE.plug };
+      } else if (server.network_ids.length && !plugsNow(cloud.state.hosts.find((h) => h.name === server.host)!, at)) {
+        unplugServer(cloud, server);
+        server.host = null;
+        return fail(NETWORK_REFUSED(server.id));
       } else {
         server.launched_at = at;
         portsTo('ACTIVE');

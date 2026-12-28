@@ -60,7 +60,7 @@ async function type(command: string): Promise<void> {
 try {
   await page.goto(url);
   await shot('0-home');
-  assert.equal(await page.locator('.card').count(), 18);
+  assert.equal(await page.locator('.card').count(), 19);
   await page.click('[data-lab="first-vm"]');
   await shot('1-lab');
   assert.equal(await met(), 0);
@@ -219,7 +219,7 @@ try {
   assert.equal(await overflow(), 0);
 
   // What happens on a host: its switch, its services, its hypervisor. And a VM that looks at the key.
-  for (const lab of ['silent-host', 'restart-services', 'stuck-delete', 'refused-key']) {
+  for (const lab of ['silent-host', 'restart-services', 'stuck-delete', 'failed-builds', 'refused-key']) {
     await openLab(lab);
     await shot(`10-${lab}-text`);
     for (const command of await page.locator('#solution [data-cause]:not([hidden]) .command code').allTextContents()) await type(command);
