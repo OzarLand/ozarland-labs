@@ -25,8 +25,8 @@ interface PageData {
   version: number;
   cloud: CloudDescription;
   objectives: Objective[];
-  /** Faults that may hide behind the symptom. The page picks one. */
-  causes: { id: string; label: string; changes: CloudChanges }[];
+  /** Faults that may hide behind the symptom. The page picks one. `kolla`: when it has a past of its own. */
+  causes: { id: string; label: string; changes: CloudChanges; kolla?: KollaStart }[];
   commands: Record<string, string[]>;
   /** For a lab where this computer is the deploy host. */
   kolla?: KollaStart;
@@ -45,9 +45,11 @@ const lab: PageData = JSON.parse(find('#lab-data').textContent!);
 const absolute = (url: string) => new URL(url, document.baseURI).href;
 
 function newProgress(cause?: string): Progress {
-  const cloud = changeCloud(lab.cloud, lab.causes.find((c) => c.id === cause)?.changes);
-  const state = buildCloud(cloud, Date.now(), lab.kolla);
-  const files = { ...openrcFiles(new Cloud(state), HOME), ...filesOf(cloud, lab.kolla) };
+  const fault = lab.causes.find((c) => c.id === cause);
+  const cloud = changeCloud(lab.cloud, fault?.changes);
+  const kolla = fault?.kolla ?? lab.kolla;
+  const state = buildCloud(cloud, Date.now(), kolla);
+  const files = { ...openrcFiles(new Cloud(state), HOME), ...filesOf(cloud, kolla) };
   return { state, files, history: [], hints: {}, answers: {}, finished: false, ...(cause ? { cause } : {}) };
 }
 

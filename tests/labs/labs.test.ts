@@ -5,7 +5,7 @@ import { openObjectives } from '../../src/checker/check.ts';
 import { viewOf } from '../../src/checker/view.ts';
 import { changeCloud } from '../../src/engine/build.ts';
 import { readLabs } from '../../tools/content.ts';
-import { kollaStart } from '../../tools/kolla-start.ts';
+import { causeStart, kollaStart } from '../../tools/kolla-start.ts';
 import { startClient } from './client.ts';
 
 /** `LABS_PART=2/5`: one lab in five, from the second. The checks of GitHub play the parts at the same time. */
@@ -32,7 +32,8 @@ describe.each(labs)('$id', ({ cloud: start, objectives, causes, solution, wrong_
 
   /** Plays the commands on the cloud of the lab, broken by a cause when it has some. */
   const play = async (commands: string[], cause = causes[0]?.id, answers: Answers = {}) => {
-    const { cloud, run, shell } = client.fresh(changeCloud(start, causes.find((c) => c.id === cause)?.changes), await kollaStart(start));
+    const changes = causes.find((c) => c.id === cause)?.changes;
+    const { cloud, run, shell } = client.fresh(changeCloud(start, changes), (await causeStart(start, changes)) ?? (await kollaStart(start)));
     const results = [];
     for (const command of commands) results.push({ command, ...(await run(command)) });
     cloud.advance(60);

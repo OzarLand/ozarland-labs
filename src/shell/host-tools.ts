@@ -5,7 +5,8 @@ import type { HostAction } from '../engine/hosts.ts';
 import type { CloudState, Host, JournalLine, LogLine } from '../engine/types.ts';
 import { CONTAINERS, imageId } from '../engine/containers.ts';
 import type { Known } from '../engine/containers.ts';
-import { LONG_AGO, healthOf } from '../engine/health.ts';
+import { hasAgents } from '../engine/deployed.ts';
+import { ageOf, healthOf } from '../engine/health.ts';
 import { fail, out } from './network-tools.ts';
 import type { ToolResult } from './network-tools.ts';
 import { DATABASE } from '../engine/database.ts';
@@ -161,7 +162,7 @@ function container(m: Machine, name: string) {
     image: forgotten ? imageId(image, rebuilt).slice(7, 19) : `quay.io/openstack.kolla/${image}:2026.1-ubuntu-noble`,
     image_id: imageId(image, rebuilt),
     running,
-    created: bare ? `${ago(now - (created_at ?? now - LONG_AGO))} ago` : '2 months ago',
+    created: bare ? `${ago(now - (created_at ?? now - ageOf(m.state)))} ago` : '2 months ago',
     started,
     stopped,
     health,
@@ -284,7 +285,8 @@ export async function docker(args: string[], m: Machine): Promise<ToolResult> {
   if (command === 'logs') {
     const name = rest.findLast((a) => !a.startsWith('-') && !/^\d+$/.test(a)) ?? '';
     if (!known(name)) return noSuch(name);
-    return out(`This lab keeps no output of the containers. The main agent writes to ${agentOf(m.host).log}\n`);
+    const agent = !m.state.deployment || hasAgents(m.state.deployment, m.host.name);
+    return out(`This lab keeps no output of the containers.${agent ? ` The main agent writes to ${agentOf(m.host).log}` : ''}\n`);
   }
   if (command === 'start' || command === 'stop' || command === 'restart') {
     const names = rest.filter((a, i) => !a.startsWith('-') && !/^(-t|--time|--timeout)$/.test(rest[i - 1] ?? ''));
@@ -293,7 +295,7 @@ export async function docker(args: string[], m: Machine): Promise<ToolResult> {
       if (!known(name)) return noSuch(name);
       if (m.host.helpers[name]) return absent(`docker ${command} ${name} (its unit is, with systemctl ${command} ${unitOf(name)})`);
       if (name === agentOf(m.host).container) await m.act(`container-${command}`);
-      else if (command === 'restart' && m.state.deployment?.in_service) await m.act('container-restart', name);
+      else if (command === 'restart' && m.state.deployment?.hosts[m.host.name]?.bare) await m.act('container-restart', name);
       else return absent(`docker ${command} ${name}`);
     }
     return out(names.map((n) => `${n}\n`).join(''));

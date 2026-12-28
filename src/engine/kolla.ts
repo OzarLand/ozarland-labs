@@ -446,7 +446,8 @@ export function runModule(cloud: Cloud, name: string, module: string, args: Args
   if (name === 'localhost' && module === 'getent') return getent({ args });
   if (name === 'localhost' && module === 'ping') return { changed: false, ping: 'pong' };
   if (!deployment || !host) return { unreachable: true, msg: `Failed to connect to the host via ssh: ssh: Could not resolve hostname ${name}: Name or service not known` };
-  if (!isUp(host, cloud.now())) {
+  const gone = deployment.leaving?.host === name && deployment.leaving.after-- <= 0;
+  if (gone || !isUp(host, cloud.now())) {
     return { unreachable: true, msg: `Failed to connect to the host via ssh: ssh: connect to host ${name} port 22: No route to host` };
   }
   deployment.hosts[name]!.reached = true;

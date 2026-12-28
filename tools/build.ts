@@ -9,7 +9,7 @@ import { homeBody, labBody, layout, pathBody } from '../src/web/page.ts';
 import { ROOT, readLabs, readPaths } from './content.ts';
 import type { Lab } from './content.ts';
 import { DAILY } from '../src/engine/deployed.ts';
-import { kollaStart } from './kolla-start.ts';
+import { causeStart, kollaStart } from './kolla-start.ts';
 
 const SITE = path.join(ROOT, 'site');
 const from = (file: string) => path.join(ROOT, file);
@@ -144,7 +144,7 @@ for (const lab of labs) {
     version: lab.version,
     cloud: lab.cloud,
     objectives: lab.objectives,
-    causes: lab.causes.map(({ id, label, changes }) => ({ id, label, changes })),
+    causes: await Promise.all(lab.causes.map(async ({ id, label, changes }) => ({ id, label, changes, kolla: await causeStart(lab.cloud, changes) }))),
     program,
     commands: {
       openstack: commands,

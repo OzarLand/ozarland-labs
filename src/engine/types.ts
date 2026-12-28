@@ -456,6 +456,12 @@ export interface Deployment {
   created: string[];
   /** The certificates that the lab knows, by the name in their file. */
   certificates?: Record<string, Certificate>;
+  /** A server that will leave the network soon: how many tasks it still does. Only while the site is built. */
+  leaving?: { host: string; after: number };
+  /** For how long its containers have been running, in milliseconds. Two weeks when it says nothing. */
+  age?: number;
+  /** The password that the database was made with. */
+  database_password?: string;
   /** The cells of Nova, as `nova-manage cell_v2 list_cells` shows them. */
   cells: { name: string; uuid: string; transport_url: string; database: string }[];
 }

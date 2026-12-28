@@ -7,8 +7,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { loadPyodide } from 'pyodide';
 import { OpenStackClient, openrc } from '../src/client/runtime.ts';
-import { buildCloud } from '../src/engine/build.ts';
-import type { CloudDescription, KollaStart, PastStep } from '../src/engine/build.ts';
+import { buildCloud, changeCloud } from '../src/engine/build.ts';
+import type { CloudChanges, CloudDescription, KollaStart, PastStep } from '../src/engine/build.ts';
 import { deployedCertificates } from '../src/engine/certificates.ts';
 import { Cloud } from '../src/engine/cloud.ts';
 import { ETC, emptyHost, newDeployment } from '../src/engine/deployed.ts';
@@ -95,21 +95,30 @@ async function make(description: CloudDescription): Promise<KollaStart> {
   return { deployment: longAgo(cloud), files };
 }
 
-/** What a colleague did on a cloud in service before the learner came: the real program plays it. */
+const YESTERDAY = 14 * 3_600_000;
+
+/** What a colleague did on the cloud before the learner came: the real program plays it. */
 async function replay(description: CloudDescription, base: KollaStart, past: PastStep[]): Promise<KollaStart> {
   const cloud = new Cloud(buildCloud(description, Date.now(), base));
   const { client } = await startClient(cloud);
   let files = { ...base.files };
-  for (const { write = {}, append = {}, run, output, fails = false } of past) {
+  for (const { write = {}, new_passwords, append = {}, run, output, lost, fails = false } of past) {
     Object.assign(files, write);
     for (const [name, text] of Object.entries(append)) files[name] = (files[name] ?? '') + text;
+    if (new_passwords) {
+      const name = `${ETC}/passwords.yml`;
+      Object.assign(files, { [`${name}.old`]: files[name], [name]: files[name]!.replace(/: lab_/g, ': other_') });
+    }
     if (!run) continue;
     const [program = '', ...args] = run.split(' ');
+    if (lost) cloud.state.deployment!.leaving = { ...lost };
     const result = play(client, files, program, args, { HOME, VIRTUAL_ENV: VENV }, fails);
+    delete cloud.state.deployment!.leaving;
     files = result.files;
     if (output) files[`${HOME}/${output}`] = result.stdout;
   }
-  Object.assign(cloud.state.deployment!, { passed: [] });
+  // Without VMs, the cloud is one of yesterday evening.
+  Object.assign(cloud.state.deployment!, { passed: [], ...(description.deploy_host?.in_service ? {} : { age: YESTERDAY }) });
   return { deployment: longAgo(cloud), files };
 }
 
@@ -135,6 +144,9 @@ function longAgo({ state }: Cloud) {
   return state.deployment!;
 }
 
+/** The start of a cause that has a past of its own. The other causes take the start of the lab. */
+export const causeStart = async (lab: CloudDescription, changes: CloudChanges = {}) => (changes.deploy_host?.past ? kollaStart(changeCloud(lab, changes)) : undefined);
+
 /** All that counts for the deployment of a cloud in service. What the lab adds to it comes later: these labs share one. */
 function beforeService({ release, project, user, admin, quota, control_hosts, hosts, deploy_host = {} }: CloudDescription): CloudDescription {
   // The dates count from the start of the lab, and not here.
@@ -151,8 +163,8 @@ const making = new Map<string, Promise<KollaStart>>();
 /** A deployment takes half a minute: kept in `.cache` as long as nothing that it depends on changes. */
 export async function kollaStart(lab: CloudDescription): Promise<KollaStart | undefined> {
   if (!lab.control_hosts) return undefined;
-  const description = lab.deploy_host?.in_service ? beforeService(lab) : lab;
-  const past = lab.deploy_host?.past;
+  const { past, ...deploy_host } = lab.deploy_host ?? {};
+  const description = deploy_host.in_service ? beforeService(lab) : past ? { ...lab, deploy_host } : lab;
   const digest = createHash('sha256').update(JSON.stringify(past ? [description, past] : description));
   const engine = ['build', 'certificates', 'containers', 'deployed', 'hosts', 'kolla', 'services', 'system'].map((name) => `src/engine/${name}.ts`);
   for (const file of ['.cache/client/kolla.zip', '.cache/client/client.zip', 'client/bootstrap.py', 'client/kolla.py', 'tools/kolla-start.ts', ...engine]) digest.update(read(file));
