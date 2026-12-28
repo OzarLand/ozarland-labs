@@ -1,4 +1,5 @@
 /** How a container is, as Docker sees it: it runs or not, since when, and what its health check says. */
+import { lastFailure } from './database.ts';
 import { hasAgents } from './deployed.ts';
 import { agentOf, agentReady, agentRuns, helperReady, helperRuns } from './hosts.ts';
 import type { CloudState, Host } from './types.ts';
@@ -21,7 +22,8 @@ export function healthOf(state: CloudState, host: Host, name: string, checked: b
   const helper = alive ? host.helpers[name] : undefined;
   const kept = state.deployment?.hosts[host.name]?.containers[name];
   const running = isAgent ? agentRuns(host, now) : helper ? helperRuns(helper, now) : !kept?.stopped_at;
-  const stopped = isAgent ? host.agent.stopped_at : (helper?.stopped_at ?? kept?.stopped_at ?? null);
+  const failing = kept?.failing_since;
+  const stopped = failing !== undefined ? lastFailure(failing, now) : isAgent ? host.agent.stopped_at : (helper?.stopped_at ?? kept?.stopped_at ?? null);
   // Some containers restart alone; the other containers started with the host, or long ago.
   const ends = helper?.stops_at ?? 0;
   const restarted = kept?.started_at ?? now - LONG_AGO;

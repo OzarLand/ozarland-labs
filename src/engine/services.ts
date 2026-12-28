@@ -5,6 +5,7 @@
  */
 import { isDeployed, textOf } from './deployed.ts';
 import { agentOf, hostAddress, operate } from './hosts.ts';
+import { DATABASE, POSITION, databaseStopped } from './database.ts';
 import { inHttps } from './certificates.ts';
 import { shortName } from './containers.ts';
 import type { Service } from './http.ts';
@@ -145,7 +146,9 @@ export function firstSteps(call: Call): Answer | undefined {
         const { cloud, host } = call;
         const now = cloud.now();
         if (name === agentOf(host).container || host.helpers[name]) operate(cloud, host.name, 'unit-stop', name);
-        place(call).containers[name]!.stopped_at = now;
+        const kept = place(call).containers[name]!;
+        if (name === DATABASE) databaseStopped(kept, now);
+        kept.stopped_at = now;
       }
       return { changed: true };
     }
@@ -175,6 +178,7 @@ export function askServices(call: Call, module: string, a: Args): Answer | undef
     if (module === 'mysql_variables') return once(call, [module, a]);
     if (module !== 'mysql_query') return undefined;
     if (/wsrep_local_state_comment/.test(a.query)) return { changed: false, query_result: [[{ Variable_name: 'wsrep_local_state_comment', Value: 'Synced' }]] };
+    if (/wsrep_evs_state/.test(a.query)) return { changed: false, query_result: [[{ Variable_name: 'wsrep_evs_state', Value: 'OPERATIONAL' }]] };
     if (a.query === 'SHOW DATABASES;') return { changed: false, query_result: [[]] };
     return absent(`The query "${a.query}"`);
   }
@@ -194,6 +198,10 @@ export function askServices(call: Call, module: string, a: Args): Answer | undef
 /** Commands inside a container that has just started. */
 export function askContainers(call: Call, text: string): Answer | undefined {
   if (/^echo "show stat" \| docker exec -i haproxy socat unix-connect:\S+ stdio$/.test(text)) return has(call, 'haproxy') ? printed(haproxyStat(call)) : failed('No such container: haproxy');
+  if (/^cp \S+\/mariadb\.log \/tmp\/mariadb_tmp\.log$/.test(text)) return printed('');
+  if (/^awk .*Recovered position.*\/tmp\/mariadb_tmp\.log$/.test(text)) return printed(POSITION.split(':')[1]!);
+  // Is another server further than this one? There is only one.
+  if (/^if \[\[ ! -z (\d+) && ! -z \1 .*\1 -lt \1 \]\]; then echo \1; fi$/s.test(text)) return printed('');
   const inside = /^docker exec (?:-\S+ )*(\S+) (.*)$/.exec(text);
   if (!inside) return /sysctl -n net\.ipv6\.conf\.all\.disable_ipv6$/.test(text) ? printed('0') : undefined;
   const [, name = '', line = ''] = inside;

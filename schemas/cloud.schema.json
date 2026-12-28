@@ -147,6 +147,16 @@
             "properties": { "host": { "$ref": "#/definitions/name" }, "file": { "type": "string" }, "from": { "type": "string" }, "to": { "type": "string" } }
           }
         },
+        "containers": {
+          "type": "array",
+          "description": "Containers that someone stopped some hours ago, or that started again after a file was edited.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["host", "name"],
+            "properties": { "host": { "$ref": "#/definitions/name" }, "name": { "type": "string" }, "stopped_hours_ago": { "type": "integer", "minimum": 1 }, "restarted": { "type": "boolean" } }
+          }
+        },
         "clock_stopped": { "type": "array", "items": { "$ref": "#/definitions/name" }, "description": "Servers whose clock nobody keeps right." },
         "strangers": { "type": "array", "items": { "type": "string" }, "description": "Addresses that a forgotten machine has." },
         "other_interfaces": {

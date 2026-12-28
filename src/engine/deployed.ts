@@ -40,7 +40,7 @@ export function emptyHost(d: Deployment, name: string): void {
 }
 
 /** What the simulation knows of the life of a cloud in service. */
-export const DAILY = ['prechecks', 'pull', 'genconfig', 'reconfigure', 'deploy', 'deploy-containers', 'check', 'bootstrap-servers', 'post-deploy', 'mariadb-backup', 'stop'];
+export const DAILY = ['prechecks', 'pull', 'genconfig', 'reconfigure', 'deploy', 'deploy-containers', 'check', 'bootstrap-servers', 'post-deploy', 'mariadb-backup', 'mariadb-recovery', 'stop'];
 
 export const TIME_SERVICE = 'systemd-timesyncd';
 

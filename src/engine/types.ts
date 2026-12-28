@@ -518,6 +518,10 @@ export interface DeployedContainer {
   created_at?: number;
   /** Its last start, when that was after the start of the lab. */
   started_at: number | null;
-  /** Kolla-Ansible stopped it. */
+  /** Kolla-Ansible stopped it, or someone else, or it cannot start. */
   stopped_at?: number;
+  /** It stops at each start, and its unit starts it again: since when. */
+  failing_since?: number;
+  /** What it wrote in its log since the start of the lab. Only for the database. */
+  log?: { at: number; text: string }[];
 }

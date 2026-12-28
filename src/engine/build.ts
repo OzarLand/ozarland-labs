@@ -2,7 +2,8 @@
 import { certificatesOf, renewedCertificate } from './certificates.ts';
 import { fingerprint } from './compute.ts';
 import { addDhcpPorts } from './dhcp.ts';
-import { DAILY, ETC, HOME, emptyHost, newDeployment, textOf, writeFile } from './deployed.ts';
+import { DATABASE, databaseStarted, databaseStopped } from './database.ts';
+import { DAILY, ETC, HOME, emptyHost, filesToLoad, newDeployment, textOf, writeFile } from './deployed.ts';
 import { FAULT_AGE, neverDeployed, newMachine, prepareHost, settleHosts, writeBindingFailure, writeLog } from './hosts.ts';
 import type { HostFault } from './hosts.ts';
 import { stableHex, stableId, stableMac } from './ids.ts';
@@ -19,7 +20,6 @@ interface RuleDescription {
   from?: string;
 }
 
-/** The computer of the learner, in a lab with `control_hosts`. */
 /** One thing that a colleague did on the deploy host: files, then a command of `kolla-ansible`. */
 export interface PastStep {
   write?: Record<string, string>;
@@ -32,6 +32,7 @@ export interface PastStep {
   fails?: boolean;
 }
 
+/** The computer of the learner, in a lab with `control_hosts`. */
 export interface DeployHost {
   /** `empty`: an Ubuntu, and nothing else. */
   servers?: 'empty' | 'deployed';
@@ -59,6 +60,8 @@ export interface DeployHost {
   new_disks?: { host: string; name: string; size_gb: number }[];
   /** A file that someone changed on a server: a text, and what is in its place. */
   edited?: { host: string; file: string; from: string; to: string }[];
+  /** Containers that someone stopped some hours ago, or that read their files again after an `edited`. */
+  containers?: { host: string; name: string; stopped_hours_ago?: number; restarted?: boolean }[];
   /** Servers whose clock nobody keeps right. */
   clock_stopped?: string[];
   /** Addresses that a forgotten machine has. */
@@ -209,6 +212,14 @@ function deploymentOf({ deploy_host: d = {}, new_servers = [] }: CloudDescriptio
     const text = textOf(result, result.hosts[host]!.files[path]);
     if (!text?.includes(from)) throw new Error(`${path} on ${host} does not hold "${from}".`);
     writeFile(result, host, path, text.replaceAll(from, to));
+  }
+  for (const { host, name, stopped_hours_ago: hours, restarted } of d.containers ?? []) {
+    const container = result.hosts[host]!.containers[name]!;
+    const at = now - (hours ?? 14) * 3_600_000;
+    if (restarted) container.loaded = filesToLoad(result, host, name)!;
+    if (name === DATABASE && restarted) databaseStarted(result, container, at);
+    if (name === DATABASE && hours) databaseStopped(container, at);
+    if (hours) container.stopped_at = at;
   }
   for (const { host, name, size_gb } of d.new_disks ?? []) (result.hosts[host]!.disks ??= []).push({ name, size_gb });
   for (const { name } of new_servers) {

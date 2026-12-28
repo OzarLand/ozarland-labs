@@ -37,4 +37,5 @@ parts:
     summary: A run fails, or a service does not come back. This part comes last.
     labs:
       - { number: 19, lab: kolla-no-effect }
+      - { number: 20, lab: kolla-database }
       - { number: 21, lab: kolla-week }

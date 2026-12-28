@@ -2,6 +2,7 @@
 import { parse } from 'yaml';
 import { BACKUP_TEXT, ETC } from '../engine/deployed.ts';
 import { CURRENT, RENEWED, usable } from '../engine/certificates.ts';
+import { strangeSetting } from '../engine/database.ts';
 import { hostAddress } from '../engine/hosts.ts';
 import type { CloudState } from '../engine/types.ts';
 
@@ -50,6 +51,8 @@ export interface DeployView {
   /** The two files of HAProxy. `current`: the certificate that ends soon. `renewed`: the next one. `broken`: HAProxy cannot start with it. */
   external_pem: Pem;
   internal_pem: Pem;
+  /** The settings for MariaDB, when there are some, are among those that it knows. */
+  database_settings_ok: boolean;
   /** A full backup of the database is on this computer. */
   backup: boolean;
   /** Passwords that `prechecks` refuses because they are empty. */
@@ -134,6 +137,7 @@ export function deployView(state: CloudState, files: Files, home = '/home/learne
     cinder_lvm: yes(given.enable_cinder) && yes(given.enable_cinder_backend_lvm) && given.enable_cinder_backup !== undefined && !yes(given.enable_cinder_backup),
     external_pem: pem(files[`${ETC}/certificates/haproxy.pem`]),
     internal_pem: pem(files[`${ETC}/certificates/haproxy-internal.pem`]),
+    database_settings_ok: !strangeSetting(files[`${ETC}/config/galera.cnf`] ?? ''),
     backup: paths.some((p) => p.endsWith('.gz') && files[p] === BACKUP_TEXT),
     // The same search as the task "Checking empty passwords" of the role prechecks.
     empty_passwords: (files[`${ETC}/passwords.yml`] ?? '').split('\n').filter((l) => /^[^#].*:\s*$/.test(l) && !l.includes('ssh_key')).length,

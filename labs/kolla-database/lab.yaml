@@ -1,0 +1,170 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 40
+title: The database is down
+summary: No command of OpenStack works since this morning, and the shop still sells. Many services complain, and one is sick. Go from the symptom to its origin.
+level: advanced
+minutes: 25
+releases: ["2026.1"]
+cloud: island
+
+objectives:
+  - id: who
+    text: "`openstack server list` ends with an error 500. It comes from Keystone, which checks your password first. What do you restart?"
+    question:
+      choices:
+        - text: "Nothing yet: Keystone runs, and what it needs does not"
+          correct: true
+          why: "An error 500 means: \"I am here, and something behind me failed.\" Keystone keeps its users in MariaDB. `docker ps -a` on `control-1` shows the container that is not `Up`: only one, and it is not Keystone."
+        - text: "Keystone: the error is its own"
+          why: "It speaks, so it is alive. It would say the same thing after a restart, because the database would still be missing."
+        - text: "`control-1`: everything is broken"
+          why: "Thirty containers run there. A restart of the server cuts all of them, to repair one."
+      shown_by: ssh control-1 docker ps -a --filter status=exited --format "'{{.Names}}'"
+      shows: mariadb
+    hints:
+      - "Which containers are not well? `ssh control-1 docker ps -a --filter status=exited`."
+
+  - id: database
+    text: "MariaDB is healthy on `control-1`, and it will still be after the next run of Kolla-Ansible."
+    check:
+      - { resource: host, name: control-1, where: { sick: "" } }
+      - { resource: deploy, name: deploy, where: { database_settings_ok: true } }
+    hints:
+      - "Read what it wrote before it stopped: `ssh control-1 tail /var/log/kolla/mariadb/mariadb.log`. A `Normal shutdown` and an `ERROR` do not ask for the same repair."
+      - "`Normal shutdown`: somebody stopped it. Its unit starts it again: `ssh control-1 systemctl start kolla-mariadb-container.service`."
+      - "`unknown variable`: MariaDB refuses a word of its file. Where does this file come from? Not from `control-1`. Look at `/etc/kolla/config/` on the deploy host, and correct the word there."
+      - "The word is right on the deploy host? The server does not know it yet: `kolla-ansible reconfigure -i multinode -t mariadb > run.txt`."
+
+  - id: only
+    text: "MariaDB is the only container that has restarted."
+    check:
+      - { resource: host, name: control-1, where: { touched: mariadb } }
+      - { resource: host, name: compute-1, where: { touched: "" } }
+      - { resource: host, name: compute-2, where: { touched: "" } }
+    hints:
+      - "This one closes when MariaDB starts, if nothing else has moved. The other services find their database again by themselves. If you restarted one of them, use \"Start over\"."
+
+  - id: volume
+    text: "A colleague wants to remove the container and its volume, \"to start clean\". What do you say?"
+    question:
+      choices:
+        - text: "Never the volume: all that the cloud knows is in it"
+          correct: true
+          why: "The container can go: Kolla-Ansible makes a new one, and the volume `mariadb` waits for it. The volume holds the users, the networks, the list of the VMs. Without it, the VMs still run, and nobody knows whose they are."
+        - text: "Yes: Kolla-Ansible makes both again"
+          why: "It makes an empty volume. This is a new cloud, with no users and no VMs in its lists."
+        - text: "Yes, if the container is stopped first"
+          why: "The volume does not depend on the container. A volume that is removed is gone, whatever the state of the container."
+      shown_by: ssh control-1 grep datadir /etc/kolla/mariadb/galera.cnf
+      shows: /var/lib/mysql
+    hints:
+      - "Where does MariaDB write what it knows? `ssh control-1 grep datadir /etc/kolla/mariadb/galera.cnf`. Kolla-Ansible puts the volume `mariadb` at this place in the container."
+
+  - id: shop
+    text: "`shop` answers all the time."
+    keep: true
+    check: { resource: server, name: shop, where: { status: ACTIVE, interrupted: false, reachable: icmp } }
+    hints: []
+
+causes:
+  - id: stopped
+    label: Someone had stopped MariaDB
+    changes:
+      deploy_host:
+        containers:
+          - { host: control-1, name: mariadb, stopped_hours_ago: 9 }
+    explain: |
+      1. `openstack` said `HTTP 500`: Keystone answered, and something behind it had failed.
+      2. `ssh control-1 docker ps -a` showed one container that did not run: `mariadb`, `Exited (0)`.
+      3. Its log ended with `Normal shutdown`. No error: someone had stopped it nine hours ago, for a test of the electricity, and
+         had forgotten it.
+      4. `systemctl start` on its unit was enough. `kolla-ansible deploy-containers -i multinode -t mariadb` does it too, and so does
+         `kolla-ansible mariadb-recovery -i multinode`.
+
+      **The lesson:** the service that complains is often not the one that is sick. Look for the one that says nothing.
+    solution:
+      - openstack server list || echo "an error"
+      - ping -c 2 203.0.113.150
+      - ssh control-1 docker ps -a --filter status=exited
+      - ssh control-1 tail -5 /var/log/kolla/mariadb/mariadb.log
+      - ssh control-1 systemctl start kolla-mariadb-container.service
+      - sleep 40
+      - ssh control-1 docker ps --filter name=mariadb
+      - openstack server list
+      - ping -c 2 203.0.113.150
+
+  - id: word
+    label: MariaDB refused a word of its file
+    changes:
+      deploy_host:
+        files:
+          /etc/kolla/config/galera.cnf: |
+            # The services open many connections. Ilyan
+            [mysqld]
+            max_conections = 4000
+        edited:
+          - host: control-1
+            file: mariadb/galera.cnf
+            from: "innodb_log_file_size = 2048M\n"
+            to: "innodb_log_file_size = 2048M\nmax_conections = 4000\n"
+        containers:
+          - { host: control-1, name: mariadb, restarted: true }
+    explain: |
+      1. `openstack` said `HTTP 500`: Keystone answered, and something behind it had failed.
+      2. `ssh control-1 docker ps -a` showed `mariadb`, `Exited (1)` some seconds ago, each time that you looked. Its unit starts it, and it
+         stops at once.
+      3. Its log said why: `unknown variable 'max_conections=4000'`. The word has two `n`: `max_connections`.
+      4. The file came from the deploy host, `/etc/kolla/config/galera.cnf`. You corrected it there, and `kolla-ansible reconfigure -i
+         multinode -t mariadb` brought it to the server.
+
+      **The lesson:** Kolla-Ansible copies your settings, and does not read them. For the database, a wrong word stops the whole cloud.
+      Change it at a quiet hour, and stay until it runs.
+    solution:
+      - openstack server list || echo "an error"
+      - ping -c 2 203.0.113.150
+      - ssh control-1 docker ps -a --filter status=exited
+      - ssh control-1 tail -5 /var/log/kolla/mariadb/mariadb.log
+      - ls -R /etc/kolla/config
+      - cat /etc/kolla/config/galera.cnf
+      - sed -i 's/max_conections/max_connections/' /etc/kolla/config/galera.cnf
+      - kolla-ansible reconfigure -i multinode -t mariadb > run.txt
+      - tail -6 run.txt
+      - sleep 40
+      - ssh control-1 docker ps --filter name=mariadb
+      - openstack server list
+      - ping -c 2 203.0.113.150
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: the services that complain restart
+    cause: stopped
+    commands:
+      - ssh control-1 docker restart keystone
+      - ssh control-1 docker restart horizon
+      - sleep 40
+    open: [who, database, only, volume]
+  - name: the unit starts again, with the same wrong file
+    cause: word
+    commands:
+      - ssh control-1 systemctl restart kolla-mariadb-container.service
+      - sleep 40
+    open: [who, database, volume]
+  - name: the file is corrected on the server only
+    cause: word
+    commands:
+      - ssh control-1 "sed -i 's/max_conections/max_connections/' /etc/kolla/mariadb/galera.cnf"
+      - ssh control-1 systemctl restart kolla-mariadb-container.service
+      - sleep 40
+    open: [who, database, volume]
+  - name: the recovery command comes before the correction
+    cause: word
+    commands:
+      - kolla-ansible mariadb-recovery -i multinode || true
+      - sleep 40
+    open: [who, database, only, volume]
+
+learn_more:
+  - { title: "Backing up and restoring the MariaDB cluster", url: "https://academy.ozarland.com/deploy/operations/mariadb-backup-and-restore-with-mariabackup/" }
+  - { title: "MariaDB backup and recovery, in Kolla-Ansible", url: "https://docs.openstack.org/kolla-ansible/2026.1/admin/mariadb-backup-and-restore.html" }

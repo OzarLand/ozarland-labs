@@ -1,6 +1,7 @@
 /** The shell of `root` on a host of the cloud, reached with `ssh`. */
 import { defineCommand } from 'just-bash';
 import { agentOf, isUp } from '../engine/hosts.ts';
+import { DATABASE, DATABASE_LOG, databaseLog } from '../engine/database.ts';
 import { bareFiles, bareCommands } from './bare-host.ts';
 import { docker, extraFiles, ip, journalctl, logText, otherLogs, restart, systemctl, uptime } from './host-tools.ts';
 import type { Machine } from './host-tools.ts';
@@ -65,6 +66,11 @@ export class HostShell extends RemoteShell {
     this.written = lines.length;
     const { deployment } = state;
     if (!deployment) return;
+    const database = deployment.in_service && deployment.hosts[host.name]!.containers[DATABASE];
+    if (database) {
+      await this.bash.fs.mkdir(DATABASE_LOG.replace(/\/[^/]+$/, ''), { recursive: true });
+      await this.bash.fs.writeFile(DATABASE_LOG, databaseLog(deployment, database, now));
+    }
     const files = Object.entries(deployment.hosts[host.name]!.files).filter(([path]) => (bare && path !== LOGS) || path.startsWith(`${ETC}/`));
     const now_there = Object.fromEntries(files.map(([path, sum]) => [path, deployment.texts[sum]!]));
     await replaceFiles(this.bash.fs, this.config, now_there);
