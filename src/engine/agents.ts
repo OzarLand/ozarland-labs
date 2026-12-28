@@ -1,6 +1,9 @@
-/** The agents of Neutron, which only the administrator sees. Only the DHCP agent and the metadata agent can fail alone. */
+/**
+ * The agents of Neutron, which only the administrator sees. The DHCP agent and the metadata agent can fail alone. The
+ * Open vSwitch agent reports nothing while there is no switch to look after.
+ */
 import { networkHost, servesNewPorts, dhcpNetworks } from './dhcp.ts';
-import { METADATA_AGENT, helperReady, lastReport } from './hosts.ts';
+import { METADATA_AGENT, OVS_SWITCH, helperReady, helperRuns, lastReport } from './hosts.ts';
 import { ApiError, json } from './http.ts';
 import type { ApiRequest, ApiResponse } from './http.ts';
 import { stableId } from './ids.ts';
@@ -23,7 +26,13 @@ function view(host: Host, kind: Kind, now: number) {
   const [agent_type, binary, topic, availability_zone] = kind;
   // The other agents go silent only when the host does.
   const off = host.off_since !== null && (host.power !== 'on' || host.booted_at > now);
-  const silent = kind === METADATA && !helperReady(host, METADATA_AGENT, now) ? host.helpers[METADATA_AGENT]!.stopped_at : null;
+  const carrier = kind === OVS ? host.helpers[OVS_SWITCH] : undefined;
+  const silent =
+    kind === METADATA && !helperReady(host, METADATA_AGENT, now)
+      ? host.helpers[METADATA_AGENT]!.stopped_at
+      : carrier && !helperRuns(carrier, now)
+        ? carrier.stopped_at
+        : null;
   const heard = kind === DHCP ? lastReport(host, now) : off ? host.off_since! : (silent ?? now);
   return {
     id: stableId(`${agent_type} ${host.name}`),

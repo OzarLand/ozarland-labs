@@ -1,7 +1,7 @@
 /** Turns the short description of a cloud (`clouds/*.yaml`) into the full state the engine plays. */
 import { fingerprint } from './compute.ts';
 import { addDhcpPorts } from './dhcp.ts';
-import { FAULT_AGE, newMachine, prepareHost, writeLog } from './hosts.ts';
+import { FAULT_AGE, newMachine, prepareHost, settleHosts, writeLog } from './hosts.ts';
 import type { HostFault } from './hosts.ts';
 import { stableHex, stableId, stableMac } from './ids.ts';
 import { ROUTER_GATEWAY, ROUTER_INTERFACE } from './network.ts';
@@ -75,6 +75,8 @@ export interface CloudDescription {
     no_metadata?: boolean;
     /** The DNS servers it received, when they are not those of the subnet. */
     dns?: string[];
+    /** Someone deletes it since 25 minutes, and it does not end: its host has a fault. */
+    deleting?: boolean;
     /** The learner may log in. Only for an Ubuntu VM. */
     open?: boolean;
   }[];
@@ -323,6 +325,13 @@ export function buildCloud(d: CloudDescription, now = Date.now()): CloudState {
       });
       server.updated_at = at + 3_604_000;
     }
+    if (s.deleting) {
+      // Just after the fault: for Nova, the host was still there.
+      const asked = now - FAULT_AGE + 20_000;
+      server.task = { name: 'delete', step: 'finish', started_at: asked, next_at: asked };
+      server.updated_at = asked;
+      server.actions.push({ request_id: `req-${stableId(`delete ${s.name}`)}`, action: 'delete', start_time: asked, updated_at: asked, message: null });
+    }
     state.servers.push(server);
     if (failed) continue;
     addPort(s.name, s.network, s.address!, {
@@ -353,6 +362,7 @@ export function buildCloud(d: CloudDescription, now = Date.now()): CloudState {
   }
   addDhcpPorts(state, now);
   state.hosts.forEach((host, i) => prepareHost(state, host, now, hosts[i]!.fault));
+  settleHosts({ state, now: () => now });
   for (const v of d.volumes ?? []) addVolume(state, v, now);
   for (const a of d.leftover_allocations ?? []) addLeftover(state, a, now);
   return state;

@@ -1,0 +1,150 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 8
+title: Every VM of one host is silent
+summary: Two sites went dark at the same minute. Their VMs have one thing in common, and Nova says that this host is well.
+level: advanced
+minutes: 25
+releases: ["2026.1"]
+cloud: small-cloud
+changes:
+  title: The shop's cloud
+  admin: true
+  security_groups:
+    - name: web
+      description: Web servers
+      rules:
+        - { protocol: icmp }
+        - { protocol: tcp, ports: [22] }
+  servers:
+    - { name: shop, image: ubuntu-24.04, flavor: m1.small, network: private, address: 10.0.0.11, host: compute-1, status: ACTIVE, security_groups: [web] }
+    - { name: blog, image: ubuntu-24.04, flavor: m1.small, network: private, address: 10.0.0.12, host: compute-1, status: ACTIVE, security_groups: [web] }
+    - { name: archive, image: ubuntu-24.04, flavor: m1.small, network: private, address: 10.0.0.40, host: compute-1, status: SHUTOFF, security_groups: [web] }
+    - { name: mail, image: ubuntu-24.04, flavor: m1.small, network: private, address: 10.0.0.50, host: compute-2, status: ACTIVE, security_groups: [web] }
+  floating_ips:
+    - { address: 203.0.113.50, network: public, server: shop }
+    - { address: 203.0.113.51, network: public, server: blog }
+    - { address: 203.0.113.52, network: public, server: mail }
+
+objectives:
+  - id: shop
+    text: "`shop` answers to `ping` at `203.0.113.50`."
+    check: { resource: server, name: shop, where: { status: ACTIVE, reachable: icmp } }
+    hints:
+      - "Look at the VMs with their host: `openstack server list --all-projects --long -c Name -c Status -c Host`. Are the silent ones `ACTIVE`, or `SHUTOFF`?"
+      - "They are `SHUTOFF`? Ask who stopped them, and when: `openstack server event list` and the ID of the VM. Then ask the host since when it runs: `ssh compute-1 uptime`."
+      - "The host restarted, and Nova does not start the VMs again by itself. `openstack server start`, with the ID of each VM that ran before."
+      - "They are `ACTIVE`? Then they run, and only their network is gone. `openstack network agent list --host compute-1`. On the host, `docker ps -a` shows the container that is missing."
+      - "`openvswitch_vswitchd` carries the packets of every VM of the host: `ssh compute-1 systemctl start kolla-openvswitch_vswitchd-container.service`, then wait ten seconds."
+
+  - id: blog
+    text: "`blog` answers to `ping` at `203.0.113.51`."
+    check: { resource: server, name: blog, where: { status: ACTIVE, reachable: icmp } }
+    hints:
+      - "`blog` is on the same host as `shop`, and it has the same trouble. The repair is the same too."
+
+  - id: archive
+    text: "`archive` stays as its owner left it."
+    keep: true
+    check: { resource: server, name: archive, where: { status: SHUTOFF } }
+    hints: []
+
+  - id: mail
+    text: "`mail`, on `compute-2`, never stops."
+    keep: true
+    check: { resource: server, name: mail, where: { interrupted: false, reachable: icmp } }
+    hints: []
+
+causes:
+  - id: switch
+    label: Open vSwitch was stopped on the host
+    changes:
+      hosts:
+        - { name: compute-1, fault: switch-stopped }
+    explain: |
+      1. The two VMs were `ACTIVE`, and they really ran: `virsh list` showed them. Nova looks at that, and at nothing else.
+      2. `openstack network agent list` showed `XXX` for the Open vSwitch agent of `compute-1`. That was a sign, not the cause:
+         its container was `Up`.
+      3. `docker ps -a` showed `openvswitch_vswitchd` as `Exited (0)`. This program is the switch of the host: every packet of
+         every VM goes through it.
+
+      Once it was back, the agent wrote the paths again by itself. No VM had to restart.
+
+      **The lesson:** `ACTIVE` says that a VM runs. It says nothing about its network.
+    solution:
+      - source admin-openrc
+      - openstack server list --all-projects --long -c Name -c Status -c Host
+      - openstack network agent list --host compute-1
+      - ssh compute-1 docker ps -a --filter name=openvswitch
+      - ssh compute-1 systemctl start kolla-openvswitch_vswitchd-container.service
+      - sleep 15
+      - openstack network agent list --host compute-1
+      - ping -c 2 203.0.113.50
+      - ping -c 2 203.0.113.51
+
+  - id: restart
+    label: The host had restarted, and nobody started its VMs again
+    changes:
+      hosts:
+        - { name: compute-1, fault: rebooted }
+    explain: |
+      1. The two VMs were `SHUTOFF`. `openstack server event list` showed a `stop` less than half an hour old, that nobody
+         had asked for.
+      2. `uptime`, on `compute-1`, gave the reason: the host had restarted just before. All its services were back.
+      3. By default, Nova does not start the VMs that ran before (`resume_guests_state_on_host_boot`). It sees them stopped,
+         and writes `SHUTOFF`.
+
+      `archive` was `SHUTOFF` too, but its `stop` was months old: its owner wanted it. Starting everything would have been a
+      mistake.
+
+      **The lesson:** after the restart of a host, list its VMs. Start those that ran, and only those.
+    solution:
+      - source admin-openrc
+      - openstack server list --all-projects --long -c Name -c Status -c Host
+      - for id in $(openstack server list --all-projects --host compute-1 -f value -c ID); do openstack server event list $id; done
+      - ssh compute-1 uptime
+      - for name in shop blog; do openstack server start $(openstack server list --all-projects --name $name -f value -c ID); done
+      - sleep 15
+      - openstack server list --all-projects --long -c Name -c Status -c Host
+      - ping -c 2 203.0.113.50
+      - ping -c 2 203.0.113.51
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: the VMs are restarted
+    cause: switch
+    commands:
+      - openstack server reboot shop
+      - openstack server reboot blog
+      - sleep 15
+    open: [shop, blog]
+  - name: the agent that looks dead is restarted
+    cause: switch
+    commands:
+      - ssh compute-1 systemctl restart kolla-neutron_openvswitch_agent-container.service
+      - sleep 15
+    open: [shop, blog]
+  - name: the whole host is restarted
+    cause: switch
+    commands:
+      - ssh compute-1 reboot
+      - sleep 70
+    open: [shop, blog]
+  - name: every VM that is off is started
+    cause: restart
+    commands:
+      - source admin-openrc
+      - for id in $(openstack server list --all-projects --status SHUTOFF -f value -c ID); do openstack server start $id; done
+      - sleep 15
+    open: [archive]
+  - name: one VM is forgotten
+    cause: restart
+    commands:
+      - openstack server start shop
+      - sleep 15
+    open: [blog]
+
+learn_more:
+  - { title: "Every instance on one compute loses the network", url: "https://academy.ozarland.com/runbooks/networking/ovs-vswitchd-down-on-compute/" }
+  - { title: "After a compute reboot, instances stay SHUTOFF", url: "https://academy.ozarland.com/runbooks/recovery/after-a-compute-reboot-instances-shutoff-or-without-network/" }

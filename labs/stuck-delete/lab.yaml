@@ -1,0 +1,125 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 11
+title: A VM that will not go away
+summary: Someone deleted a VM half an hour ago, and it is still there. Deleting it again is easy. Is it the right thing to do?
+level: advanced
+minutes: 20
+releases: ["2026.1"]
+cloud: small-cloud
+changes:
+  title: The shop's cloud
+  admin: true
+  security_groups:
+    - name: web
+      description: Web servers
+      rules:
+        - { protocol: icmp }
+        - { protocol: tcp, ports: [22] }
+  servers:
+    - { name: shop, image: ubuntu-24.04, flavor: m1.small, network: private, address: 10.0.0.11, host: compute-1, status: ACTIVE, security_groups: [web] }
+    - { name: old-shop, image: ubuntu-24.04, flavor: m1.large, network: private, address: 10.0.0.12, host: compute-1, status: ACTIVE, security_groups: [web], deleting: true }
+    - { name: mail, image: ubuntu-24.04, flavor: m1.small, network: private, address: 10.0.0.50, host: compute-2, status: ACTIVE }
+  floating_ips:
+    - { address: 203.0.113.50, network: public, server: shop }
+
+objectives:
+  - id: gone
+    text: "`old-shop` no longer runs on `compute-1`."
+    check: { resource: host, name: compute-1, not: { guests: old-shop } }
+    hints:
+      - "Nova works on it, or believes so: `openstack server show old-shop -c status -c OS-EXT-STS:task_state`. `deleting` says that it sent the order. Who must obey? As the administrator, `openstack server list --all-projects --long -c Name -c Host`."
+      - "The `nova-compute` of its host removes the VM. How is it? `openstack compute service list`"
+      - "Do not delete it again now. When a service is `down`, Nova only erases the VM from its own books, and it goes on running on the host. See for yourself: `ssh compute-1 docker exec nova_libvirt virsh list`."
+      - "Repair `nova-compute` first. When it starts, it takes up the deletes that it did not finish. `ssh compute-1`, then `docker ps -a`."
+
+  - id: service
+    text: "Nova sees `compute-1` as `up`."
+    check: { resource: host, name: compute-1, where: { service: up } }
+    hints:
+      - "On `compute-1`, `docker ps -a` says if `nova_compute` is stopped, or runs without being healthy. `tail /var/log/kolla/nova/nova-compute.log` says what it wrote last."
+      - "A stopped service is started: `systemctl start kolla-nova_compute-container.service`. A service that runs but reaches nobody is restarted: `systemctl restart`, and the same name."
+
+  - id: shop
+    text: "`shop`, on the same host, never stops."
+    keep: true
+    check: { resource: server, name: shop, where: { status: ACTIVE, interrupted: false, reachable: icmp } }
+    hints: []
+
+causes:
+  - id: stopped
+    label: "`nova-compute` was stopped just before the delete"
+    changes:
+      hosts:
+        - { name: compute-1, fault: agent-stopped }
+    explain: |
+      1. The task of `old-shop` was `deleting`: Nova had sent the order to `compute-1`, and waited.
+      2. `openstack compute service list` showed `compute-1` as `down`. On the host, `nova_compute` was `Exited (0)`.
+      3. It had stopped less than a minute before the delete. Nova still believed it alive, and sent it the order.
+
+      At its start, `nova-compute` read its unfinished work. Its log says `Restarting the deletion now.`
+
+      **The lesson:** an order that waits is not lost. Repair the one who must carry it out.
+    solution:
+      - openstack server show old-shop -c status -c OS-EXT-STS:task_state
+      - source admin-openrc
+      - openstack compute service list
+      - ssh compute-1 docker exec nova_libvirt virsh list
+      - ssh compute-1 docker ps -a --filter name=nova_compute
+      - ssh compute-1 systemctl start kolla-nova_compute-container.service
+      - sleep 15
+      - ssh compute-1 tail -n 3 /var/log/kolla/nova/nova-compute.log
+      - openstack server list --all-projects --long -c Name -c Status -c Host
+      - ssh compute-1 docker exec nova_libvirt virsh list --all
+
+  - id: cut-off
+    label: "`nova-compute` ran, but it had lost RabbitMQ"
+    changes:
+      hosts:
+        - { name: compute-1, fault: agent-cut-off }
+    explain: |
+      1. The task of `old-shop` was `deleting`: Nova had sent the order to `compute-1`, and waited.
+      2. `openstack compute service list` showed `compute-1` as `down`, yet its container was `Up`, and `(unhealthy)`.
+      3. Its log ended with `AMQP server … is unreachable`. Orders travel through RabbitMQ: this one never arrived.
+
+      At its restart, `nova-compute` opened a new connection and read its unfinished work. Its log says
+      `Restarting the deletion now.`
+
+      **The lesson:** an order that waits is not lost. Repair the one who must carry it out.
+    solution:
+      - openstack server show old-shop -c status -c OS-EXT-STS:task_state
+      - source admin-openrc
+      - openstack compute service list
+      - ssh compute-1 docker ps --filter name=nova_compute
+      - ssh compute-1 tail -n 5 /var/log/kolla/nova/nova-compute.log
+      - ssh compute-1 systemctl restart kolla-nova_compute-container.service
+      - sleep 15
+      - ssh compute-1 tail -n 3 /var/log/kolla/nova/nova-compute.log
+      - openstack server list --all-projects --long -c Name -c Status -c Host
+      - ssh compute-1 docker exec nova_libvirt virsh list --all
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: the VM is deleted again
+    cause: stopped
+    commands:
+      - openstack server delete old-shop
+      - sleep 15
+    open: [gone, service]
+  - name: a service that already runs is started
+    cause: cut-off
+    commands:
+      - ssh compute-1 systemctl start kolla-nova_compute-container.service
+      - sleep 15
+    open: [gone, service]
+  - name: the whole host is restarted
+    cause: stopped
+    commands:
+      - ssh compute-1 reboot
+      - sleep 70
+    open: [shop]
+
+learn_more:
+  - { title: "Instance stuck in deleting", url: "https://academy.ozarland.com/runbooks/lifecycle/instance-stuck-in-deleting/" }
+  - { title: "nova-compute is down, but its instances are still running", url: "https://academy.ozarland.com/runbooks/recovery/nova-compute-down-instances-still-running/" }

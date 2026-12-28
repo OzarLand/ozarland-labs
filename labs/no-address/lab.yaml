@@ -1,7 +1,7 @@
 # A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
 format: 1
 version: 1
-order: 10
+order: 12
 title: New VMs get no address
 summary: A new VM is ACTIVE, and nobody can reach it. The old ones work. Find who should have given it its address.
 level: advanced

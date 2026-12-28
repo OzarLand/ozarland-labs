@@ -1,7 +1,7 @@
 # The free cloud: a lab without objectives. Its shape is described in schemas/lab.schema.json.
 format: 1
 version: 1
-order: 16
+order: 18
 title: Playground
 summary: A small cloud with nothing to prove. Try a command before you use it for real, and start over when you like.
 level: playground

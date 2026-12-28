@@ -16,8 +16,10 @@ messages read in the code of OpenStack 2026.1. It has not been compared with a r
 | [A VM that nobody can reach](labs/unreachable-vm/) | Follow the packet; the page hides one of three faults |
 | [No valid host was found](labs/no-valid-host/) | As the administrator; one of three faults again |
 | [A compute host is down](labs/compute-down/) | On the host itself: containers, services, logs. One of three faults, and one of them needs an evacuation |
+| [Every VM of one host is silent](labs/silent-host/) | Nova finds the host well. Do its VMs run, and who carries their packets? One of two faults |
 | [Empty a host before its maintenance](labs/drain-host/) | Live migration, cold migration, a restart, and back in service. One of three situations |
 | [Restart two services, and cut nobody](labs/restart-services/) | Read what a service carries before you restart it. One of two situations |
+| [A VM that will not go away](labs/stuck-delete/) | A delete that never ends, and why asking again is a trap. One of two faults |
 | [New VMs get no address](labs/no-address/) | From the console of a VM to the DHCP agent, on the network host. One of three faults |
 | [A new VM refuses your key](labs/refused-key/) | From `Permission denied` to the metadata service, on the network host. One of two faults |
 | [A VM that cannot reach the Internet](labs/no-internet/) | Inside the VM: test the way out link by link. One of three faults |
@@ -66,8 +68,8 @@ page ── terminal ── simulated bash ──┐
   without snapshots or images. In Placement, only the allocations
   can be changed. There are no load balancers, no Heat, no dashboard.
 - On a host, the main agent lives (`nova-compute`, `neutron-dhcp-agent` or `cinder-volume`): its container, its unit,
-  its log, its place in the journal. `nova_libvirt`, the Open vSwitch agent of a compute host and the metadata agent can be
-  restarted, without a log. The other containers are listed, and refuse any order. The layout is the one of Kolla-Ansible 22.2.0 with Docker on Ubuntu; the
+  its log, its place in the journal. `nova_libvirt`, Open vSwitch and its agent on a compute host, and the metadata
+  agent can be restarted, without a log. The other containers are listed, and refuse any order. The layout is the one of Kolla-Ansible 22.2.0 with Docker on Ubuntu; the
   exact text of `docker`, `systemctl` and `virsh` is rebuilt by hand and has not been compared with a real host.
 - Networks are IPv4 only. A router has no static routes, and a VM plugs into a network, not into a port made before.
 - On a line with several commands, the errors are shown after the results.

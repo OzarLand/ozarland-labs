@@ -23,7 +23,7 @@ export type HostAction =
   | 'reboot';
 
 /** The fault a lab puts on a host. */
-export type HostFault = 'agent-stopped' | 'agent-cut-off' | 'agent-restarted' | 'no-power' | 'metadata-stopped';
+export type HostFault = 'agent-stopped' | 'agent-cut-off' | 'agent-restarted' | 'no-power' | 'metadata-stopped' | 'switch-stopped' | 'rebooted';
 
 /** The agent of a host that a lab can break, and where it writes. */
 const AGENTS = {
@@ -45,9 +45,11 @@ const AGENTS = {
 } as const;
 export const LIBVIRT = 'nova_libvirt';
 export const OVS_AGENT = 'neutron_openvswitch_agent';
+/** `ovs-vswitchd`, which carries the packets of the VMs. */
+export const OVS_SWITCH = 'openvswitch_vswitchd';
 export const METADATA_AGENT = 'neutron_metadata_agent';
 /** The other containers that a lab can restart. */
-const HELPERS: Record<Host['role'], string[]> = { compute: [LIBVIRT, OVS_AGENT], network: [METADATA_AGENT], storage: [] };
+const HELPERS: Record<Host['role'], string[]> = { compute: [LIBVIRT, OVS_AGENT, OVS_SWITCH], network: [METADATA_AGENT], storage: [] };
 export const agentOf = (host: Host) => AGENTS[host.role];
 export const unitOf = (container: string) => `kolla-${container}-container.service`;
 const unitOfAgent = (host: Host) => unitOf(agentOf(host).container);
@@ -58,7 +60,7 @@ const MINUTE = 60 * SECOND;
  * seconds: Kolla-Ansible gives it 60 seconds (`docker_graceful_timeout`), and it uses them.
  */
 export const stopTime = (container: string) => (container === OVS_AGENT ? 60 * SECOND : SECOND);
-/** From the erased flows to the new ones. */
+/** From the erased flows, or an empty switch, to the new ones. */
 const REWIRE = 10 * SECOND;
 const DAY = 24 * 60 * MINUTE;
 /** `service_down_time`, in Nova: silent for longer, a service is `down`. */
@@ -69,8 +71,8 @@ const AGENT_START = 5 * SECOND;
 const BOOT = 45 * SECOND;
 /** `RestartSec` of the units of Kolla-Ansible: (client_timeout 120 // restart_retries 10) - 1. */
 const UNIT_RESTART = 11 * SECOND;
-/** `running_deleted_instance_poll_interval`, in Nova. */
-const REAP_DELETED = 30 * MINUTE;
+/** The first round that looks for deleted VMs, after a start: 54 seconds on the lab of the Academy. */
+const REAP_DELETED = 54 * SECOND;
 
 // ---------------------------------------------------------------- questions
 
@@ -101,8 +103,11 @@ export const helperRuns = ({ started_at, stops_at }: Helper, now: number) =>
   (stops_at !== null && now < stops_at) || (started_at !== null && started_at <= now);
 
 /** The network of the VMs of this host works: Open vSwitch has their flows. */
-export const wired = (state: CloudState, server: Server, now: number) =>
-  (state.hosts.find((h) => h.name === server.host)?.flows_back_at ?? 0) <= now;
+export function wired(state: CloudState, server: Server, now: number): boolean {
+  const host = state.hosts.find((h) => h.name === server.host);
+  const carrier = host?.helpers[OVS_SWITCH];
+  return !host || (host.flows_back_at <= now && (!carrier || helperRuns(carrier, now)));
+}
 
 export const lastReport = (host: Host, now: number) => (agentReady(host, now) ? now : host.agent.last_report);
 
@@ -125,7 +130,10 @@ export function dueAt(state: CloudState, server: Server): number {
   // The scheduler works on the control plane.
   if (!host || task.step === 'schedule') return task.next_at;
   // Nova asks libvirt, and waits for the Open vSwitch agent to plug a VM that starts.
-  const needed = task.name === 'delete' || task.name === 'stop' ? [LIBVIRT] : [LIBVIRT, OVS_AGENT];
+  const plugs = task.name !== 'delete' && task.name !== 'stop';
+  // A soft reboot leaves the VM plugged.
+  const soft = task.name === 'reboot' && !task.hard;
+  const needed = [LIBVIRT, ...(plugs ? [OVS_AGENT] : []), ...(plugs && !soft ? [OVS_SWITCH] : [])];
   const from = Math.max(task.next_at, readyAt(host) ?? Infinity, ...(host.role === 'compute' ? needed.map((n) => helperReadyAt(host, n)) : []));
   return task.deadline === undefined ? from : Math.max(from, Math.min(storageReadyAt(state), task.deadline));
 }
@@ -261,6 +269,11 @@ export function prepareHost(state: CloudState, host: Host, now: number, fault?: 
     }
     case 'metadata-stopped':
       return operateHelper(host, METADATA_AGENT, 'unit-stop', since);
+    case 'switch-stopped':
+      return operateHelper(host, OVS_SWITCH, 'unit-stop', since);
+    case 'rebooted':
+      cutPower(state, host, since);
+      return powerOn(host, since);
     case 'no-power':
       cutPower(state, host, since);
       host.power = 'broken';
@@ -313,6 +326,8 @@ function operateHelper(host: Host, name: string, action: HostAction, now: number
   Object.assign(helper, { started_at: end, stops_at: runs ? end : null, before: runs ? started_at : null, restarted: true });
   systemd(helper, end, `Started ${describe(unitOf(name))}.`);
   if (name === OVS_AGENT && host.drops_flows) helper.drops_at = end;
+  // The Open vSwitch agent sees that the switch is new, and writes the flows again.
+  if (name === OVS_SWITCH) host.flows_back_at = end + REWIRE;
 }
 
 /** `container`: which one, when it is not the main agent of the host. */
@@ -320,7 +335,10 @@ export function operate(cloud: Cloud, name: string, action: HostAction, containe
   cloud.settle();
   const now = cloud.now();
   const host = cloud.state.hosts.find((h) => h.name === name)!;
-  if (container && container !== agentOf(host).container) return operateHelper(host, container, action, now);
+  if (container && container !== agentOf(host).container) {
+    if (container === OVS_SWITCH && action !== 'unit-start' && helperRuns(host.helpers[container]!, now)) cutNetwork(cloud.state, host);
+    return operateHelper(host, container, action, now);
+  }
   const { agent } = host;
   const runs = agentRuns(host, now);
   switch (action) {
@@ -363,21 +381,29 @@ export function operate(cloud: Cloud, name: string, action: HostAction, containe
     case 'power-on':
       if (action === 'reboot' && host.power === 'on') cutPower(cloud.state, host, now);
       if (host.power !== 'off') return;
-      host.power = 'on';
-      host.booted_at = now + BOOT;
-      host.off_since ??= now;
-      agent.unit_active = true;
-      for (const [name, helper] of Object.entries(host.helpers)) {
-        Object.assign(helper, { started_at: host.booted_at, restarted: true });
-        systemd(helper, host.booted_at, `Started ${describe(unitOf(name))}.`);
-      }
-      writeStart(host, host.booted_at);
-      return startAgent(host, host.booted_at);
+      return powerOn(host, now);
   }
 }
 
+function powerOn(host: Host, now: number): void {
+  host.power = 'on';
+  host.booted_at = now + BOOT;
+  host.off_since ??= now;
+  host.agent.unit_active = true;
+  for (const [name, helper] of Object.entries(host.helpers)) {
+    Object.assign(helper, { started_at: host.booted_at, restarted: true });
+    systemd(helper, host.booted_at, `Started ${describe(unitOf(name))}.`);
+  }
+  writeStart(host, host.booted_at);
+  startAgent(host, host.booted_at);
+}
+
+const cutNetwork = (state: CloudState, host: Host) => {
+  for (const s of state.servers) if (s.host === host.name && isRunning(state, s)) s.interrupted = true;
+};
+
 /** An agent that comes back looks at the VMs of its host and puts them in agreement with Nova. */
-export function settleHosts(cloud: Cloud): void {
+export function settleHosts(cloud: Pick<Cloud, 'state' | 'now'>): void {
   const now = cloud.now();
   for (const host of cloud.state.hosts) {
     const switching = host.helpers[OVS_AGENT];
@@ -385,7 +411,7 @@ export function settleHosts(cloud: Cloud): void {
       // `drop_flows_on_start`: no VM of this host has a network until its flows are written again.
       host.flows_back_at = switching.drops_at + REWIRE;
       delete switching.drops_at;
-      for (const s of cloud.state.servers) if (s.host === host.name && isRunning(cloud.state, s)) s.interrupted = true;
+      cutNetwork(cloud.state, host);
     }
     const ready = readyAt(host);
     if (ready === null || ready > now) continue;
@@ -403,17 +429,30 @@ export function settleHosts(cloud: Cloud): void {
       }
       for (const server of cloud.state.servers) {
         if (!host.cut_off_vms.includes(server.id) || server.host !== host.name || server.vm_state !== 'active') continue;
-        const text = 
+        const text =
           'Instance shutdown by itself. Calling the stop API. Current vm_state: active, current task_state: None, ' +
           'original DB power_state: 1, current VM power_state: 4';
         writeLog(host, ready, 'WARNING', 'nova.compute.manager', `[instance: ${server.id}] ${text}`, periodic(host, 'sync'));
         server.vm_state = 'stopped';
         server.updated_at = ready;
+        const request_id = `req-${stableId(`${server.id} shutdown ${ready}`)}`;
+        server.actions.push({ request_id, action: 'stop', start_time: ready, updated_at: ready, message: null });
         for (const port of cloud.state.ports) if (port.device_id === server.id) port.status = 'DOWN';
       }
       host.cut_off_vms = [];
+      for (const server of cloud.state.servers) {
+        if (server.host !== host.name || server.task?.name !== 'delete' || server.task.started_at >= ready) continue;
+        const text = 'Service started deleting the instance during the previous run, but did not finish. Restarting the deletion now.';
+        writeLog(host, ready, 'INFO', 'nova.compute.manager', `[instance: ${server.id}] ${text}`, periodic(host, 'init'));
+      }
     }
-    if (ready + REAP_DELETED <= now) host.leftovers = host.leftovers.filter((l) => l.reason !== 'deleted');
+    const round = ready + REAP_DELETED;
+    if (round > now) continue;
+    for (const { id } of host.leftovers.filter((l) => l.reason === 'deleted')) {
+      const text = `Destroying instance with name label '${instanceName(id)}' which is marked as DELETED but still present on host.`;
+      writeLog(host, round, 'INFO', 'nova.compute.manager', `[instance: ${id}] ${text}`, periodic(host, 'reap'));
+    }
+    host.leftovers = host.leftovers.filter((l) => l.reason !== 'deleted');
   }
 }
 
