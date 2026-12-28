@@ -22,8 +22,8 @@ ssh compute-1 cat /etc/kolla/nova-compute/nova.conf
 
 Nobody wrote that last file by hand. Kolla-Ansible made it, and it makes it again at each run. So you do not change it there:
 you write **a small file that holds only your setting**, and Kolla-Ansible adds it to its own. **The name of this
-file decides which services get the setting**, and each service that gets it restarts. There is no editor in this terminal:
-`echo` with `>` writes the first line of a file, and `>>` adds the next ones.
+file decides which services get the setting**, and each service that gets it restarts. Write it with `nano` and the name of the
+file, or with `echo`: `>` writes the first line, and `>>` adds the next ones.
 
 Then two commands. The first one writes the files on the hosts and restarts nothing. The second one also restarts what must
 restart:

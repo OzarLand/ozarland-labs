@@ -1,10 +1,10 @@
 /** What Tab proposes: a program, then the next word of its commands. */
 
-const LOCAL = ['cat', 'clear', 'echo', 'grep', 'help', 'history', 'ls', 'mkdir', 'nc', 'ping', 'sleep', 'source', 'ssh'];
+const LOCAL = ['cat', 'cd', 'clear', 'cp', 'echo', 'grep', 'help', 'history', 'ls', 'mkdir', 'nano', 'nc', 'ping', 'sleep', 'source', 'ssh'];
 /** In a VM. */
 const GUEST = ['cat', 'clear', 'curl', 'exit', 'getent', 'grep', 'history', 'ip', 'ls', 'nc', 'ping', 'resolvectl', 'ssh'];
 /** On a compute host. */
-const REMOTE = ['cat', 'clear', 'docker', 'exit', 'grep', 'history', 'journalctl', 'ls', 'reboot', 'systemctl', 'tail', 'uptime'];
+const REMOTE = ['cat', 'clear', 'docker', 'exit', 'free', 'grep', 'history', 'ip', 'journalctl', 'ls', 'lsblk', 'reboot', 'systemctl', 'tail', 'uptime'];
 
 /** `commands`: those of each program of the learner's computer that has some. */
 export function complete(before: string, commands: Record<string, string[]>, user = ''): { word: string; candidates: string[] } {

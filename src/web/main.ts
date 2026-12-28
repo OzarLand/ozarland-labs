@@ -31,6 +31,8 @@ interface PageData {
   /** For a lab where this computer is the deploy host. */
   kolla?: KollaStart;
   urls: { worker: string; runtime: string; service: string };
+  /** What the page starts, for the messages of the start. */
+  program: string;
   /** Size of the files the worker reads, once unpacked by the browser. */
   download: number;
 }
@@ -62,7 +64,7 @@ const save = () => saveProgress(lab.id, lab.version, progress);
 /** When the exercise is to find something out, the drawing would give the answer away. */
 const isEnquiry = lab.causes.length > 0 || lab.objectives.some((o) => o.question);
 const announce = find('#announce');
-const openNow = (state: CloudState) => openObjectives(viewOf(state), lab.objectives, progress.answers);
+const openNow = (state: CloudState) => openObjectives(viewOf(state, progress.files), lab.objectives, progress.answers);
 let open = openNow(progress.state);
 
 /** The answers to a question. A wrong one says why, and leaves the others open. */
@@ -157,8 +159,8 @@ function showState(state: CloudState): void {
     drawObjectives();
   }
   if (isEnquiry && !progress.finished) {
-    find('#map').replaceChildren(make('p', 'empty', 'The drawing of this cloud appears when you have finished. Until then, ask with commands.'));
-  } else drawMap(find('#map'), viewOf(state));
+    find('#map').replaceChildren(make('p', 'empty', 'The drawing appears when you have finished. Until then, ask with commands.'));
+  } else drawMap(find('#map'), viewOf(state, progress.files));
 }
 
 // ---------------------------------------------------------------- terminal
@@ -202,6 +204,40 @@ const engine = new Engine({ worker: absolute(lab.urls.worker), runtime: absolute
 let ahead: string[] = [];
 let running: { since: number; abort: AbortController } | null = null;
 
+/** The editor of the page. It gives nothing back when the learner leaves without saving. */
+function editText(path: string, text: string, line: number): Promise<string | undefined> {
+  const panel = find<HTMLFormElement>('#editor');
+  const area = find<HTMLTextAreaElement>('#editor-text');
+  find('#editor-path').textContent = path;
+  area.value = text;
+  panel.hidden = false;
+  area.focus();
+  const above = text.split('\n').slice(0, line - 1);
+  const at = above.reduce((sum, l) => sum + l.length + 1, 0);
+  area.setSelectionRange(at, at);
+  // The lines do not wrap: all have the same height.
+  area.scrollTop = Math.max(0, above.length - 2) * parseFloat(getComputedStyle(area).lineHeight);
+  return new Promise((resolve) => {
+    const close = (result?: string) => {
+      panel.hidden = true;
+      terminal.focus();
+      resolve(result);
+    };
+    // As on a real system, a text ends with the end of a line.
+    const save = () => close(area.value && !area.value.endsWith('\n') ? `${area.value}\n` : area.value);
+    panel.onsubmit = (event) => {
+      event.preventDefault();
+      save();
+    };
+    find('#editor-close').onclick = () => close();
+    area.onkeydown = (event) => {
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 's') return;
+      event.preventDefault();
+      save();
+    };
+  });
+}
+
 function newShell(): Shell {
   const host = {
     runClient: (request: Parameters<Engine['run']>[0]) => engine.run(request),
@@ -209,6 +245,7 @@ function newShell(): Shell {
     operate: (name: string, action: HostAction, container?: string) => engine.operate(name, action, container),
     edit: (name: string, files: Record<string, string>) => engine.edit(name, files),
     state: () => engine.state,
+    editText,
   };
   return new Shell(host, openrc(new Cloud(engine.state)), progress.files);
 }
@@ -228,9 +265,10 @@ function prompt(): void {
   // The administrator can break more: the prompt says so.
   const who = shell.account === 'admin' ? '\x1b[31madmin\x1b[0m ' : '';
   const there = shell.machine;
+  const venv = shell.venv && `(${shell.venv}) `;
   if (there?.user === 'root') editor.start(`\x1b[31mroot@${there.name}\x1b[0m:\x1b[33m${shell.place}\x1b[0m# `);
   else if (there) editor.start(`\x1b[32m${there.user}@${there.name}\x1b[0m:\x1b[33m${shell.place}\x1b[0m$ `);
-  else editor.start(`${who}\x1b[33m${shell.place}\x1b[0m $ `);
+  else editor.start(`${venv}${who}\x1b[33m${shell.place}\x1b[0m $ `);
   // One of these keys may send a line: the rest then waits for the next prompt.
   while (ahead.length && !running) editor.feed(ahead.shift()!);
 }
@@ -252,6 +290,8 @@ async function execute(line: string): Promise<void> {
       if (!abort.signal.aborted) terminal.write(`This terminal could not run the line: ${String(error)}\n`);
     }
     progress.files = await shell.files();
+    // An objective may be about a file.
+    showState(engine.state);
     running = null;
   }
   save();
@@ -303,7 +343,7 @@ const status = find('#start-status');
 
 function showDownload(loaded: number): void {
   bar.value = Math.min(1, loaded / lab.download);
-  status.textContent = bar.value < 0.99 ? `Loading the client… ${Math.round(bar.value * 100)} %` : 'Starting the client…';
+  status.textContent = bar.value < 0.99 ? `Loading ${lab.program}… ${Math.round(bar.value * 100)} %` : `Starting ${lab.program}…`;
 }
 
 async function begin(): Promise<void> {
@@ -315,7 +355,7 @@ async function begin(): Promise<void> {
   try {
     await engine.start();
   } catch (error) {
-    status.textContent = `The client did not start. ${String(error)}`;
+    status.textContent = `It did not start. ${String(error)}`;
     startButton.textContent = 'Reload the page';
     startButton.onclick = () => location.reload();
     startButton.hidden = false;
@@ -335,7 +375,11 @@ async function begin(): Promise<void> {
   };
   // What is already on its way to the screen goes first.
   new ResizeObserver(() => terminal.write('', resize)).observe(find('#terminal'));
-  const title = `openstack client, connected to a simulated cloud (release ${lab.cloud.release}).`;
+  const names = [...(lab.cloud.control_hosts ?? []), ...lab.cloud.hosts].map((h) => h.name);
+  const title =
+    lab.cloud.deploy_host?.servers === 'empty'
+      ? `The deploy host. ${names.length} simulated servers answer to ssh: ${names.join(', ')}.`
+      : `openstack client, connected to a simulated cloud (release ${lab.cloud.release}).`;
   terminal.write(`${title}\nTab completes a command, the up arrow brings back the last one.\n\n`);
   prompt();
   terminal.focus();

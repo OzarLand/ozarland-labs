@@ -1,0 +1,76 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 21
+title: Three empty servers
+summary: Jo gives you three servers and one request. Before you install anything, look at what you have.
+level: beginner
+minutes: 10
+releases: ["2026.1"]
+cloud: three-servers
+changes:
+  deploy_host: { kolla_ansible: none }
+
+objectives:
+  - id: memory
+    text: Which server has the most memory?
+    question:
+      shown_by: ssh compute-2 free -h
+      shows: "31Gi"
+      choices:
+        - { text: control-1, why: "`free -h` says about 15 GB there. Another server has more." }
+        - { text: compute-1, why: "`free -h` says about 15 GB there. Another server has more." }
+        - { text: compute-2, correct: true, why: "About 31 GB: twice the others. The memory of a compute host is what its VMs share, so `compute-2` will take more VMs. The system shows a little less than what Jo bought: it keeps some for itself." }
+    hints:
+      - "Log in with `ssh control-1`, then ask with `free -h`. `exit` brings you back."
+      - "You can also ask without logging in: `ssh compute-2 free -h`. Read the column `total`."
+
+  - id: disk
+    text: "How big is the disk of `compute-1`?"
+    question:
+      shown_by: ssh compute-1 lsblk
+      shows: "sda 8:0 0 500G 0 disk"
+      choices:
+        - { text: 1 GB, why: "That is `sda2`, a small part of the disk, used to start the machine. Read the line whose type is `disk`." }
+        - { text: 500 GB, correct: true, why: "`sda` is the disk, and `sda1` and `sda2` are its two parts. There is no second disk. The disks of the VMs will share this one with the system." }
+        - { text: 1000 GB, why: "That is the disk of `compute-2`." }
+    hints:
+      - "`lsblk` lists the disks of a machine."
+
+  - id: interface
+    text: "Each server has two network cards. Which one is free: plugged in, but without an address?"
+    question:
+      shown_by: ssh control-1 ip -br a
+      shows: "ens4 UP"
+      choices:
+        - { text: lo, why: "`lo` is not a card. It is how the machine talks to itself." }
+        - { text: ens3, why: "`ens3` has an address, 192.0.2.something. It is the one that you use now to reach the server." }
+        - { text: ens4, correct: true, why: "`ens4` is `UP`, so its cable is plugged in, and no address follows. That is what Jo wrote: this card is kept for the traffic of the VMs with the outside. Remember both names, you need them in lab 4." }
+    hints:
+      - "`ip a` shows the network interfaces of a machine: that is the name of the cards. `ip -br a` says the same in one line for each."
+
+  - id: docker
+    text: "OpenStack will run in containers: each service in its own box, with all that it needs inside. Docker is the program that runs these boxes. Is Docker on `control-1`?"
+    question:
+      shown_by: ssh control-1 "which docker || echo no docker"
+      shows: "no docker"
+      choices:
+        - { text: "Yes, and it runs no container", why: "Try `ssh control-1 docker ps`. It is not Docker that answers: it is the shell, and it does not know this word." }
+        - { text: "No, it is not installed", correct: true, why: "`docker: command not found`. You will not install it by hand on each server: Kolla-Ansible does it for you, in lab 5." }
+    hints:
+      - "Ask it to list its containers: `ssh control-1 docker ps`. Read who answers."
+
+  - id: roles
+    text: "Read Jo's request again. Which servers will run the VMs of the island?"
+    question:
+      shown_by: cat request.txt
+      shows: "compute-1 and compute-2 run the VMs"
+      choices:
+        - { text: control-1, why: "`control-1` is the head of the cloud: it answers the commands and keeps the databases." }
+        - { text: compute-1 and compute-2, correct: true, why: "They are the *compute hosts*. `control-1` is the *control host*: it answers the commands and keeps the databases. A VM that takes too much memory cannot hurt it, because no VM runs there." }
+        - { text: All three, why: "It is possible on a very small cloud. But here a greedy VM could then slow down the databases, and the whole cloud with them. Jo wants them apart." }
+    hints:
+      - "`cat request.txt`"
+
+learn_more:
+  - { title: "What Kolla-Ansible expects from the servers", url: "https://docs.openstack.org/kolla-ansible/2026.1/user/quickstart.html" }

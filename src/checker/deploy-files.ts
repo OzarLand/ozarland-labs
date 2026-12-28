@@ -1,0 +1,107 @@
+/** Reads the files of the deploy host, as Kolla-Ansible will: its inventory, its settings, its passwords. */
+import { parse } from 'yaml';
+import { ETC } from '../engine/deployed.ts';
+import { hostAddress } from '../engine/hosts.ts';
+import type { CloudState } from '../engine/types.ts';
+
+export type Files = Record<string, string>;
+
+export interface DeployView {
+  /** The checks name each thing by its name; there is one deploy host. */
+  name: 'deploy';
+  /** A virtual environment has `kolla-ansible`. */
+  installed: boolean;
+  /** `kolla-ansible install-deps` ran. */
+  collections: boolean;
+  /** The file is in its place. */
+  globals: boolean;
+  passwords: boolean;
+  inventory: boolean;
+  /** The hosts of each group that a new inventory must fill, in alphabetical order. */
+  control: string;
+  network: string;
+  compute: string;
+  monitoring: string;
+  storage: string;
+  /** Hosts of the inventory that do not exist. */
+  strangers: number;
+  /** `globals.yml` with the default values of Kolla-Ansible. */
+  base_distro: string;
+  network_interface: string;
+  external_interface: string;
+  /** The internal address: is it in the network of the servers, and free? */
+  internal_address: 'missing' | 'outside' | 'taken' | 'free';
+  /** Passwords that `prechecks` refuses because they are empty. */
+  empty_passwords: number;
+}
+
+export const INVENTORY = 'multinode';
+const GROUPS = ['control', 'network', 'compute', 'monitoring', 'storage'] as const;
+
+/** `compute-[1:3]` stands for three hosts. */
+function names(entry: string): string[] {
+  const [, before, from, to, after] = /^(.*)\[(\d+):(\d+)\](.*)$/.exec(entry) ?? [];
+  if (from === undefined) return [entry];
+  const count = Math.min(100, Number(to) - Number(from) + 1);
+  return Array.from({ length: Math.max(0, count) }, (_, i) => `${before}${String(Number(from) + i).padStart(from.length, '0')}${after}`);
+}
+
+/** The hosts written in each group of an inventory. The groups made of other groups are left out. */
+export function groupsOf(inventory: string): Record<string, string[]> {
+  const groups: Record<string, string[]> = {};
+  let here: string[] | undefined;
+  for (const line of inventory.split('\n').map((l) => l.replace(/\s+[#;].*$/, '').trim())) {
+    if (!line || /^[#;]/.test(line)) continue;
+    const title = /^\[(.+)\]$/.exec(line)?.[1];
+    if (title) here = title.includes(':') ? undefined : (groups[title] ??= []);
+    else here?.push(...names(line.split(/\s+/)[0]!));
+  }
+  return groups;
+}
+
+function settings(text: string): Record<string, unknown> {
+  try {
+    // Ansible keeps the last one of two lines with the same name.
+    const read: unknown = parse(text, { uniqueKeys: false });
+    return read && typeof read === 'object' ? (read as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+/** The address of the gateway, and those of the services outside the cloud, in the network of the servers. */
+const TAKEN = ['192.0.2.0', '192.0.2.1', '192.0.2.53', '192.0.2.255'];
+
+function internalAddress(state: CloudState, value: unknown): DeployView['internal_address'] {
+  if (typeof value !== 'string' || !value) return 'missing';
+  const last = /^192\.0\.2\.(\d{1,3})$/.exec(value)?.[1];
+  if (last === undefined || Number(last) > 255) return 'outside';
+  return TAKEN.includes(value) || state.hosts.some((h) => hostAddress(state, h) === value) ? 'taken' : 'free';
+}
+
+export function deployView(state: CloudState, files: Files, home = '/home/learner'): DeployView {
+  const paths = Object.keys(files);
+  const inventory = files[`${home}/${INVENTORY}`];
+  const groups = groupsOf(inventory ?? '');
+  const members = (group: string) => [...new Set(groups[group] ?? [])].sort();
+  const given = settings(files[`${ETC}/globals.yml`] ?? '');
+  const value = (name: string, usual: string) => String(given[name] ?? usual);
+  const known = [...state.hosts.map((h) => h.name), 'localhost'];
+  return {
+    name: 'deploy',
+    installed: paths.some((p) => p.endsWith('/bin/kolla-ansible')),
+    collections: paths.some((p) => p.includes('/ansible_collections/openstack/kolla/')),
+    globals: `${ETC}/globals.yml` in files,
+    passwords: `${ETC}/passwords.yml` in files,
+    inventory: inventory !== undefined,
+    ...(Object.fromEntries(GROUPS.map((g) => [g, members(g).join(' ')])) as Record<(typeof GROUPS)[number], string>),
+    strangers: new Set(Object.values(groups).flat().filter((h) => !known.includes(h))).size,
+    // The default values are those of `ansible/group_vars/all` in Kolla-Ansible 22.2.0.
+    base_distro: value('kolla_base_distro', 'rocky'),
+    network_interface: value('network_interface', 'eth0'),
+    external_interface: value('neutron_external_interface', 'eth1'),
+    internal_address: internalAddress(state, given.kolla_internal_vip_address),
+    // The same search as the task "Checking empty passwords" of the role prechecks.
+    empty_passwords: (files[`${ETC}/passwords.yml`] ?? '').split('\n').filter((l) => /^[^#].*:\s*$/.test(l) && !l.includes('ssh_key')).length,
+  };
+}

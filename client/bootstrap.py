@@ -118,6 +118,7 @@ def _write_files(folders, wanted):
         target = pathlib.Path(path)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text)
+        target.chmod(0o644)
 
 
 def _forget_connections():

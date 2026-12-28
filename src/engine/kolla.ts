@@ -37,15 +37,17 @@ const COMMANDS = ['genconfig', 'reconfigure', 'deploy'];
 const VALUED = ['-t', '--tags', '-i', '--inventory', '-l', '--limit', '-e', '--extra', '--skip-tags', '--configdir', '--passwords', '--vault-id', '--vault-password-file'];
 
 /** Why this lab cannot run a command of `kolla-ansible`, said before it starts. */
-export function refuse(args: string[]): string | undefined {
+export function refuse(args: string[], bare = false): string | undefined {
+  if (bare && !args.length) return 'Give a command, such as: kolla-ansible install-deps';
   if (!args.length) return `Give a command. This lab runs ${COMMANDS.join(', ')}. For example: kolla-ansible reconfigure -i multinode -t nova`;
-  if (args.some((a) => ['-h', '--help', '--version'].includes(a)) || args[0] === 'help') return undefined;
+  if (args.some((a) => ['-h', '--help', '--version'].includes(a)) || ['help', 'install-deps'].includes(args[0]!)) return undefined;
   const values = (...names: string[]) =>
     args.flatMap((a, i) => {
       const [name, value] = a.split(/=(.*)/s);
       return names.includes(name!) ? [value ?? args[i + 1] ?? ''] : [];
     });
   const command = args.find((a, i) => !a.startsWith('-') && !VALUED.includes(args[i - 1] ?? ''));
+  if (bare && command) return `The servers of this lab are still empty, and they stay so. "${command}" comes later in the path.`;
   if (command && !COMMANDS.includes(command)) return `This lab runs ${COMMANDS.join(', ')}. "${command}" is not simulated.`;
   const tags = values('-t', '--tags').flatMap((t) => t.split(','));
   if (!tags.length || tags.some((t) => t !== 'nova' && t !== 'nova-cell')) {
@@ -57,24 +59,25 @@ export function refuse(args: string[]): string | undefined {
 
 // ---------------------------------------------------------------- facts and files
 
-function facts({ cloud, host }: Call): Answer {
+function facts({ cloud, deployment, host }: Call): Answer {
   const address = hostAddress(cloud.state, host);
   const now = new Date(cloud.now());
-  const eth0 = { device: 'eth0', active: true, mtu: 1500, type: 'ether', ipv4: { address, netmask: '255.255.255.0', prefix: '24', network: '192.0.2.0', broadcast: '192.0.2.255' } };
+  const [first, second] = deployment.interfaces;
+  const main = { device: first, active: true, mtu: 1500, type: 'ether', ipv4: { address, netmask: '255.255.255.0', prefix: '24', network: '192.0.2.0', broadcast: '192.0.2.255' } };
   const known = {
     architecture: 'x86_64',
     date_time: { epoch: String(Math.floor(now.getTime() / 1000)), iso8601: now.toISOString().slice(0, 19) + 'Z' },
-    default_ipv4: { interface: 'eth0', address },
+    default_ipv4: { interface: first, address },
     distribution: 'Ubuntu',
     distribution_major_version: '24',
     distribution_release: 'noble',
     distribution_version: '24.04',
     env: {},
-    eth0,
-    eth1: { device: 'eth1', active: true, mtu: 1500, type: 'ether' },
+    [first]: main,
+    [second]: { device: second, active: true, mtu: 1500, type: 'ether' },
     fqdn: host.name,
     hostname: host.name,
-    interfaces: ['eth0', 'eth1'],
+    interfaces: ['lo', first, second],
     memtotal_mb: host.ram,
     nodename: host.name,
     os_family: 'Debian',
@@ -319,6 +322,7 @@ function command(call: Call): Answer {
 
 const MODULES: Record<string, (call: Call) => Answer> = {
   setup: facts,
+  ping: ({ args }) => ({ changed: false, ping: args.data ?? 'pong' }),
   stat,
   file,
   copy,
@@ -339,10 +343,12 @@ export function runModule(cloud: Cloud, name: string, module: string, args: Args
   // The first play also asks the deploy host who it is.
   if (name === 'localhost' && module === 'setup') return { changed: false, ansible_facts: { ansible_hostname: 'deploy', ansible_nodename: 'deploy', ansible_fqdn: 'deploy' } };
   const host = hosts.find((h) => h.name === name);
+  if (name === 'localhost' && module === 'ping') return { changed: false, ping: 'pong' };
   if (!deployment || !host) return { unreachable: true, msg: `Failed to connect to the host via ssh: ssh: Could not resolve hostname ${name}: Name or service not known` };
   if (!isUp(host, cloud.now())) {
     return { unreachable: true, msg: `Failed to connect to the host via ssh: ssh: connect to host ${name} port 22: No route to host` };
   }
+  deployment.hosts[name]!.reached = true;
   const run = Object.hasOwn(MODULES, module) ? MODULES[module]! : undefined;
   const answer = run ? run({ cloud, deployment, host, args, content, dry }) : absent(`The module "${module}"`);
   tidy(deployment);

@@ -1,6 +1,7 @@
 /** The shell of `root` on a host of the cloud, reached with `ssh`. */
 import { defineCommand } from 'just-bash';
 import { agentOf, isUp } from '../engine/hosts.ts';
+import { bareFiles, bareCommands } from './bare-host.ts';
 import { docker, extraFiles, ip, journalctl, logText, restart, systemctl, uptime } from './host-tools.ts';
 import type { Machine } from './host-tools.ts';
 import { ETC } from '../engine/deployed.ts';
@@ -14,24 +15,30 @@ export class HostShell extends RemoteShell {
   private config: Record<string, string> = {};
 
   constructor(name: string, machine: () => Machine, sleep: (seconds: number) => Promise<void>) {
+    const { state } = machine();
+    const bare = state.deployment?.hosts[name]?.bare ?? false;
     const log = agentOf(machine().host).log;
     super(
       {
         name,
         user: 'root',
         home: '/root',
-        files: { [log]: '', ...extraFiles(machine()) },
+        files: bare ? bareFiles : { [log]: '', ...extraFiles(machine()) },
         commands: [
-          defineCommand('docker', (args) => docker(args, machine())),
-          defineCommand('systemctl', (args) => systemctl(args, machine())),
-          defineCommand('journalctl', async (args) => journalctl(args, machine())),
-          defineCommand('ip', async (args) => ip(args, machine())),
+          ...(bare
+            ? bareCommands(machine)
+            : [
+                defineCommand('docker', (args) => docker(args, machine())),
+                defineCommand('systemctl', (args) => systemctl(args, machine())),
+                defineCommand('journalctl', async (args) => journalctl(args, machine())),
+                defineCommand('ip', async (args) => ip(args, machine())),
+              ]),
           defineCommand('uptime', async (args) => uptime(args, machine())),
           defineCommand('reboot', (args) => restart('reboot', args, machine())),
           defineCommand('shutdown', (args) => restart('shutdown', args, machine())),
           defineCommand('poweroff', (args) => restart('poweroff', args, machine())),
         ],
-        elsewhere: ['openstack', 'kolla-ansible', 'ssh', 'ping', 'nc', 'ipmitool', 'virsh', 'dmesg', 'top', 'free', 'ps', 'pgrep', 'ss', 'uname', 'dnf', 'apt'],
+        elsewhere: [...(bare ? ['apt-get', 'systemctl', 'journalctl', 'df', 'lscpu'] : ['free']), 'nano', 'vi', 'vim', 'openstack', 'kolla-ansible', 'ssh', 'ping', 'nc', 'ipmitool', 'virsh', 'dmesg', 'top', 'ps', 'pgrep', 'ss', 'uname', 'dnf', 'apt'],
         advice: 'on a host of the cloud. Go back to your computer with "exit".',
       },
       sleep,
@@ -47,6 +54,7 @@ export class HostShell extends RemoteShell {
 
   protected override async refresh(): Promise<void> {
     const { host, now, state } = this.machine();
+    if (state.deployment?.hosts[host.name]?.bare) return;
     const lines = host.log.filter((l) => l.at <= now);
     // Only what is new, so that the file stays as the learner left it.
     for (const entry of lines.slice(this.written)) await this.bash.fs.appendFile(this.log, `${logText(entry)}\n`);
@@ -60,7 +68,8 @@ export class HostShell extends RemoteShell {
   }
 
   protected override async report(): Promise<void> {
-    if (!this.machine().state.deployment) return;
+    const { state, host } = this.machine();
+    if (!state.deployment || state.deployment.hosts[host.name]!.bare) return;
     // The files of the other services are only there to be read.
     const files = await filesUnder(this.bash.fs, ETC);
     for (const path of Object.keys(extraFiles(this.machine()))) delete files[path];

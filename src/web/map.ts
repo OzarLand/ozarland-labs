@@ -23,7 +23,32 @@ function zone(title: string, detail: string, boxes: HTMLElement[], empty: string
   return section;
 }
 
+/** New servers: what they are, and what the files of the deploy host want to make of them. */
+function drawServers(target: HTMLElement, { host, deploy }: CloudView): void {
+  const [files] = deploy;
+  const ready = files
+    ? [
+        ['kolla-ansible', files.installed],
+        ['its collections', files.collections],
+        ['globals.yml', files.globals],
+        ['passwords.yml', files.passwords],
+        ['the inventory', files.inventory],
+      ].filter(([, there]) => there)
+    : [];
+  const roles = (name: string) =>
+    (['control', 'network', 'compute', 'monitoring', 'storage'] as const).filter((group) => files?.[group].split(' ').includes(name)).join(', ');
+  const box = (name: string, state: string, line: string) =>
+    make('li', 'vm vm-shutoff', make('span', 'vm-name', name), make('span', 'vm-status', state), make('span', 'vm-address', line));
+  const rank = { control: 0, network: 1, storage: 2, compute: 3 } as Record<string, number>;
+  const servers = [...host].sort((a, b) => rank[a.role]! - rank[b.role]!);
+  target.replaceChildren(
+    zone('Deploy host', 'your terminal', ready.map(([name]) => make('li', 'vm vm-active', make('span', 'vm-name', String(name)))), 'Nothing about Kolla-Ansible yet.'),
+    zone('Servers', 'Ubuntu 24.04', servers.map((h) => box(h.name, `${h.ram_mb / 1024} GB`, roles(h.name) || 'no role yet')), ''),
+  );
+}
+
 export function drawMap(target: HTMLElement, view: CloudView): void {
+  if (view.host.some((h) => h.bare)) return drawServers(target, view);
   const zones = view.network.map((network) => {
     const { name } = network;
     if (network.external) {

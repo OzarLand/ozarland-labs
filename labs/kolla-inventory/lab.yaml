@@ -1,0 +1,77 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 23
+title: Write the inventory
+summary: Tell Kolla-Ansible which server does what, in one file. Then check that Ansible can speak to each of them.
+level: beginner
+minutes: 15
+releases: ["2026.1"]
+cloud: three-servers
+changes:
+  deploy_host: { inventory: example, configuration: example }
+
+objectives:
+  - id: control
+    text: "`control-1`, and it alone, is in the groups `control`, `network` and `monitoring` of `multinode`."
+    check: { resource: deploy, name: deploy, where: { control: control-1, network: control-1, monitoring: control-1 } }
+    hints:
+      - "Open the file with `nano multinode`. The groups to fill are the first ones, above `[deployment]`."
+      - "Under `[control]`, put `control-1` in place of `control01`, and remove `control02` and `control03`. Do the same under `[network]` and `[monitoring]`. The same server may be in several groups."
+
+  - id: compute
+    text: "`compute-1` and `compute-2` are in the group `compute`."
+    check: { resource: deploy, name: deploy, where: { compute: compute-1 compute-2 } }
+    hints:
+      - "Under `[compute]`, one name on each line."
+
+  - id: examples
+    text: The file names no server that you do not have.
+    check: { resource: deploy, name: deploy, where: { inventory: true, strangers: 0 } }
+    hints:
+      - "Ansible tells you which names lead nowhere: `ansible -i multinode all -m ping`. Look for `UNREACHABLE`."
+      - "`storage01` is for the servers that keep volumes. Jo wants no volumes for now. Remove the name and keep the title `[storage]`: a group may be empty, but other parts of the file need it."
+
+  - id: answers
+    text: Ansible has spoken to your three servers.
+    check:
+      - { resource: host, name: control-1, where: { reached: true } }
+      - { resource: host, name: compute-1, where: { reached: true } }
+      - { resource: host, name: compute-2, where: { reached: true } }
+    hints:
+      - "`ansible -i multinode all -m ping`. `-i` gives the inventory, `all` means every server in it, and `-m ping` is the question: are you there, and can I work on you?"
+
+solution:
+  - sed -i -e 's/^control01$/control-1/' -e '/^control0[23]$/d' multinode
+  - sed -i -e 's/^network01$/control-1/' -e '/^network02$/d' multinode
+  - sed -i -e 's/^monitoring01$/control-1/' -e '/^storage01$/d' multinode
+  - sed -i 's/^compute01$/compute-1\ncompute-2/' multinode
+  - head -45 multinode
+  - ansible -i multinode all -m ping
+  - ansible-inventory -i multinode --graph mariadb
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: the names of the example stay beside the new ones
+    commands:
+      - sed -i -e 's/^control01$/control-1/' -e 's/^network01$/control-1/' -e 's/^monitoring01$/control-1/' -e 's/^compute01$/compute-1\ncompute-2/' multinode
+      - ansible -i multinode all -m ping
+    open: [control, examples]
+  - name: a compute host is also in the group control
+    commands:
+      - sed -i -e 's/^control01$/control-1/' -e 's/^control02$/compute-1/' -e '/^control03$/d' -e 's/^network01$/control-1/' -e '/^network02$/d' multinode
+      - sed -i -e 's/^monitoring01$/control-1/' -e '/^storage01$/d' -e 's/^compute01$/compute-1\ncompute-2/' multinode
+      - ansible -i multinode all -m ping
+    open: [control]
+  - name: only storage01 is forgotten, and nobody asks Ansible
+    commands:
+      - sed -i -e 's/^control01$/control-1/' -e '/^control0[23]$/d' -e 's/^network01$/control-1/' -e '/^network02$/d' multinode
+      - sed -i -e 's/^monitoring01$/control-1/' -e 's/^compute01$/compute-1\ncompute-2/' multinode
+    open: [examples, answers]
+  - name: the file is removed
+    commands:
+      - rm multinode
+    open: [control, compute, examples, answers]
+
+learn_more:
+  - { title: "Kolla-Ansible on several servers", url: "https://docs.openstack.org/kolla-ansible/2026.1/user/multinode.html" }

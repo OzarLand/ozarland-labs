@@ -3,17 +3,17 @@ import { md5 } from 'js-md5';
 import type { CloudState, Deployment, Host } from './types.ts';
 
 export const ETC = '/etc/kolla';
-/** The computer of the learner, where `kolla-ansible` runs. */
-export const DEPLOY_HOST = 'localhost';
 /** Where the learner puts settings for Kolla-Ansible to add (`node_custom_config`). */
 export const SOURCES = `${ETC}/config`;
 /** Where Kolla-Ansible keeps the files of a container on its host. */
 export const folderOf = (container: string) => `${ETC}/${container.replaceAll('_', '-')}`;
 
-export const newDeployment = (hosts: string[]): Deployment => ({
+export const newDeployment = (hosts: string[], over: Partial<Pick<Deployment, 'tools' | 'interfaces'>> = {}): Deployment => ({
+  tools: 'system',
+  interfaces: ['eth0', 'eth1'],
+  ...over,
   texts: {},
-  hosts: Object.fromEntries(hosts.map((name) => [name, { files: {}, folders: [], containers: {} }])),
-  sources: {},
+  hosts: Object.fromEntries(hosts.map((name) => [name, { bare: false, reached: false, files: {}, folders: [], containers: {} }])),
   created: [],
   cells: [],
 });
@@ -30,10 +30,6 @@ export function writeFile(d: Deployment, host: string, path: string, text: strin
 /** Someone edits the files of a host by hand: `files` are all those under `/etc/kolla`, as they are now. */
 export function editFiles({ deployment }: CloudState, host: string, files: Record<string, string>): void {
   if (!deployment) return;
-  if (host === DEPLOY_HOST) {
-    deployment.sources = files;
-    return;
-  }
   const place = deployment.hosts[host]!;
   for (const path of Object.keys(place.files)) if (path.startsWith(`${ETC}/`) && !(path in files)) delete place.files[path];
   for (const [path, text] of Object.entries(files)) writeFile(deployment, host, path, text);
@@ -103,7 +99,7 @@ export const runningNova = (d: Deployment, host: string): string => textOf(d, d.
  * A setting that the files of the deploy host give to `nova-compute` on a host. The last file counts most, as in the task
  * "Copying over nova.conf" of the role nova-cell.
  */
-export function wantedForCompute({ sources }: Deployment, host: string, name: string): string | undefined {
+export function wantedForCompute(sources: Record<string, string>, host: string, name: string): string | undefined {
   const files = ['global.conf', 'nova.conf', 'nova/nova-compute.conf', `nova/${host}/nova.conf`, `nova/${host}/nova-compute.conf`];
   return files.map((file) => setting(sources[`${SOURCES}/${file}`] ?? '', 'DEFAULT', name)).findLast((value) => value !== undefined);
 }

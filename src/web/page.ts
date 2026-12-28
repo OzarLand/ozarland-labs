@@ -83,15 +83,34 @@ const SITES = `<nav class="sites" aria-label="The other sites of OzarLand">
 <a href="https://ai.ozarland.com/">AI</a>
 </nav>`;
 
-/** `art` gives the address of a picture of the site. */
-export function homeBody(labs: LabSummary[], art: (name: string) => string): string {
-  const card = (lab: LabSummary) => `<li><a class="card" data-lab="${lab.id}" href="labs/${lab.id}/">
-<h3>${escape(lab.title)}</h3>
+/** A path as its page shows it. */
+export interface PathSummary {
+  id: string;
+  title: string;
+  summary: string;
+  intro: string;
+  parts: { title: string; summary: string; labs: { number: number; title: string; lab?: string }[] }[];
+}
+
+const written = (path: PathSummary) => path.parts.flatMap((p) => p.labs.flatMap(({ lab }) => (lab ? [lab] : [])));
+
+const card = (lab: LabSummary, root = '', number = '') => `<li><a class="card" data-lab="${lab.id}" href="${root}labs/${lab.id}/">
+<h3>${number}${escape(lab.title)}</h3>
 <p>${escape(lab.summary)}</p>
 <p class="facts">${escape(facts(lab))}</p>
 </a></li>`;
+
+/** `art` gives the address of a picture of the site. */
+export function homeBody(all: LabSummary[], paths: PathSummary[], art: (name: string) => string): string {
+  const inPaths = paths.flatMap(written);
+  const labs = all.filter((lab) => !inPaths.includes(lab.id));
+  const ways = paths.map((path) => `<li><a class="card" href="paths/${path.id}/">
+<h3>${escape(path.title)}</h3>
+<p>${escape(path.summary)}</p>
+<p class="facts" data-labs="${written(path).join(' ')}">${written(path).length} labs, more to come</p>
+</a></li>`);
   const groups = Object.entries(LEVELS).flatMap(([level, title]) => {
-    const cards = labs.filter((lab) => lab.level === level).map(card);
+    const cards = labs.filter((lab) => lab.level === level).map((lab) => card(lab));
     return cards.length ? [`<section class="level-${level}">\n<h2>${title}</h2>\n<ul class="cards">\n${cards.join('\n')}\n</ul>\n</section>`] : [];
   });
   return `${top('', './', SITES)}
@@ -105,6 +124,12 @@ account, no bill.</p>
 </div>
 <img src="${art('workshop')}" alt="The workshop of the island, open on the sea: LUMO holds a sheet of paper while three people work around." width="1100" height="733">
 </div>
+<section class="level-path">
+<h2>A path to follow</h2>
+<ul class="cards">
+${ways.join('\n')}
+</ul>
+</section>
 ${groups.join('\n')}
 <section>
 <h2>What is real, and what is not</h2>
@@ -123,6 +148,42 @@ there is no system inside to log in to.</li>
 <footer class="home-footer"><div class="wrap">${links('')}</div></footer>`;
 }
 
+/** The page of a path: its labs in their order, those to come included. */
+export function pathBody(path: PathSummary, labs: LabSummary[]): string {
+  const root = '../../';
+  const step = ({ number, title, lab }: PathSummary['parts'][number]['labs'][number]) => {
+    const found = labs.find((l) => l.id === lab);
+    return found ? card(found, root, `${number}. `) : `<li class="soon"><h3>${number}. ${escape(title)}</h3>\n<p class="facts">Not written yet</p></li>`;
+  };
+  const parts = path.parts.map(
+    (part) => `<section class="level-path">
+<h2>${escape(part.title)}</h2>
+<p>${escape(part.summary)}</p>
+${part.labs.length ? `<ul class="cards">\n${part.labs.map(step).join('\n')}\n</ul>` : ''}
+</section>`,
+  );
+  return `${top(root, root, SITES)}
+<main class="home wrap prose">
+<p class="crumb"><a href="${root}">All the labs</a></p>
+<h1>${escape(path.title)}</h1>
+<p class="facts" data-labs="${written(path).join(' ')}">${written(path).length} labs, more to come</p>
+<div class="intro">
+${path.intro}</div>
+${parts.join('\n')}
+<section>
+<h2>What is real, and what is not</h2>
+<ul class="truth">
+<li><strong>Kolla-Ansible is real.</strong> Its commands, its playbooks and its files are those of the release 22.2.0, for
+OpenStack 2026.1.</li>
+<li><strong>The servers are simulated.</strong> What they answer is written from the code of Kolla-Ansible, or by hand for
+commands such as <code>ip</code> and <code>free</code>. It has not been compared with real servers yet.</li>
+<li><strong>Nothing is installed or downloaded for real.</strong> What <code>pip</code> says here is a copy of its manners.</li>
+</ul>
+</section>
+</main>
+<footer class="home-footer"><div class="wrap">${links(root)}</div></footer>`;
+}
+
 const links = (root: string) => `<div class="links">
 <a href="${REPOSITORY}">Source and issues</a>
 <a href="${root}licences.txt">Licences of the software used</a>
@@ -138,6 +199,12 @@ export interface LabPage extends LabSummary {
   learn_more: { title: string; url: string }[];
   /** The lab to propose after this one. */
   next: LabSummary | undefined;
+  /** The path that it belongs to, and its place there. */
+  path?: { id: string; title: string; number: number };
+  /** What the terminal starts. */
+  program: string;
+  /** Title of the drawing. */
+  drawing: string;
   /** Megabytes to download the first time, as sent over the network. */
   megabytes: number;
   data: unknown;
@@ -157,7 +224,9 @@ function exercise(lab: LabPage): string {
       : '';
   const next = lab.next
     ? `<p class="next">Next: <a href="../${lab.next.id}/">${escape(lab.next.title)}</a></p>`
-    : '';
+    : lab.path
+      ? `<p class="next">The next lab is not written yet. <a href="../../paths/${lab.path.id}/">Back to the path</a></p>`
+      : '';
   const naming = `<div id="naming">
 <h2>It works again. Which cause was it?</h2>
 <div id="causes" class="choices"></div>
@@ -187,6 +256,7 @@ export function labBody(lab: LabPage): string {
   return `${top(root, root, tabs)}
 <main class="lab">
 <article class="text prose">
+${lab.path ? `<p class="crumb"><a href="${root}paths/${lab.path.id}/">${escape(lab.path.title)}</a> · lab ${lab.path.number}</p>` : ''}
 <h1>${escape(lab.title)}</h1>
 <p class="facts">${escape(facts(lab))}</p>
 ${lab.start}
@@ -200,8 +270,13 @@ ${erase('sure-no', 'No')}</span></p>
 <section class="bench" aria-label="Terminal and cloud">
 <div class="screen">
 <div class="scroll"><div id="terminal"></div></div>
+<form id="editor" class="editor" hidden>
+<p id="editor-path" class="path"></p>
+<textarea id="editor-text" aria-labelledby="editor-path" spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off"></textarea>
+<p><button type="submit" class="primary">Save and close</button> <button type="button" id="editor-close" class="link">Close without saving</button></p>
+</form>
 <div id="start" class="start">
-<p>The real <code>openstack</code> client starts inside this page.</p>
+<p>${lab.program === 'the terminal' ? 'A simulated terminal starts inside this page.' : `The real <code>${lab.program}</code> starts inside this page.`}</p>
 <button type="button" id="start-button" class="primary" disabled>Start</button>
 <progress id="start-bar" max="1" value="0" hidden></progress>
 <p id="start-status" class="small">About ${lab.megabytes} MB to download the first time. Your browser keeps it for the next visits.</p>
@@ -213,7 +288,7 @@ Settings, then Privacy, search, and services, and add this site to its exception
 <div class="keys-row" aria-label="Keys that a phone keyboard does not have">
 <button type="button" data-key="tab">Tab</button><button type="button" data-key="up" aria-label="Previous command">↑</button><button type="button" data-key="down" aria-label="Next command">↓</button><button type="button" data-key="left" aria-label="Left">←</button><button type="button" data-key="right" aria-label="Right">→</button><button type="button" data-key="stop">Ctrl-C</button>
 </div>
-<h2 class="map-title">Your cloud</h2>
+<h2 class="map-title">${lab.drawing}</h2>
 <div id="map" class="map"></div>
 <p class="small">Simulated cloud: not yet compared with a real one. <a href="${REPOSITORY}/issues">Tell us what differs.</a></p>
 </section>

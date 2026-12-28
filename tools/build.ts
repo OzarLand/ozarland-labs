@@ -5,8 +5,9 @@ import path from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { build } from 'esbuild';
 import type { Metafile } from 'esbuild';
-import { homeBody, labBody, layout } from '../src/web/page.ts';
-import { ROOT, readLabs } from './content.ts';
+import { homeBody, labBody, layout, pathBody } from '../src/web/page.ts';
+import { ROOT, readLabs, readPaths } from './content.ts';
+import type { Lab } from './content.ts';
 import { kollaStart } from './kolla-start.ts';
 
 const SITE = path.join(ROOT, 'site');
@@ -21,6 +22,7 @@ if (!existsSync(from('.cache/client/client.zip'))) {
   process.exit(1);
 }
 const labs = readLabs();
+const paths = readPaths(labs);
 rmSync(SITE, { recursive: true, force: true });
 
 // The client and its Python, in a folder named after their content: a browser can keep them for ever.
@@ -96,23 +98,58 @@ write(
     root: '',
     title: 'OzarLand labs: OpenStack in your browser',
     description: 'Practise OpenStack with the real client on a simulated cloud, in your browser.',
-    body: homeBody(labs, art),
+    body: homeBody(labs, paths, art),
     bodyClass: 'page-home',
     styles: [style],
     scripts: [built(app.metafile, 'home')],
   }),
 );
+for (const way of paths) {
+  write(
+    `paths/${way.id}/index.html`,
+    layout({
+      root: '../../',
+      title: `${way.title} · OzarLand labs`,
+      description: way.summary,
+      body: pathBody(way, labs),
+      bodyClass: 'page-home',
+      styles: [style],
+      scripts: [built(app.metafile, 'home')],
+    }),
+  );
+}
+
+/** Where a lab is in a path, and the lab that follows it there, or on the home page. */
+function placeOf(lab: Lab) {
+  for (const { id, title, parts } of paths) {
+    const steps = parts.flatMap((p) => p.labs);
+    const at = steps.findIndex((s) => s.lab === lab.id);
+    if (at < 0) continue;
+    return { path: { id, title, number: steps[at]!.number }, next: labs.find((l) => l.id === steps[at + 1]?.lab) };
+  }
+  const free = labs.filter((l) => !paths.some((p) => p.parts.some((part) => part.labs.some((s) => s.lab === l.id))));
+  return { next: free[free.indexOf(lab) + 1] };
+}
+
 const commands = JSON.parse(readFileSync(from('.cache/client/commands.json'), 'utf8'));
-for (const [i, lab] of labs.entries()) {
+for (const lab of labs) {
   const kolla = await kollaStart(lab.cloud);
-  const files = kolla ? allFiles : runtimeFiles;
+  const tools = kolla?.deployment.tools ?? 'none';
+  const files = tools === 'none' ? runtimeFiles : allFiles;
+  const empty = lab.cloud.deploy_host?.servers === 'empty';
+  const program = !empty ? 'openstack' : tools === 'none' ? 'the terminal' : 'kolla-ansible';
   const data = {
     id: lab.id,
     version: lab.version,
     cloud: lab.cloud,
     objectives: lab.objectives,
     causes: lab.causes.map(({ id, label, changes }) => ({ id, label, changes })),
-    commands: { openstack: commands, ...(kolla ? { 'kolla-ansible': ['deploy', 'genconfig', 'reconfigure'] } : {}) },
+    program,
+    commands: {
+      openstack: commands,
+      ...(tools === 'none' ? {} : { 'kolla-ansible': empty ? ['install-deps'] : ['deploy', 'genconfig', 'reconfigure'], ansible: [], 'ansible-inventory': [], 'kolla-genpwd': [] }),
+      ...(tools === 'venv' ? { pip: ['install'], python3: ['-m venv'], deactivate: [] } : {}),
+    },
     kolla,
     urls: {
       worker: `../../${built(app.metafile, 'worker')}`,
@@ -127,7 +164,7 @@ for (const [i, lab] of labs.entries()) {
       root: '../../',
       title: `${lab.title} · OzarLand labs`,
       description: lab.summary,
-      body: labBody({ ...lab, next: labs[i + 1], megabytes: megabytes(files), data }),
+      body: labBody({ ...lab, ...placeOf(lab), program, drawing: empty ? 'Your servers' : 'Your cloud', megabytes: megabytes(files), data }),
       bodyClass: 'page-lab',
       styles: [built(styles.metafile, 'xterm'), style],
       scripts: [built(app.metafile, 'lab')],

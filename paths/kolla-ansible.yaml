@@ -1,0 +1,30 @@
+# A path is data. Its shape is described in schemas/path.schema.json.
+title: Kolla Ansible, step by step
+summary: From three empty servers to a cloud that you run every day. You learn by doing, one lab after the other.
+intro: |
+  Jo has bought three servers and wants a cloud for the island. You have never deployed one. That is fine: you start with
+  empty machines, and each lab adds one thing.
+
+  **Kolla-Ansible** is the tool that installs OpenStack on servers, and changes it later. You type its commands on one
+  computer, the *deploy host*. It does the work on all the servers.
+
+  Take the labs in order the first time. Each one starts by itself, so you can also come back to any of them.
+parts:
+  - title: Deploy
+    summary: From three empty servers to the first VM.
+    labs:
+      - { number: 1, lab: kolla-servers }
+      - { number: 2, lab: kolla-install }
+      - { number: 3, lab: kolla-inventory }
+      - { number: 4, lab: kolla-configuration }
+      - { number: 5, title: Prepare the servers }
+      - { number: 6, title: The checks say no }
+      - { number: 7, title: Deploy the cloud }
+      - { number: 8, title: Open the cloud }
+  - title: Every day
+    summary: The cloud runs. Change it without breaking it.
+    labs:
+      - { number: 10, lab: kolla-setting }
+  - title: When it breaks
+    summary: A run fails, or a service does not come back. This part comes last.
+    labs: []

@@ -44,8 +44,8 @@ function create(name: string, key_name?: string): void {
   };
   call('POST', '/compute/v2.1/servers', { server });
 }
-const vm = (name: string) => viewOf(cloud.state, cloud.now()).server.find((s) => s.name === name)!;
-const host = (name: string) => viewOf(cloud.state, cloud.now()).host.find((h) => h.name === name)!;
+const vm = (name: string) => viewOf(cloud.state, {}, cloud.now()).server.find((s) => s.name === name)!;
+const host = (name: string) => viewOf(cloud.state, {}, cloud.now()).host.find((h) => h.name === name)!;
 const alive = () => call('GET', '/network/v2.0/agents?binary=neutron-metadata-agent', undefined, true).agents[0].alive;
 const ping = () => reach(cloud.state, '203.0.113.50', 'icmp', undefined, cloud.now());
 

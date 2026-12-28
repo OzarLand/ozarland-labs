@@ -55,15 +55,13 @@ it('keeps two texts apart: on the host, and read by the service', () => {
 });
 
 it('reads the settings of the deploy host in the order of Kolla-Ansible', () => {
-  const write = (files: Record<string, string>) =>
-    editFiles(cloud.state, 'localhost', Object.fromEntries(Object.entries(files).map(([name, value]) => [`/etc/kolla/config/${name}`, `[DEFAULT]\na = ${value}\n`])));
-  const wanted = () => ['compute-1', 'compute-2'].map((h) => wantedForCompute(deployment(), h, 'a'));
-  write({ 'nova.conf': '1', 'nova/nova-scheduler.conf': '9' });
-  expect(wanted()).toEqual(['1', '1']);
-  write({ 'nova.conf': '1', 'nova/compute-1/nova.conf': '3', 'nova/nova-compute.conf': '2' });
-  expect(wanted()).toEqual(['3', '2']);
-  write({});
-  expect(wanted()).toEqual([undefined, undefined]);
+  const wanted = (files: Record<string, string>) => {
+    const sources = Object.fromEntries(Object.entries(files).map(([name, value]) => [`/etc/kolla/config/${name}`, `[DEFAULT]\na = ${value}\n`]));
+    return ['compute-1', 'compute-2'].map((h) => wantedForCompute(sources, h, 'a'));
+  };
+  expect(wanted({ 'nova.conf': '1', 'nova/nova-scheduler.conf': '9' })).toEqual(['1', '1']);
+  expect(wanted({ 'nova.conf': '1', 'nova/compute-1/nova.conf': '3', 'nova/nova-compute.conf': '2' })).toEqual(['3', '2']);
+  expect(wanted({})).toEqual([undefined, undefined]);
 });
 
 it('does not start a container that misses one of its files', () => {

@@ -69,11 +69,17 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .level-beginner { --accent: var(--village); }
 .level-intermediate { --accent: var(--day2); }
 .level-advanced { --accent: var(--production); }
+.level-path { --accent: var(--lab); }
 .level-playground { --accent: var(--lab); }
 .card { display: block; height: 100%; padding: 0.8rem 1rem; color: inherit; text-decoration: none; background: var(--surface); border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: 0.4rem; }
 .card:hover { box-shadow: 0 0.2rem 0.6rem rgb(21 42 80 / 15%); }
 .card h3 { font-size: 1.15rem; margin: 0 0 0.3rem; color: var(--link); text-decoration: underline; text-underline-offset: 0.15em; }
 .card p { margin: 0.3rem 0; }
+.soon { padding: 0.8rem 1rem; border: 1px dashed var(--border); border-radius: 0.4rem; color: var(--muted); }
+.soon h3 { font-size: 1.15rem; margin: 0 0 0.3rem; }
+.soon p { margin: 0.3rem 0; }
+.crumb { font-size: 0.9rem; margin: 1rem 0 0; }
+.intro { max-width: 46rem; }
 .truth { max-width: 46rem; padding-left: 1.2rem; }
 
 .colophon { margin-top: 2rem; border-top: 3px solid var(--border); line-height: 0; }
@@ -122,6 +128,13 @@ pre { margin: 0.8em 0; }
 details summary { cursor: pointer; color: var(--link); }
 
 .screen { position: relative; flex: 1 1 320px; min-height: 260px; background: var(--screen); border-radius: 6px; padding: 8px 4px 8px 10px; overflow: hidden; }
+/* What `nano` opens, over the terminal. */
+.editor { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 0.5rem; padding: 0.6rem; background: var(--screen); color: var(--screen-text); }
+.editor p { margin: 0; }
+.editor .path { font: 0.86rem var(--mono); color: var(--screen-muted); }
+.editor textarea { flex: 1; min-height: 0; resize: none; font: 13.5px/1.45 var(--mono); background: var(--screen-raised); color: var(--screen-text); border: 1px solid #8b7355; border-radius: 4px; padding: 0.5rem; }
+.editor .primary { background: var(--lantern); color: #152a50; }
+.editor .link { color: var(--screen-text); margin-left: 0.8rem; }
 /* Below 72 columns the tables of the client cannot be read: a small screen scrolls sideways instead. */
 .scroll { height: 100%; overflow: auto hidden; }
 #terminal { width: 100%; height: 100%; font: 13.5px var(--mono); }
@@ -178,6 +191,8 @@ details summary { cursor: pointer; color: var(--link); }
   .keys-row { display: flex; gap: 0.3rem; padding: 0.4rem 0; }
   .keys-row button { flex: 1; min-height: 40px; padding: 0; background: var(--surface); border: 1px solid var(--border); border-radius: 4px; }
   .use { min-height: 32px; }
+  /* Below 16 px, a phone enlarges the page when a text is edited. */
+  .editor textarea { font-size: 16px; }
   #terminal { font-size: 12px; min-width: calc(72ch + 18px); }
   .toast { top: auto; bottom: 0.8rem; left: 0.5rem; right: 0.5rem; height: 48px; }
 }

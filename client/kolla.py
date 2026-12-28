@@ -10,10 +10,18 @@ This file works inside ansible-core, so it has its licence: GNU General Public L
 """
 
 import collections
+import contextlib
+import copy
+import fnmatch
+import inspect
+import io
 import itertools
 import json
 import os
 import operator
+import runpy
+import shlex
+import shutil
 import subprocess
 import sys
 import threading
@@ -110,16 +118,53 @@ def _look_here(path):
     return {"exists": True, "path": path, "isdir": folder, "isreg": not folder, "islnk": False}
 
 
+def _find_here(args):
+    """The module `find` on the deploy host: the learner's files of a folder."""
+    paths, patterns, recurse = args.get("paths", args.get("path")), args.get("patterns", args.get("pattern", "*")), args.get("recurse")
+    found = []
+    for path in [paths] if isinstance(paths, str) else paths:
+        for folder, folders, files in os.walk(path):
+            found += [os.path.join(folder, name) for name in files if _matches(name, patterns)]
+            if not recurse:
+                break
+    return {"changed": False, "files": [{"path": path} for path in sorted(found)], "matched": len(found), "examined": len(found)}
+
+
+def _matches(name, patterns):
+    patterns = patterns.split(",") if isinstance(patterns, str) else patterns
+    return any(fnmatch.fnmatch(name, pattern) for pattern in patterns)
+
+
+def _python_here(line):
+    """A Python program of Kolla-Ansible that a role runs on the deploy host."""
+    words = shlex.split(line)
+    if not words[1:] or not words[1].startswith(SHARE):
+        raise FileNotFoundError(2, "Not simulated on this computer", line)
+    _, program, *args = words
+    before, output = sys.argv, io.StringIO()
+    sys.argv = [program, *args]
+    try:
+        with contextlib.redirect_stdout(output), contextlib.suppress(SystemExit):
+            runpy.run_path(program, run_name="__main__")
+    finally:
+        sys.argv = before
+    text = output.getvalue().rstrip("\n")
+    return {"changed": True, "rc": 0, "stdout": text, "stdout_lines": text.split("\n"), "stderr": "", "stderr_lines": []}
+
+
+def _prepare_screens():
+    """Ansible prepares its two outputs for the processes that it starts. There are none."""
+    for screen in sys.stdout, sys.stderr:
+        screen.buffer = types.SimpleNamespace(write=screen.write, flush=screen.flush)
+        screen.reconfigure = lambda **options: None
+
+
 def _load_ansible():
     """Loads Ansible as a new process does, and makes it run each task here, in front of the simulated hosts."""
     for name in [n for n in sys.modules if n.split(".")[0] in ("ansible", "ansible_collections")]:
         del sys.modules[name]
 
-    # Ansible prepares its two outputs for the processes that it starts. There are none.
-    for screen in sys.stdout, sys.stderr:
-        screen.buffer = types.SimpleNamespace(write=screen.write, flush=screen.flush)
-        screen.reconfigure = lambda **options: None
-
+    _prepare_screens()
     from ansible.utils import multiprocessing as processes
 
     processes.context = types.SimpleNamespace(
@@ -176,6 +221,10 @@ def _load_ansible():
         module = (module_name or self._task.action).rpartition(".")[2]
         if host == "localhost" and module == "stat":
             return {"changed": False, "stat": _look_here(args["path"])}
+        if host == "localhost" and module == "find":
+            return _find_here(args)
+        if host == "localhost" and module == "command":
+            return _python_here(args["_raw_params"])
         source = args.get("src")
         answer = json.loads(
             lab_cloud.module(
@@ -246,9 +295,26 @@ def _hurry():
     def wrap(values):
         return map(tuple.__new__, itertools.repeat(Wrapped), zip(values))
 
+    # The same variables serve for many templates: the wrapped ones are kept, and copied in one go.
+    ready = {}
+
+    def wrap_items(values):
+        if len(values) < 100:
+            return zip(values.keys(), wrap(values.values()))
+        names, wrapped = ready.get(id(values), ((), {}))
+        now = list(values.values())
+        if len(names) != len(values) or not all(map(operator.is_, names, values)) or not all(
+            map(operator.is_, map(operator.itemgetter(0), wrapped.values()), now)
+        ):
+            wrapped = dict(zip(values.keys(), wrap(now)))
+            if len(ready) > 50:
+                ready.clear()
+            ready[id(values)] = (list(values), wrapped)
+        return wrapped
+
     def source(values, lazy_options):
         templar = _lazy_containers.TemplateContext.current().templar
-        items = zip(values.keys(), wrap(values.values())) if isinstance(values, dict) else wrap(values)
+        items = wrap_items(values) if isinstance(values, dict) else wrap(values)
         return _lazy_containers._LazyValueSource(source=items, templar=templar, lazy_options=lazy_options)
 
     _lazy_containers._LazyValue = Wrapped
@@ -269,21 +335,120 @@ def _hurry():
 
     host_group_vars.VarsModule.load_found_files = load_once
 
+    # For each task, Ansible marks each variable a second time, for the old name `vars`. A text always gets the same mark.
+    from ansible.vars import manager
+
+    mark = manager._DEPRECATE_VARS.tag
+    marked = {}
+
+    def mark_once(value):
+        if not isinstance(value, str):
+            return mark(value)
+        found = marked.get(id(value))
+        if found is None or found[0] is not value:
+            found = marked[id(value)] = (value, mark(value))
+        return found[1]
+
+    manager._DEPRECATE_VARS = types.SimpleNamespace(tag=mark_once)
+
+    # A task is copied several times, with about forty fields each time.
+    from ansible.playbook import base
+    from ansible.utils.sentinel import Sentinel
+
+    copy_fields = base.FieldAttributeBase.copy
+    plans = {}
+
+    def plan(kind):
+        """The fields of a kind of object: where to read each one, where to write it. None when a field is special."""
+        fields = []
+        for name, field in kind.fattributes.items():
+            if inspect.getattr_static(kind, name) is not field:
+                return None
+            fields.append((f"_{name}", [f"_{n}" for n in (field.name, field.alias) if n]))
+        return fields if kind.__setattr__ is object.__setattr__ else None
+
+    def copy_fast(self):
+        kind = type(self)
+        if kind not in plans:
+            plans[kind] = plan(kind)
+        if plans[kind] is None:
+            return copy_fields(self)
+        new, here = kind(), self.__dict__
+        there = new.__dict__
+        for source, targets in plans[kind]:
+            value = here[source] if source in here else getattr(self, source, Sentinel)
+            if value is not None and value is not Sentinel and type(value) not in (bool, int, str):
+                value = copy.copy(value)
+            for target in targets:
+                there[target] = value
+        for name in ("_loader", "_variable_manager", "_origin", "_validated", "_finalized", "_uuid"):
+            there[name] = getattr(self, name)
+        if hasattr(self, "_ds"):
+            new._ds = self._ds
+        return new
+
+    base.FieldAttributeBase.copy = copy_fast
+
 
 _hurry.templates = {}
+
+
+def _start(command, program, args):
+    """Runs a command of Ansible, as `ansible.cli.CLI.cli_executor` does."""
+    from ansible.errors import AnsibleError
+
+    try:
+        return command([program, *args]).run()
+    except AnsibleError as error:
+        print(f"[ERROR]: {error}", file=sys.stderr)
+        return error.exit_code if hasattr(error, "exit_code") else 1
+    except SystemExit as stop:
+        return stop.code
 
 
 def _ansible_playbook(args):
     _load_ansible()
     from ansible.cli.playbook import PlaybookCLI
 
-    try:
-        return PlaybookCLI(["ansible-playbook", *args]).run()
-    except SystemExit as stop:
-        return stop.code
+    return _start(PlaybookCLI, "ansible-playbook", args)
 
 
-_STARTED = {"ansible-playbook": _ansible_playbook}
+def _ansible(args):
+    os.environ.update(SETTINGS)
+    _load_ansible()
+    from ansible.cli.adhoc import AdHocCLI
+
+    return _start(AdHocCLI, "ansible", args)
+
+
+def _ansible_inventory(args):
+    os.environ.update(SETTINGS)
+    _load_ansible()
+    from ansible.cli.inventory import InventoryCLI
+
+    return _start(InventoryCLI, "ansible-inventory", args)
+
+
+def _ansible_galaxy(args):
+    """Nothing is downloaded: the page already has what the roles need. The names come from the list that is asked for."""
+    import yaml
+
+    with open(args[args.index("--requirements-file") + 1]) as file:
+        wanted = yaml.safe_load(file)["collections"]
+    root = os.path.expanduser("~/.ansible/collections/ansible_collections")
+    print("Starting galaxy collection install process\nProcess install dependency map\nStarting collection install process")
+    for collection in wanted:
+        name = collection["name"]
+        if name.startswith("https://"):
+            name = "openstack.kolla"
+        folder = f"{root}/{name.replace('.', '/')}"
+        os.makedirs(folder, exist_ok=True)
+        with open(f"{folder}/README.md", "w") as file:
+            file.write(f"{name}. In this simulation, the collection itself is inside the page.\n")
+        print(f"Installing '{name}' to '{folder}'\n{name} was installed successfully")
+
+
+_STARTED = {"ansible-playbook": _ansible_playbook, "ansible-galaxy": _ansible_galaxy}
 
 
 def _run(command, check=False, **kwargs):
@@ -306,13 +471,125 @@ def _kolla_ansible(args):
     if reason:
         print(f"kolla-ansible: {reason}", file=sys.stderr)
         return 2
+    from cliff.app import App
     from kolla_ansible.cmd.kolla_ansible import main
 
+    # `openstack` uses the same library, which reads the name of the program once.
+    before, App.NAME = App.NAME, "kolla-ansible"
     try:
         return main(args)
     except SystemExit as stop:
         return stop.code
+    finally:
+        App.NAME = before
+
+
+def _genpwd(args):
+    """The real program, with shorter SSH keys: seven keys of 4096 bits take forty seconds in a browser."""
+    _prepare_screens()
+    from kolla_ansible.cmd import genpwd
+
+    genpwd.generate_RSA.__defaults__ = (1024,)
+    genpwd.main()
+
+
+# The two programs below are simulated: a page cannot install anything. The files that they leave are the real ones.
+
+RELEASE = "2026.1"
+TOOLS = ["ansible", "ansible-inventory", "kolla-ansible", "kolla-genpwd"]
+OUTSIDE = """error: externally-managed-environment
+
+\u00d7 This environment is externally managed
+\u2570\u2500> To install Python packages system-wide, try apt install
+    python3-xyz, where xyz is the package you are trying to
+    install.
+
+    If you wish to install a non-Debian-packaged Python package,
+    create a virtual environment using python3 -m venv path/to/venv.
+    Then use path/to/venv/bin/python and path/to/venv/bin/pip. Make
+    sure you have python3-full installed.
+
+hint: See PEP 668 for the detailed specification."""
+
+
+def _program(venv, *names):
+    """A small file for each program of a virtual environment."""
+    for name in names:
+        with open(f"{venv}/bin/{name}", "w") as file:
+            file.write(f"#!/bin/sh\n# In this simulation, the program itself is inside the page.\nexport VIRTUAL_ENV={venv}\nexec in-page {name} \"$@\"\n")
+
+
+def _refuse(text, code=1):
+    print(text, file=sys.stderr)
+    return code
+
+
+def _python(args):
+    if args in (["--version"], ["-V"]):
+        print("Python 3.12.3")
+        return 0
+    if args[:2] == ["-m", "pip"]:
+        return _pip(args[2:])
+    if args[:2] != ["-m", "venv"] or len(args) != 3 or args[2].startswith("-"):
+        return _refuse("python3: only this is simulated here: python3 -m venv <folder>")
+    venv = os.path.abspath(os.path.expanduser(args[2]))
+    if not venv.startswith(os.environ["HOME"] + "/"):
+        return _refuse("python3: in this simulation, put the virtual environment in your home folder, such as ~/kolla-venv")
+    os.makedirs(f"{venv}/bin", exist_ok=True)
+    with open(f"{venv}/bin/activate", "w") as file:
+        file.write(f"# This file must be used with \"source bin/activate\" from bash\nexport VIRTUAL_ENV={venv}\nexport PATH=\"$VIRTUAL_ENV/bin:$PATH\"\n")
+    with open(f"{venv}/pyvenv.cfg", "w") as file:
+        file.write("home = /usr/bin\ninclude-system-site-packages = false\nversion = 3.12.3\n")
+    _program(venv, "pip", "pip3", "python3")
+    return 0
+
+
+def _versions():
+    """The packages that the page has for Kolla-Ansible, with their versions."""
+    names = (name[: -len(".dist-info")].replace("_", "-") for name in os.listdir(LIBRARY) if name.endswith(".dist-info"))
+    # The collections come from this package here. On a real computer `install-deps` brings them.
+    return sorted(name for name in names if not name.startswith("ansible-1"))
+
+
+def _pip(args):
+    venv = os.environ.get("VIRTUAL_ENV")
+    if args in (["--version"], ["-V"]):
+        print(f"pip 24.0 from {venv or '/usr'}/lib/python3/{'site' if venv else 'dist'}-packages/pip (python 3.12)")
+        return 0
+    if args[:1] != ["install"]:
+        return _refuse("pip: only \"pip install\" is simulated here.")
+    if not venv:
+        return _refuse(OUTSIDE)
+    wanted = [arg for arg in args[1:] if arg not in ("-U", "--upgrade", "-q", "--quiet")]
+    if not wanted or any(arg.startswith("-") for arg in wanted):
+        return _refuse("ERROR: You must give at least one requirement to install (see \"pip help install\")\nThis simulation knows no other option than -U.")
+    for name in wanted:
+        if name in ("pip", "setuptools", "wheel"):
+            print(f"Requirement already satisfied: {name} in {venv}/lib/python3.12/site-packages")
+            continue
+        address, _, release = name.partition("@")
+        places = [f"git+https://{place}/openstack/kolla-ansible{end}" for place in ("opendev.org", "github.com") for end in ("", ".git")]
+        if name != "kolla-ansible==22.2.0" and (address not in places or release not in (f"stable/{RELEASE}", "22.2.0")):
+            if "kolla-ansible" not in name:
+                return _refuse(f"pip: {name} is not simulated. This page has Kolla-Ansible {RELEASE}, and what comes with it.")
+            return _refuse(
+                f"This is not the release {RELEASE} of Kolla-Ansible, and the page only has that one.\n"
+                "On a real computer pip would say nothing: it would install another release, which deploys another OpenStack.\n"
+                f"Name the release at the end of the address: git+https://opendev.org/openstack/kolla-ansible@stable/{RELEASE}"
+            )
+        if release:
+            print(f"Collecting {name}\n  Cloning {address[4:]} (to revision {release}) to /tmp/pip-req-build")
+        packages = _versions()
+        for package in packages:
+            print(f"Collecting {'=='.join(package.rsplit('-', 1))}")
+        print(f"Installing collected packages: {', '.join(p.rsplit('-', 1)[0] for p in packages)}\nSuccessfully installed {' '.join(packages)}")
+        for folder in "etc_examples/kolla", "ansible/inventory":
+            shutil.copytree(f"{SHARE}/{folder}", f"{venv}/share/kolla-ansible/{folder}", dirs_exist_ok=True)
+        _program(venv, *TOOLS)
+    return 0
 
 
 sys.path.append(LIBRARY)
+PROGRAMS.update({"ansible": _ansible, "ansible-inventory": _ansible_inventory, "kolla-genpwd": _genpwd})  # noqa: F821
+PROGRAMS.update({"python3": _python, "pip": _pip, "pip3": _pip})  # noqa: F821
 PROGRAMS["kolla-ansible"] = _kolla_ansible  # noqa: F821, the table of `bootstrap.py`, which runs before this file

@@ -409,13 +409,20 @@ export interface CloudState {
   deployment?: Deployment;
 }
 
-/** What Kolla-Ansible put on the hosts. */
+/**
+ * How the learner gets `kolla-ansible`. `none`: this lab does without it. `venv`: to install in a virtual environment.
+ * `active`: it is there, and this environment is active. `system`: it is there for every user.
+ */
+export type KollaTools = 'none' | 'venv' | 'active' | 'system';
+
+/** The deploy host, and what Kolla-Ansible put on the others. */
 export interface Deployment {
+  tools: KollaTools;
+  /** The two network interfaces of each host: the first has its address, the second has none. */
+  interfaces: [string, string];
   /** The texts of the files, by their MD5: many hosts have the same ones. */
   texts: Record<string, string>;
   hosts: Record<string, DeployedHost>;
-  /** The learner's own settings, by path: the files of `/etc/kolla/config` on the deploy host. */
-  sources: Record<string, string>;
   /** What its runs created besides files and containers: databases, accounts, services, settings of the kernel. */
   created: string[];
   /** The cells of Nova, as `nova-manage cell_v2 list_cells` shows them. */
@@ -424,6 +431,10 @@ export interface Deployment {
 
 /** Files are paths with the MD5 of their text. */
 export interface DeployedHost {
+  /** A new server: a system, and nothing of Kolla-Ansible. */
+  bare: boolean;
+  /** Ansible has already sent something to it. */
+  reached: boolean;
   files: Record<string, string>;
   folders: string[];
   containers: Record<string, DeployedContainer>;

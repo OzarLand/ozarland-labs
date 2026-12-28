@@ -1,0 +1,94 @@
+/** What a new server says about itself: an Ubuntu 24.04, and nothing of OpenStack. The outputs are rebuilt by hand. */
+import { defineCommand } from 'just-bash';
+import { hostAddress } from '../engine/hosts.ts';
+import { stableHex } from '../engine/ids.ts';
+import { fail, out } from './network-tools.ts';
+import type { ToolResult } from './network-tools.ts';
+import type { Machine } from './host-tools.ts';
+
+export const bareFiles = {
+  '/etc/os-release': `PRETTY_NAME="Ubuntu 24.04.3 LTS"
+NAME="Ubuntu"
+VERSION_ID="24.04"
+VERSION="24.04.3 LTS (Noble Numbat)"
+VERSION_CODENAME=noble
+ID=ubuntu
+ID_LIKE=debian
+`,
+};
+
+const absent = (what: string) => fail(`${what}: not simulated in this lab.`, 1);
+
+const mac = (seed: string) => `0c:42:a1:${stableHex(seed).slice(0, 6).match(/../g)!.join(':')}`;
+
+/** The addresses of the machine: all of them, or those of one interface. */
+function ip(args: string[], { host, state }: Machine): ToolResult {
+  const brief = args.some((a) => /^-br(ief)?$/.test(a));
+  const [object = '', ...rest] = args.filter((a) => !/^-(br(ief)?|4|c(olor)?)$/.test(a));
+  const words = rest.filter((w) => !/^(s|sh|show|ls|list|dev)$/.test(w));
+  const links = /^l(ink)?$/.test(object);
+  if (!(links || /^a(d(dr?(ess)?)?)?$/.test(object)) || words.length > 1) return absent(`ip ${args.join(' ')}`);
+  const [first, second] = state.deployment!.interfaces;
+  const address = hostAddress(state, host);
+  const known = [
+    { name: 'lo', mac: '00:00:00:00:00:00', address: '127.0.0.1/8', state: 'UNKNOWN' },
+    { name: first, mac: mac(`${host.name} ${first}`), address: `${address}/24`, state: 'UP' },
+    { name: second, mac: mac(`${host.name} ${second}`), address: '', state: 'UP' },
+  ];
+  const shown = words[0] ? known.filter((i) => i.name === words[0]) : known;
+  if (!shown.length) return fail(`Device "${words[0]}" does not exist.`, 1);
+  if (brief) return out(shown.map((i) => `${i.name.padEnd(16)} ${i.state.padEnd(14)} ${links ? i.mac : i.address} \n`).join(''));
+  return out(
+    shown
+      .map((i) => {
+        const lo = i.name === 'lo';
+        const lines = [
+          `${known.indexOf(i) + 1}: ${i.name}: <${lo ? 'LOOPBACK' : 'BROADCAST,MULTICAST'},UP,LOWER_UP> mtu ${lo ? 65536 : 1500} qdisc ${lo ? 'noqueue' : 'fq_codel'} state ${i.state} group default qlen 1000`,
+          `    link/${lo ? 'loopback' : 'ether'} ${i.mac} brd ${lo ? '00:00:00:00:00:00' : 'ff:ff:ff:ff:ff:ff'}`,
+          ...(i.address && !links
+            ? [`    inet ${i.address} ${lo ? '' : 'brd 192.0.2.255 '}scope ${lo ? 'host' : 'global'} ${i.name}`, '       valid_lft forever preferred_lft forever']
+            : []),
+        ];
+        return `${lines.join('\n')}\n`;
+      })
+      .join(''),
+  );
+}
+
+/** A size as `free -h` writes it: one digit after the point below ten. */
+function human(mib: number): string {
+  const [value, unit] = mib >= 1024 ? [mib / 1024, 'Gi'] : [mib, 'Mi'];
+  return `${value < 10 ? (Math.floor(value * 10) / 10).toFixed(1) : Math.floor(value)}${unit}`;
+}
+
+function free(args: string[], { host }: Machine): ToolResult {
+  if (args.length > 1 || (args[0] && !/^(-h|--human|-m|--mebi)$/.test(args[0]))) return absent(`free ${args.join(' ')}`);
+  // The kernel keeps a little of it.
+  const total = host.ram - 400;
+  const used = 540;
+  const cache = 780;
+  const write = !args[0] ? (n: number) => String(n * 1024) : args[0].includes('m') && args[0] !== '--human' ? String : human;
+  const row = (title: string, values: string[]) => `${title.padEnd(8)}${values.map((v) => v.padStart(12)).join('')}\n`;
+  return out(
+    row('', ['total', 'used', 'free', 'shared', 'buff/cache', 'available']) +
+      row('Mem:', [total, used, total - used - cache, 1, cache, total - used - 200].map(write)) +
+      row('Swap:', args[0]?.includes('h') ? ['0B', '0B', '0B'] : ['0', '0', '0']),
+  );
+}
+
+function lsblk(args: string[], { host }: Machine): ToolResult {
+  if (args.length) return absent(`lsblk ${args.join(' ')}`);
+  return out(`NAME   MAJ:MIN RM  SIZE RO TYPE MOUNTPOINTS
+sda      8:0    0 ${`${host.disk}G`.padStart(5)}  0 disk 
+├─sda1   8:1    0 ${`${host.disk - 1}G`.padStart(5)}  0 part /
+└─sda2   8:2    0    1G  0 part /boot/efi
+`);
+}
+
+/** No `docker` among them: the shell itself says that it does not know it. */
+export const bareCommands = (machine: () => Machine) => [
+  defineCommand('ip', async (args) => ip(args, machine())),
+  defineCommand('free', async (args) => free(args, machine())),
+  defineCommand('lsblk', async (args) => lsblk(args, machine())),
+  defineCommand('nproc', async (args) => (args.length ? absent(`nproc ${args.join(' ')}`) : out(`${machine().host.vcpus}\n`))),
+];

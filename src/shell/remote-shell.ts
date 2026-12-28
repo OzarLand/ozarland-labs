@@ -17,6 +17,9 @@ export interface Place {
   advice: string;
 }
 
+/** Words, as a line of the shell that gives them back unchanged. */
+export const quoted = (args: string[]) => args.map((a) => `'${a.replaceAll("'", "'\\''")}'`).join(' ');
+
 /** The files of a folder, by full path. The empty `.keep` files only make their folder exist. */
 export async function filesUnder(fs: Bash['fs'], root: string, limit = Infinity): Promise<Record<string, string>> {
   const files: Record<string, string> = {};
@@ -70,8 +73,7 @@ export abstract class RemoteShell {
         say('whoami', user),
         // Nobody asks for a password.
         defineCommand('sudo', async (args, ctx) => {
-          const line = args.map((a) => `'${a.replaceAll("'", "'\\''")}'`).join(' ');
-          return ctx.exec!(line, { cwd: ctx.cwd });
+          return ctx.exec!(quoted(args), { cwd: ctx.cwd });
         }),
         defineCommand('sleep', async (args) => {
           await sleep(Number.parseFloat(args[0] ?? '') || 0);

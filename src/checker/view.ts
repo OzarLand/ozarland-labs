@@ -1,6 +1,8 @@
 /** A simple picture of the cloud, with names instead of identifiers. The checks and the map of the page read it. */
 import { RESERVED, wantedForCompute } from '../engine/deployed.ts';
 import { RESERVED_RAM, domains, helperRuns, plugsNow, serviceUp } from '../engine/hosts.ts';
+import { deployView } from './deploy-files.ts';
+import type { DeployView, Files } from './deploy-files.ts';
 import type { CloudState, Port } from '../engine/types.ts';
 import { serverStatus } from '../engine/compute.ts';
 import { interfacesOf } from '../engine/network.ts';
@@ -63,12 +65,21 @@ export interface CloudView {
     kolla_reserved_ram_mb: number;
     /** `kolla-ansible` restarted something else than nova-compute. */
     disturbed: boolean;
+    /** A new server, where nothing is installed. */
+    bare: boolean;
+    /** Ansible has already spoken to it. */
+    reached: boolean;
+    role: string;
+    ram_mb: number;
   }[];
+  /** The computer of the learner, in a lab with Kolla-Ansible. */
+  deploy: DeployView[];
 }
 
 export type Resource = keyof CloudView;
 
-export function viewOf(state: CloudState, now = Date.now() + state.clock_shift): CloudView {
+/** `files`: those of the learner's computer, which count when it is the deploy host. */
+export function viewOf(state: CloudState, files: Files = {}, now = Date.now() + state.clock_shift): CloudView {
   const project = state.projects[0]!.id;
   const own = <T extends { project_id: string }>(items: T[]) => items.filter((i) => i.project_id === project);
   const networkName = (id: string | null) => state.networks.find((n) => n.id === id)?.name ?? '';
@@ -149,6 +160,7 @@ export function viewOf(state: CloudState, now = Date.now() + state.clock_shift):
       };
     }),
     security_group: own(state.security_groups).map((g) => ({ name: g.name })),
+    deploy: state.deployment ? [deployView(state, files)] : [],
     host: state.hosts.map((h) => ({
       name: h.name,
       enabled: h.enabled,
@@ -159,7 +171,11 @@ export function viewOf(state: CloudState, now = Date.now() + state.clock_shift):
       guests: domains(state, h).map(({ id }) => [...state.servers, ...h.leftovers].find((s) => s.id === id)!.name),
       plugs: plugsNow(h, now),
       reserved_ram_mb: h.reserved_ram,
-      kolla_reserved_ram_mb: state.deployment && h.role === 'compute' ? Number(wantedForCompute(state.deployment, h.name, RESERVED) ?? RESERVED_RAM) : 0,
+      kolla_reserved_ram_mb: state.deployment && h.role === 'compute' ? Number(wantedForCompute(files, h.name, RESERVED) ?? RESERVED_RAM) : 0,
+      role: h.role,
+      ram_mb: h.ram,
+      bare: state.deployment?.hosts[h.name]?.bare ?? false,
+      reached: state.deployment?.hosts[h.name]?.reached ?? false,
       disturbed: Object.entries(state.deployment?.hosts[h.name]?.containers ?? {}).some(([n, c]) => n !== 'nova_compute' && c.started_at !== null),
       restarted: Object.entries(h.helpers).filter(([, c]) => c.restarted && helperRuns(c, now)).map(([n]) => n),
     })),

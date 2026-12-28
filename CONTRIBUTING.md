@@ -60,6 +60,13 @@ count a VM that is no longer there.
 `control_hosts` adds the control host, and makes the terminal a deploy host: `/etc/kolla`, the inventory `multinode` and
 the real `kolla-ansible`. The build deploys Nova once on the hosts of the lab, and the learner starts from there.
 
+`deploy_host` says how far this work has gone. With `servers: empty`, the hosts are new and there is no cloud yet.
+`kolla_ansible: venv` lets the learner install it, `active` finds it installed; `inventory` and `configuration` are absent,
+the examples, or ready. `clouds/three-servers.yaml` is the start of the path about Kolla-Ansible.
+
+A file of `paths/` puts labs in an order. They leave the lists of the home page, and the path gets its own page. A step
+without `lab` is one to come.
+
 The learner can go inside a VM that has `open: true`, with a few commands that look at its network. Outside the cloud,
 there are only `mirror.example.com` and a DNS server, `192.0.2.53`.
 

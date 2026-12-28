@@ -5,9 +5,13 @@ import type { InitialFiles } from 'just-bash';
 type Write = Parameters<InMemoryFs['writeFile']>;
 type Copy = Parameters<InMemoryFs['cp']>;
 
+/** The programs of a virtual environment. The list of files that is saved has no modes: the place says it. */
+const isProgram = (path: string) => /\/bin\/[^/]+$/.test(path) && !path.endsWith('/activate');
+
 export class Files extends InMemoryFs {
-  constructor(files: InitialFiles) {
-    super(files);
+  constructor(files: Record<string, string>) {
+    const known = Object.entries(files).map(([path, content]) => [path, isProgram(path) ? { content, mode: 0o755 } : content]);
+    super(Object.fromEntries(known) as InitialFiles);
   }
 
   private async needFolder(path: string): Promise<void> {
@@ -17,7 +21,8 @@ export class Files extends InMemoryFs {
 
   override async writeFile(...args: Write): Promise<void> {
     await this.needFolder(args[0]);
-    return super.writeFile(...args);
+    await super.writeFile(...args);
+    if (isProgram(args[0])) await this.chmod(args[0], 0o755);
   }
 
   override async appendFile(...args: Write): Promise<void> {

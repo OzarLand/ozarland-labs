@@ -1,5 +1,6 @@
 /** The shell of the learner: a simulated bash where `openstack` is the real client. */
 import { Bash, defineCommand } from 'just-bash';
+import type { CommandContext } from 'just-bash';
 import type { RunRequest, RunResult } from '../client/runtime.ts';
 import { networkHost } from '../engine/dhcp.ts';
 import { hostAddress, isUp } from '../engine/hosts.ts';
@@ -9,15 +10,19 @@ import type { CloudState } from '../engine/types.ts';
 import { HostShell } from './host-shell.ts';
 import { ipmitool } from './host-tools.ts';
 import type { Machine } from './host-tools.ts';
-import { NO_NAME, nc, ping, ssh } from './network-tools.ts';
+import { NO_NAME, fail, nc, out, ping, ssh } from './network-tools.ts';
 import type { Destination, NetworkHost } from './network-tools.ts';
-import { filesUnder, replaceFiles } from './remote-shell.ts';
+import { filesUnder, quoted, replaceFiles } from './remote-shell.ts';
 import type { RemoteShell } from './remote-shell.ts';
-import { DEPLOY_HOST, ETC, SOURCES } from '../engine/deployed.ts';
+import { ETC, SOURCES } from '../engine/deployed.ts';
 import { Files } from './files.ts';
 import { NotSimulated, VmShell, isOpen } from './vm-shell.ts';
 
 export const HOME = '/home/learner';
+/** The virtual environment of the path about Kolla-Ansible. */
+export const VENV = `${HOME}/kolla-venv`;
+/** The programs that come with Kolla-Ansible. */
+const KOLLA_PROGRAMS = ['kolla-ansible', 'kolla-genpwd', 'ansible', 'ansible-inventory'];
 /** What the learner's files may weigh when they travel to the client and to the saved progress. */
 const FILES_LIMIT = 256 * 1024;
 
@@ -27,10 +32,12 @@ export interface ShellHost {
   advance(seconds: number): Promise<void>;
   /** Acts on a compute host, or on its power. */
   operate(host: string, action: HostAction, container?: string): Promise<void>;
-  /** Someone edited the files of a host under `/etc/kolla`, or the settings of the deploy host. */
+  /** Someone edited the files of a host under `/etc/kolla`. */
   edit(host: string, files: Record<string, string>): Promise<void>;
   /** The cloud after the last command. */
   state(): CloudState;
+  /** Shows a text to change, at one of its lines. Nothing comes back when the learner leaves it as it is. */
+  editText?(path: string, text: string, line: number): Promise<string | undefined>;
 }
 
 export interface ShellResult {
@@ -51,20 +58,15 @@ export class Shell {
   private screen = { terminal: true, columns: 80, live: false };
   /** Where the learner has files. */
   private readonly folders: string[];
-  /** Tells the cloud which settings the learner wrote for Kolla-Ansible. */
-  private readonly report: () => Promise<void>;
 
   constructor(host: ShellHost, env: Record<string, string>, files: Record<string, string> = {}) {
-    this.env = { ...env, HOME, USER: 'learner' };
-    const deploys = host.state().deployment !== undefined;
-    this.folders = deploys ? [HOME, ETC] : [HOME];
+    const { deployment } = host.state();
+    const tools = deployment?.tools ?? 'none';
+    /** Kolla-Ansible is there from the start, for every user. */
+    const deploys = tools === 'system';
+    this.env = { ...env, HOME, USER: 'learner', ...(tools === 'active' ? { VIRTUAL_ENV: VENV, PATH: `${VENV}/bin:/usr/bin:/bin` } : {}) };
+    this.folders = tools === 'none' ? [HOME] : [HOME, ETC];
     this.settle = () => host.advance(0);
-    this.report = async () => {
-      const { deployment } = host.state();
-      if (!deployment) return;
-      const sources = await filesUnder(this.bash.fs, SOURCES, FILES_LIMIT);
-      if (JSON.stringify(Object.entries(sources).sort()) !== JSON.stringify(Object.entries(deployment.sources).sort())) await host.edit(DEPLOY_HOST, sources);
-    };
     const now = () => Date.now() + host.state().clock_shift;
     const sleep = (seconds: number) => host.advance(seconds);
     /** Only the administrator has a way to the compute hosts. */
@@ -149,29 +151,66 @@ export class Shell {
         exitCode: 1,
       }));
     /** Runs in the page itself, with the files of the learner. */
-    const program = (name: RunRequest['program']) =>
-      defineCommand(name, async (args, ctx) => {
+    const program = (name: string) => defineCommand(name, (args, ctx) => play(name, args, ctx));
+    const play = async (name: string, args: string[], ctx: CommandContext) => {
         const env = Object.fromEntries(ctx.env);
         const files = await this.files();
         const stdin = typeof ctx.stdin === 'string' ? ctx.stdin : '';
         const request = { program: name, args, env, cwd: ctx.cwd, home: HOME, folders: this.folders, stdin, files, ...this.screen };
-        const result = await host.runClient({ ...request, live: name === 'kolla-ansible' && this.screen.live });
+        const result = await host.runClient({ ...request, live: name !== 'openstack' && this.screen.live });
         await replaceFiles(this.bash.fs, files, result.files);
         return { stdout: result.stdout, stderr: result.stderr, exitCode: result.code };
-      });
+    };
+    /** Whatever its name, the page opens the same simple editor. */
     const editor = (name: string) =>
-      defineCommand(name, async () => ({
-        stdout: '',
-        stderr: `${name}: this terminal has no editor. Write a file with echo: one line with ">", the next ones with ">>".\n`,
-        exitCode: 1,
-      }));
+      defineCommand(name, async (args, { fs, cwd }) => {
+        const given = args.findLast((a) => !/^[-+]/.test(a));
+        if (!given) return fail(`${name}: give the name of a file, such as: ${name} notes.txt`, 1);
+        const line = Number(args.find((a) => /^\+\d+$/.test(a)) ?? 1);
+        if (!host.editText) return fail(`${name}: this terminal has no editor. Write a file with echo: one line with ">", the next ones with ">>".`, 1);
+        const path = fs.resolvePath(cwd, given);
+        const there = await fs.exists(path);
+        if (there && (await fs.stat(path)).isDirectory) return fail(`${name}: ${given} is a folder`, 1);
+        const text = await host.editText(path, there ? await fs.readFile(path) : '', line);
+        if (text === undefined) return out('');
+        try {
+          await fs.writeFile(path, text);
+        } catch {
+          return fail(`${name}: ${given}: No such file or directory`, 1);
+        }
+        return out('');
+      });
+    /** What the deploy host has besides Kolla-Ansible. */
+    const deployHost = [
+      defineCommand('sudo', async (args, ctx) => ctx.exec!(quoted(args), { cwd: ctx.cwd })),
+      defineCommand('whoami', async () => out('learner\n')),
+      defineCommand('hostname', async () => out('deploy\n')),
+      // The files have no owner here: every one is the learner's.
+      defineCommand('chown', async (args, { fs, cwd }) => {
+        const [, ...paths] = args.filter((a) => !a.startsWith('-'));
+        for (const path of paths) if (!(await fs.exists(fs.resolvePath(cwd, path)))) return fail(`chown: cannot access '${path}': No such file or directory`, 1);
+        return paths.length ? out('') : fail('chown: missing operand', 1);
+      }),
+      ...['apt', 'apt-get'].map((name) =>
+        defineCommand(name, async (args) =>
+          args.some((a) => a === 'update' || a === 'install')
+            ? out(`${name} is not simulated. The packages that the guide of Kolla-Ansible asks for are already on this computer.\n`)
+            : fail(`${name}: not simulated.`, 1),
+        ),
+      ),
+    ];
+    /** The programs of a virtual environment are small files that lead here. */
+    const inPage = defineCommand('in-page', ([name = '', ...args], ctx) => play(name, args, ctx));
     this.bash = new Bash({
       cwd: HOME,
       env: this.env,
-      fs: new Files({ [`${HOME}/.keep`]: '', '/tmp/.keep': '', ...(deploys ? { [`${SOURCES}/.keep`]: '' } : {}), ...files }),
+      fs: new Files({ [`${HOME}/.keep`]: '', '/tmp/.keep': '', ...(tools === 'none' ? {} : { '/etc/.keep': '' }), ...(deploys ? { [`${SOURCES}/.keep`]: '' } : {}), ...files }),
       customCommands: [
         program('openstack'),
-        deploys ? program('kolla-ansible') : absent('kolla-ansible'),
+        ...(deployment ? deployHost : []),
+        ...(deploys ? KOLLA_PROGRAMS.map(program) : []),
+        ...(tools === 'venv' || tools === 'active' ? [inPage, ...['python3', 'pip', 'pip3'].map(program)] : []),
+        ...(tools === 'none' ? KOLLA_PROGRAMS.map(absent) : []),
         ...['vi', 'vim', 'nano', 'emacs'].map(editor),
         defineCommand('sleep', async (args) => {
           const seconds = Number.parseFloat(args[0] ?? '');
@@ -203,6 +242,11 @@ export class Shell {
     return this.remote ?? null;
   }
 
+  /** The virtual environment in use, as the prompt shows it. */
+  get venv(): string {
+    return this.remote ? '' : (this.env.VIRTUAL_ENV?.split('/').at(-1) ?? '');
+  }
+
   /** The OpenStack account that the next command uses. */
   get account(): string {
     return this.env.OS_USERNAME ?? '';
@@ -213,11 +257,15 @@ export class Shell {
     const terminal = !/[|>`]|\$\(/.test(line);
     this.screen = { terminal, columns, live: terminal && !/[;&]/.test(line) };
     if (this.remote) return this.runRemote(this.remote, line, columns, signal);
+    if (line.trim() === 'deactivate' && this.env.VIRTUAL_ENV) {
+      const { VIRTUAL_ENV: left, ...rest } = this.env;
+      this.env = { ...rest, PATH: rest.PATH!.split(':').filter((p) => p !== `${left}/bin`).join(':') };
+      return { stdout: '', stderr: '', code: 0 };
+    }
     const env = { ...this.env, COLUMNS: String(columns) };
     const result = await this.bash.exec(line, { env, cwd: this.cwd, ...(signal ? { signal } : {}) });
     this.env = result.env;
     this.cwd = result.env.PWD ?? this.cwd;
-    await this.report();
     return { stdout: result.stdout, stderr: result.stderr, code: result.exitCode };
   }
 
