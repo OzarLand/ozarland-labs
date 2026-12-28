@@ -14,6 +14,7 @@ import { image } from './image.ts';
 import { compute, settleServers } from './compute.ts';
 import { network } from './network.ts';
 import { placement } from './placement-api.ts';
+import { databaseAnswers } from './database.ts';
 import { endpoints, isServed } from './services.ts';
 import { settleVolumes, volume } from './volumes.ts';
 import type { CloudState, Project, User } from './types.ts';
@@ -79,6 +80,11 @@ export class Cloud {
       const secure = protocol === 'https:';
       const text = `HTTP${secure ? 'S' : ''}ConnectionPool(host='${hostname}', port=${port || (secure ? 443 : 80)}): Max retries exceeded with url: ${pathname} (Caused by NewConnectionError('Failed to establish a new connection: [Errno 111] Connection refused'))`;
       return { status: 0, headers: {}, body: text };
+    }
+    // Keystone says its versions without the database, and nothing else. The client never gets further.
+    if (!databaseAnswers(this.state) && !(service === 'identity' && method === 'GET' && /^\/(v3\/?)?$/.test(pathname))) {
+      const known = service === 'identity';
+      return errorResponse(service as Service, known ? new ApiError(500, 'Internal Server Error', 'An unexpected error prevented the server from fulfilling your request.') : new ApiError(501, 'notImplemented', 'What this service says without its database is not simulated.'));
     }
     const answer = this.answer(method, new URL(`${CLOUD_URL}/${service}${pathname}${search}`), headers, body);
     // The services write their links with the address of the other labs.

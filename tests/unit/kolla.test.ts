@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { agents } from '../../src/engine/agents.ts';
+import { databaseAnswers, databaseLog, databaseStarted, strangeSetting } from '../../src/engine/database.ts';
+import type { DeployedContainer } from '../../src/engine/types.ts';
 import { frontendAt, portOf } from '../../src/engine/frontends.ts';
 import { deployedCertificates, haproxyStarts, renewedCertificate, served } from '../../src/engine/certificates.ts';
 import { parse } from 'yaml';
@@ -379,4 +381,33 @@ it('opens the ports that HAProxy has read, not those of its files', () => {
   expect(portOf({ deployment: d }, 'horizon_front')).toBe(8088);
   containers.haproxy.stopped_at = 1;
   expect(portOf({ deployment: d }, 'horizon_front')).toBeUndefined();
+});
+
+describe('the database', () => {
+  const conf = (line: string) => `[client]\nanything = 1\n[mysqld]\nport = 3306\n${line}\n[server]\npid-file = /p\n`;
+  it('refuses a word that is almost right, and does not judge the others', () => {
+    expect(strangeSetting(conf('max-connections = 4000'))).toBeUndefined();
+    expect(strangeSetting(conf('max_conections = 4000'))).toEqual({ line: 'max_conections=4000', misspelled: true });
+    expect(strangeSetting(conf('aria_pagecache_buffer_size = 1G'))).toMatchObject({ misspelled: false });
+  });
+
+  it('stops again at each start, until its file is right', () => {
+    const d = newDeployment(['control-1']);
+    const container: DeployedContainer = { params: '', loaded: {}, started_at: null };
+    const load = (line: string) => {
+      writeFile(d, 'control-1', '/cnf', conf(line));
+      container.loaded = { '/etc/mysql/my.cnf': d.hosts['control-1']!.files['/cnf']! };
+    };
+    load('max_conections = 4000');
+    databaseStarted(d, container, 1_000);
+    expect(databaseLog(d, container, 26_000).match(/unknown variable 'max_conections=4000'/g)).toHaveLength(3);
+    d.in_service = true;
+    d.hosts['control-1']!.containers.mariadb = container;
+    expect(databaseAnswers({ deployment: d })).toBe(false);
+    load('max_connections = 4000');
+    delete container.stopped_at;
+    databaseStarted(d, container, 60_000);
+    expect(databaseAnswers({ deployment: d })).toBe(true);
+    expect(databaseLog(d, container, 60_000)).toMatch(/^\S+ 00:01:00 0 \[Note\] .*ready for connections\.\n$/);
+  });
 });

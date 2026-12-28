@@ -6,6 +6,7 @@
  * scripts of the images of Kolla 22.2.0. Only what the roles of Nova use is here; the rest is refused.
  */
 import { md5 } from 'js-md5';
+import { DATABASE, POSITION, databaseStarted, logTime, strangeSetting } from './database.ts';
 import { haproxyStarts } from './certificates.ts';
 import type { Cloud } from './cloud.ts';
 import { imageId, shortName } from './containers.ts';
@@ -227,8 +228,13 @@ function startAgain(call: Call): Answer {
   if (!loadFiles(cloud.state, host, args.name)) {
     return failed(`Not simulated: a file that ${args.name} needs is missing in ${folderOf(args.name)}.`);
   }
+  if (args.name === DATABASE) {
+    const strange = strangeSetting(textOf(deployment, kept.loaded['/etc/mysql/my.cnf']) ?? '');
+    if (strange && !strange.misspelled) return failed(`Not simulated: MariaDB with the setting "${strange.line}". This cloud cannot say whether MariaDB knows it.`);
+  }
   kept.started_at = cloud.now();
   delete kept.stopped_at;
+  if (args.name === DATABASE) databaseStarted(deployment, kept, cloud.now());
   if (args.name === 'haproxy' && !haproxyStarts(deployment, kept.loaded)) kept.stopped_at = cloud.now();
   if (hasAgents(deployment, host.name) && (args.name === agentOf(host).container || host.helpers[args.name])) {
     operate(cloud, host.name, 'unit-restart', args.name);
@@ -287,10 +293,20 @@ function runOnce(call: Call): Answer {
     return printed('');
   }
   if (args.name === 'mariabackup') return takeBackup(call);
+  if (args.name === 'mariadb_wsrep_recovery') return findPosition(call);
   // `nova-manage db sync`, which writes in its log.
   if (!command && /^nova_(api|cell)_bootstrap$/.test(args.name)) return printed('');
   if (deployment.hosts[host.name]!.bare) return prepare(call);
   return absent(`The container ${args.name}`);
+}
+
+/** MariaDB starts only to write how far its data goes: `mariadb-recovery` compares this number between the servers. */
+function findPosition({ cloud, deployment, host }: Call): Answer {
+  const container = deployment.hosts[host.name]!.containers[DATABASE]!;
+  const strange = strangeSetting(textOf(deployment, deployment.hosts[host.name]!.files[`${folderOf(DATABASE)}/galera.cnf`]) ?? '');
+  if (strange) return exited;
+  (container.log ??= []).push({ at: cloud.now(), text: `${logTime(cloud.now())} 0 [Note] WSREP: Recovered position: ${POSITION}` });
+  return printed('');
 }
 
 /** The role gives the backup a user of its own and its files, once `enable_mariabackup` is on and somebody reconfigures. */

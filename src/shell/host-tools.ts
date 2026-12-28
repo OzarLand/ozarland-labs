@@ -8,6 +8,7 @@ import type { Known } from '../engine/containers.ts';
 import { LONG_AGO, healthOf } from '../engine/health.ts';
 import { fail, out } from './network-tools.ts';
 import type { ToolResult } from './network-tools.ts';
+import { DATABASE } from '../engine/database.ts';
 import { stableHex } from '../engine/ids.ts';
 
 export interface Machine {
@@ -166,7 +167,7 @@ function container(m: Machine, name: string) {
     health,
     status: running
       ? `Up ${ago(now - started!)}${shown ? ` (${shown})` : ''}`
-      : `Exited (0) ${ago(now - (stopped ?? now))} ago`,
+      : `Exited (${place?.containers[name]?.failing_since === undefined ? 0 : 1}) ${ago(now - (stopped ?? now))} ago`,
   };
 }
 type Container = ReturnType<typeof container>;
@@ -323,9 +324,10 @@ export async function systemctl(args: string[], m: Machine): Promise<ToolResult>
     const isAgent = name === agentOf(host).container;
     const helper = host.helpers[name];
     const kept = m.state.deployment?.hosts[host.name]?.containers[name];
-    const active = isAgent ? host.agent.unit_active : helper ? helperRuns(helper, now) : !kept?.stopped_at;
+    const failing = kept?.failing_since !== undefined;
+    const active = isAgent ? host.agent.unit_active : helper ? helperRuns(helper, now) : failing || !kept?.stopped_at;
     const stopping = helper?.stops_at && now < helper.stops_at;
-    const waiting = active && isAgent && !agentRuns(host, now);
+    const waiting = failing || (active && isAgent && !agentRuns(host, now));
     const word = stopping ? 'deactivating' : waiting ? 'activating' : active ? 'active' : 'inactive';
     if (command === 'is-enabled') text += 'enabled\n';
     else if (command === 'is-active') {
@@ -346,13 +348,13 @@ export async function systemctl(args: string[], m: Machine): Promise<ToolResult>
       if (word !== 'active') code = 3;
     } else {
       // What Kolla-Ansible stopped can start again.
-      if (command === 'start' && kept?.stopped_at && !isAgent && !helper) {
+      if (command !== 'stop' && kept?.stopped_at && !isAgent && !helper) {
         await m.act('unit-start', name);
         continue;
       }
       // It looks at its disk again.
-      if (command === 'restart' && name === 'cinder_volume' && !kept?.stopped_at) {
-        await m.act('unit-restart', name);
+      if ((command === 'restart' && name === 'cinder_volume') || (command !== 'start' && name === DATABASE)) {
+        await m.act(`unit-${command as 'stop' | 'restart'}`, name);
         continue;
       }
       if (!isAgent && (!helper || (command === 'stop' && name === LIBVIRT))) return absent(`systemctl ${command} ${unit}`);

@@ -10,6 +10,7 @@ import type { Cloud } from './cloud.ts';
 import { stableId } from './ids.ts';
 import { changeDisk, groupOf } from './lvm.ts';
 import type { LvmAction } from './lvm.ts';
+import { DATABASE, databaseStarted, databaseStopped } from './database.ts';
 import { RESERVED, TIME_SERVICE, loadFiles, runningNova, setting } from './deployed.ts';
 import type { CloudState, Helper, Host, LogLine, Server } from './types.ts';
 
@@ -453,10 +454,14 @@ export function operate(cloud: Cloud, name: string, action: HostAction, containe
     kept.started_at = now;
     delete kept.stopped_at;
   }
-  if (kept && action === 'unit-stop') kept.stopped_at = now;
+  if (kept && action === 'unit-stop') {
+    if (container === DATABASE) databaseStopped(kept, now);
+    kept.stopped_at = now;
+  }
   if (container && container !== agentOf(host).container) {
     if (container === OVS_SWITCH && action !== 'unit-start' && helperRuns(host.helpers[container]!, now)) cutNetwork(state, host);
     if (action !== 'unit-stop') loadFiles(state, host, container);
+    if (action !== 'unit-stop' && container === DATABASE) databaseStarted(state.deployment!, kept!, now);
     // The others are there or not: their work is not simulated.
     if (host.helpers[container]) operateHelper(host, container, action, now);
     return;
