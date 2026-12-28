@@ -414,6 +414,8 @@ export interface Deployment {
   /** The texts of the files, by their MD5: many hosts have the same ones. */
   texts: Record<string, string>;
   hosts: Record<string, DeployedHost>;
+  /** The learner's own settings, by path: the files of `/etc/kolla/config` on the deploy host. */
+  sources: Record<string, string>;
   /** What its runs created besides files and containers: databases, accounts, services, settings of the kernel. */
   created: string[];
   /** The cells of Nova, as `nova-manage cell_v2 list_cells` shows them. */
@@ -424,8 +426,6 @@ export interface Deployment {
 export interface DeployedHost {
   files: Record<string, string>;
   folders: string[];
-  /** What Kolla-Ansible wrote last. Someone may have changed a file since. */
-  written: Record<string, string>;
   containers: Record<string, DeployedContainer>;
 }
 

@@ -38,7 +38,8 @@ const VALUED = ['-t', '--tags', '-i', '--inventory', '-l', '--limit', '-e', '--e
 
 /** Why this lab cannot run a command of `kolla-ansible`, said before it starts. */
 export function refuse(args: string[]): string | undefined {
-  if (!args.length || args.some((a) => ['-h', '--help', '--version'].includes(a)) || args[0] === 'help') return undefined;
+  if (!args.length) return `Give a command. This lab runs ${COMMANDS.join(', ')}. For example: kolla-ansible reconfigure -i multinode -t nova`;
+  if (args.some((a) => ['-h', '--help', '--version'].includes(a)) || args[0] === 'help') return undefined;
   const values = (...names: string[]) =>
     args.flatMap((a, i) => {
       const [name, value] = a.split(/=(.*)/s);
@@ -105,7 +106,7 @@ function file({ deployment, host, args, dry }: Call): Answer {
   const known = path in place.files || place.folders.includes(path);
   if (state === 'absent') {
     if (known && !dry) {
-      for (const list of [place.files, place.written]) for (const p of Object.keys(list)) if (p === path || p.startsWith(`${path}/`)) delete list[p];
+      for (const p of Object.keys(place.files)) if (p === path || p.startsWith(`${path}/`)) delete place.files[p];
       place.folders = place.folders.filter((p) => p !== path && !p.startsWith(`${path}/`));
     }
     return { changed: known, path, state };
@@ -122,7 +123,7 @@ function file({ deployment, host, args, dry }: Call): Answer {
 function copy({ deployment, host, args, content, dry }: Call): Answer {
   if (content === undefined) return absent('The module "copy" without a file');
   const changed = textOf(deployment, deployment.hosts[host.name]!.files[args.dest]) !== content;
-  if (!dry) writeFile(deployment, host.name, args.dest, content, true);
+  if (!dry) writeFile(deployment, host.name, args.dest, content);
   return { changed, dest: args.dest };
 }
 

@@ -13,7 +13,8 @@ import { NO_NAME, nc, ping, ssh } from './network-tools.ts';
 import type { Destination, NetworkHost } from './network-tools.ts';
 import { filesUnder, replaceFiles } from './remote-shell.ts';
 import type { RemoteShell } from './remote-shell.ts';
-import { ETC } from '../engine/deployed.ts';
+import { DEPLOY_HOST, ETC, SOURCES } from '../engine/deployed.ts';
+import { Files } from './files.ts';
 import { NotSimulated, VmShell, isOpen } from './vm-shell.ts';
 
 export const HOME = '/home/learner';
@@ -26,7 +27,7 @@ export interface ShellHost {
   advance(seconds: number): Promise<void>;
   /** Acts on a compute host, or on its power. */
   operate(host: string, action: HostAction, container?: string): Promise<void>;
-  /** Someone edited the files of a host, under `/etc/kolla`. */
+  /** Someone edited the files of a host under `/etc/kolla`, or the settings of the deploy host. */
   edit(host: string, files: Record<string, string>): Promise<void>;
   /** The cloud after the last command. */
   state(): CloudState;
@@ -50,12 +51,20 @@ export class Shell {
   private screen = { terminal: true, columns: 80, live: false };
   /** Where the learner has files. */
   private readonly folders: string[];
+  /** Tells the cloud which settings the learner wrote for Kolla-Ansible. */
+  private readonly report: () => Promise<void>;
 
   constructor(host: ShellHost, env: Record<string, string>, files: Record<string, string> = {}) {
     this.env = { ...env, HOME, USER: 'learner' };
     const deploys = host.state().deployment !== undefined;
     this.folders = deploys ? [HOME, ETC] : [HOME];
     this.settle = () => host.advance(0);
+    this.report = async () => {
+      const { deployment } = host.state();
+      if (!deployment) return;
+      const sources = await filesUnder(this.bash.fs, SOURCES, FILES_LIMIT);
+      if (JSON.stringify(Object.entries(sources).sort()) !== JSON.stringify(Object.entries(deployment.sources).sort())) await host.edit(DEPLOY_HOST, sources);
+    };
     const now = () => Date.now() + host.state().clock_shift;
     const sleep = (seconds: number) => host.advance(seconds);
     /** Only the administrator has a way to the compute hosts. */
@@ -159,7 +168,7 @@ export class Shell {
     this.bash = new Bash({
       cwd: HOME,
       env: this.env,
-      files: { [`${HOME}/.keep`]: '', '/tmp/.keep': '', ...(deploys ? { [`${ETC}/config/.keep`]: '' } : {}), ...files },
+      fs: new Files({ [`${HOME}/.keep`]: '', '/tmp/.keep': '', ...(deploys ? { [`${SOURCES}/.keep`]: '' } : {}), ...files }),
       customCommands: [
         program('openstack'),
         deploys ? program('kolla-ansible') : absent('kolla-ansible'),
@@ -208,6 +217,7 @@ export class Shell {
     const result = await this.bash.exec(line, { env, cwd: this.cwd, ...(signal ? { signal } : {}) });
     this.env = result.env;
     this.cwd = result.env.PWD ?? this.cwd;
+    await this.report();
     return { stdout: result.stdout, stderr: result.stderr, code: result.exitCode };
   }
 

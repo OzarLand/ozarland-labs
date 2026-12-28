@@ -8,6 +8,13 @@
 
 A container copies its files when it starts. That is why `genconfig` alone changes nothing for Nova.
 
+And Nova tells Placement, which counts the memory for the scheduler. Look at `reserved`, on the line `MEMORY_MB`:
+
+```
+source admin-openrc
+openstack resource provider inventory list $(openstack resource provider list --name compute-1 -f value -c uuid)
+```
+
 **The name of your file says who gets the setting.**
 
 | File in `/etc/kolla/config/` | Who gets it |

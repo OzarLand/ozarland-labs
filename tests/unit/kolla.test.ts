@@ -4,7 +4,7 @@ import { parse } from 'yaml';
 import { buildCloud, changeCloud } from '../../src/engine/build.ts';
 import type { CloudDescription } from '../../src/engine/build.ts';
 import { Cloud } from '../../src/engine/cloud.ts';
-import { editFiles, loadFiles, newDeployment, runningNova, setting, writeFile, writtenNova } from '../../src/engine/deployed.ts';
+import { editFiles, loadFiles, newDeployment, runningNova, setting, wantedForCompute, writeFile } from '../../src/engine/deployed.ts';
 import { refuse, runModule } from '../../src/engine/kolla.ts';
 
 const NOW = Date.now();
@@ -24,6 +24,7 @@ it('says which commands the lab can run, before they start', () => {
   const why = (line: string) => refuse(line.split(' ').filter(Boolean));
   expect(why('reconfigure -i multinode -t nova')).toBeUndefined();
   expect(why('-i multinode genconfig --tags=nova --limit compute-1')).toBeUndefined();
+  expect(why('')).toContain('Give a command');
   expect(why('--help')).toBeUndefined();
   expect(why('upgrade -i multinode -t nova')).toContain('"upgrade" is not simulated');
   expect(why('reconfigure -i multinode')).toContain('Add "-t nova"');
@@ -39,23 +40,35 @@ it('reads a setting as oslo.config does', () => {
   expect(setting(text, 'other', 'b')).toBeUndefined();
 });
 
-it('keeps three texts apart: written by Kolla-Ansible, on the host, read by the service', () => {
+it('keeps two texts apart: on the host, and read by the service', () => {
   const d = deployment();
   d.hosts['compute-1']!.containers.nova_compute = { loaded: {} } as never;
-  writeFile(d, 'compute-1', `${FOLDER}/config.json`, CONFIG, true);
-  writeFile(d, 'compute-1', `${FOLDER}/nova.conf`, 'first', true);
+  writeFile(d, 'compute-1', `${FOLDER}/config.json`, CONFIG);
+  writeFile(d, 'compute-1', `${FOLDER}/nova.conf`, 'first');
   expect(runningNova(d, 'compute-1')).toBe('');
   expect(loadFiles(cloud.state, compute(), 'nova_compute')).toBe(true);
   expect(runningNova(d, 'compute-1')).toBe('first');
   editFiles(cloud.state, 'compute-1', { [`${FOLDER}/config.json`]: CONFIG, [`${FOLDER}/nova.conf`]: 'by hand' });
-  expect([runningNova(d, 'compute-1'), writtenNova(d, 'compute-1')]).toEqual(['first', 'first']);
+  expect(runningNova(d, 'compute-1')).toBe('first');
   loadFiles(cloud.state, compute(), 'nova_compute');
-  expect([runningNova(d, 'compute-1'), writtenNova(d, 'compute-1')]).toEqual(['by hand', 'first']);
+  expect(runningNova(d, 'compute-1')).toBe('by hand');
+});
+
+it('reads the settings of the deploy host in the order of Kolla-Ansible', () => {
+  const write = (files: Record<string, string>) =>
+    editFiles(cloud.state, 'localhost', Object.fromEntries(Object.entries(files).map(([name, value]) => [`/etc/kolla/config/${name}`, `[DEFAULT]\na = ${value}\n`])));
+  const wanted = () => ['compute-1', 'compute-2'].map((h) => wantedForCompute(deployment(), h, 'a'));
+  write({ 'nova.conf': '1', 'nova/nova-scheduler.conf': '9' });
+  expect(wanted()).toEqual(['1', '1']);
+  write({ 'nova.conf': '1', 'nova/compute-1/nova.conf': '3', 'nova/nova-compute.conf': '2' });
+  expect(wanted()).toEqual(['3', '2']);
+  write({});
+  expect(wanted()).toEqual([undefined, undefined]);
 });
 
 it('does not start a container that misses one of its files', () => {
   deployment().hosts['compute-1']!.containers.nova_compute = { loaded: {} } as never;
-  writeFile(deployment(), 'compute-1', `${FOLDER}/config.json`, CONFIG, true);
+  writeFile(deployment(), 'compute-1', `${FOLDER}/config.json`, CONFIG);
   expect(loadFiles(cloud.state, compute(), 'nova_compute')).toBe(false);
 });
 

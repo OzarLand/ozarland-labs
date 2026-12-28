@@ -21,8 +21,9 @@ ssh compute-1 cat /etc/kolla/nova-compute/nova.conf
 ```
 
 Nobody wrote that last file by hand. Kolla-Ansible made it, and it makes it again at each run. So you do not change it there:
-you write **a small file that holds only your setting**, and Kolla-Ansible adds it to its own. There is no editor in this
-terminal: `echo` with `>` writes the first line of a file, and `>>` adds the next ones.
+you write **a small file that holds only your setting**, and Kolla-Ansible adds it to its own. **The name of this
+file decides which services get the setting**, and each service that gets it restarts. There is no editor in this terminal:
+`echo` with `>` writes the first line of a file, and `>>` adds the next ones.
 
 Then two commands. The first one writes the files on the hosts and restarts nothing. The second one also restarts what must
 restart:
@@ -33,4 +34,17 @@ kolla-ansible reconfigure -i multinode -t nova
 ```
 
 `-t nova` limits the work to Nova. This is the real `kolla-ansible`: each command takes about half a minute here, and more on a
-slow computer. The shop is open while you work. **Nobody but `nova_compute` should restart.**
+slow computer.
+
+**How to read what it prints.** It is long, and most of it is not for you: `skipping: no hosts matched` only means that a part
+of Kolla-Ansible has nothing to do here. Look at the end, `PLAY RECAP`: one line for each host, with `failed=0` when all is
+well. To see what restarted, keep the output in a file and search it for the handlers, the tasks that restart. Do it at your
+first `reconfigure`: the second one restarts nothing, because nothing changed. The screen stays empty until the run ends, then
+shows warnings that are normal here:
+
+```
+kolla-ansible reconfigure -i multinode -t nova > run.txt
+grep -A3 HANDLER run.txt
+```
+
+ The shop is open while you work. **Nobody but `nova_compute` should restart.**

@@ -1,4 +1,6 @@
 import { expect, it } from 'vitest';
+import { Files } from '../../src/shell/files.ts';
+import { Bash } from 'just-bash';
 import { complete } from '../../src/shell/complete.ts';
 import { LineEditor, keystrokes } from '../../src/shell/line-editor.ts';
 
@@ -48,6 +50,14 @@ it('reads a text of several lines up to its end mark', () => {
   type('cat > a.conf <<EOF', '\r', '[DEFAULT]', '\r', '\r', 'debug = True', '\r', 'EOF', '\r');
   expect(sent).toEqual(['cat > a.conf <<EOF\n[DEFAULT]\n\ndebug = True\nEOF']);
   expect(line.history).toEqual([]);
+});
+
+it('writes nothing in a folder that does not exist', async () => {
+  const bash = new Bash({ cwd: '/home', fs: new Files({ '/home/a': 'x' }) });
+  const said = async (line: string) => (await bash.exec(line)).stderr;
+  expect(await said('echo x > /no/f')).toBe('bash: /no/f: No such file or directory\n');
+  for (const line of ['echo x >> no/f', 'cp a no/f', 'mv a no/f', 'echo x | tee no/f']) expect(await said(line)).toContain('o such file or directory');
+  expect(await said('mkdir no; cp a no; echo x > no/f; cat no/a no/f > b')).toBe('');
 });
 
 it('drops the line on Ctrl-C', () => {

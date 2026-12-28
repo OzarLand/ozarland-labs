@@ -1,6 +1,7 @@
 /** A shell on another machine than the learner's computer: a host of the cloud, or a VM. */
 import { Bash, defineCommand } from 'just-bash';
 import type { CustomCommand } from 'just-bash';
+import { Files } from './files.ts';
 import type { ToolResult } from './network-tools.ts';
 
 export interface Place {
@@ -63,7 +64,7 @@ export abstract class RemoteShell {
     this.bash = new Bash({
       cwd: home,
       env: this.env,
-      files: { [`${home}/.keep`]: '', '/etc/hostname': `${name}\n`, ...files },
+      fs: new Files({ [`${home}/.keep`]: '', '/tmp/.keep': '', '/etc/hostname': `${name}\n`, ...files }),
       customCommands: [
         say('hostname', name),
         say('whoami', user),
