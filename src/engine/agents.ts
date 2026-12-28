@@ -24,7 +24,8 @@ function view(host: Host, kind: Kind, now: number) {
   // The other agents go silent only when the host does.
   const off = host.off_since !== null && (host.power !== 'on' || host.booted_at > now);
   const silent = kind === METADATA && !helperReady(host, METADATA_AGENT, now) ? host.helpers[METADATA_AGENT]!.stopped_at : null;
-  const heard = kind === DHCP ? lastReport(host, now) : off ? host.off_since! : kind === OVS ? ovsReport(host, now) : (silent ?? now);
+  // On a network host, the lab can stop the DHCP agent: it is its main one. On a control host, this one is nova-scheduler.
+  const heard = kind === DHCP && host.role === 'network' ? lastReport(host, now) : off ? host.off_since! : kind === OVS ? ovsReport(host, now) : (silent ?? now);
   return {
     id: stableId(`${agent_type} ${host.name}`),
     agent_type,

@@ -44,6 +44,7 @@ objectives:
     hints:
       - "The setting is in `/etc/kolla/globals.yml`: add the line `enable_mariabackup: \"yes\"`. With `echo`, use `>>`: a single `>` would erase the file."
       - "The database needs a user for the backup, and the server a folder: `kolla-ansible reconfigure -i multinode -t mariadb` makes them. Then run `mariadb-backup` again."
+      - "`Container exited with non-zero return code 1`: the setting is in your file, and the database does not know it yet. This is what `reconfigure` is for."
 
   - id: copy
     text: "A copy of it is on your computer, the deploy host."
@@ -94,6 +95,11 @@ wrong_attempts:
   - name: the command of the note is enough
     commands:
       - kolla-ansible mariadb-backup -i multinode
+    open: [silent, exists, copy, enough]
+  - name: the setting is written, and nobody reconfigures
+    commands:
+      - "echo 'enable_mariabackup: \"yes\"' >> /etc/kolla/globals.yml"
+      - kolla-ansible mariadb-backup -i multinode || true
     open: [silent, exists, copy, enough]
   - name: the only copy stays on the machine that can die
     commands:

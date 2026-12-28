@@ -293,9 +293,15 @@ function runOnce(call: Call): Answer {
   return absent(`The container ${args.name}`);
 }
 
+/** The role gives the backup a user of its own and its files, once `enable_mariabackup` is on and somebody reconfigures. */
+const BACKUP_USER = 'the user of the backup';
+const exited: Answer = { ...failed('Container exited with non-zero return code 1'), changed: true, rc: 1, stdout: '', stderr: '' };
+
 /** `kolla_mariadb_backup.sh`, of the image `mariadb-server`: names and places are the real ones. The database itself is not simulated. */
 function takeBackup({ cloud, deployment, host, args }: Call): Answer {
   if (args.environment?.BACKUP_TYPE !== 'full') return absent('An incremental backup');
+  const ready = `${folderOf('mariabackup')}/config.json` in deployment.hosts[host.name]!.files && deployment.created.includes(md5(JSON.stringify(BACKUP_USER)));
+  if (!ready) return exited;
   const now = new Date(cloud.now());
   const two = (n: number) => String(n).padStart(2, '0');
   const date = `${two(now.getUTCDate())}-${two(now.getUTCMonth() + 1)}-${now.getUTCFullYear()}-${Math.floor(now.getTime() / 1000)}`;
@@ -307,7 +313,10 @@ function takeBackup({ cloud, deployment, host, args }: Call): Answer {
 }
 
 function container(call: Call): Answer {
-  if (call.deployment.hosts[call.host.name]!.bare) {
+  const { bare, docker } = call.deployment.hosts[call.host.name]!;
+  if (bare) {
+    // The last line of the traceback that the module gives.
+    if (!docker) return failed("ModuleNotFoundError: No module named 'docker'");
     const answer = firstSteps(call);
     if (answer) return answer;
   }
@@ -363,8 +372,10 @@ function toolbox(call: Call): Answer {
       once(call, [module_name, a.name]);
       // It gives the password again at each run, and cannot tell whether it is the same.
       return { changed: true };
-    case 'mysql_db':
     case 'mysql_user':
+      if (a.name.startsWith('backup_')) once(call, BACKUP_USER);
+      return once(call, [module_name, a]);
+    case 'mysql_db':
     case 'rabbitmq_user':
     case 'openstack.cloud.catalog_service':
     case 'openstack.cloud.endpoint':
