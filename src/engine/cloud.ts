@@ -2,7 +2,7 @@
  * The fictional cloud: it answers the OpenStack HTTP API from a state kept in memory.
  *
  * The rules and messages are read in the code of the release it plays (2026.1: Nova 33.0.2, Neutron 28.0.2,
- * Glance 32.0.0, Keystone 29.0.2). What it does not know, it refuses with an error 501.
+ * Glance 32.0.0, Keystone 29.0.2, Cinder 28.3.0). What it does not know, it refuses with an error 501.
  */
 import { ApiError, errorResponse } from './http.ts';
 import type { ApiRequest, ApiResponse, Service } from './http.ts';
@@ -12,6 +12,7 @@ import { settleDhcp } from './dhcp.ts';
 import { image } from './image.ts';
 import { compute, settleServers } from './compute.ts';
 import { network } from './network.ts';
+import { settleVolumes, volume } from './volumes.ts';
 import type { CloudState, Project, User } from './types.ts';
 
 /** Who sends the request. */
@@ -26,6 +27,7 @@ const SERVICES: Record<Service, (cloud: Cloud, req: ApiRequest) => ApiResponse> 
   image,
   compute,
   network,
+  volume,
 };
 
 export class Cloud {
@@ -53,6 +55,7 @@ export class Cloud {
     settleHosts(this);
     settleDhcp(this);
     settleServers(this);
+    settleVolumes(this);
     settleDhcp(this);
   }
 

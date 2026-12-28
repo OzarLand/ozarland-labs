@@ -60,7 +60,7 @@ async function type(command: string): Promise<void> {
 try {
   await page.goto(url);
   await shot('0-home');
-  assert.equal(await page.locator('.card').count(), 11);
+  assert.equal(await page.locator('.card').count(), 12);
   await page.click('[data-lab="first-vm"]');
   await shot('1-lab');
   assert.equal(await met(), 0);
@@ -207,6 +207,15 @@ try {
   await page.waitForFunction(() => document.querySelectorAll('#objectives li.met').length === 3, null, { timeout: 40_000 });
   await page.waitForTimeout(1500);
   await shot('9-no-internet');
+  assert.equal(await overflow(), 0);
+
+  // Volumes, on three hosts.
+  await openLab('stuck-volume');
+  await shot('9-stuck-volume-text');
+  for (const command of await page.locator('#solution [data-cause]:not([hidden]) .command code').allTextContents()) await type(command);
+  await page.waitForFunction(() => document.querySelectorAll('#objectives li.met').length === 2, null, { timeout: 60_000 });
+  await page.waitForTimeout(1500);
+  await shot('9-stuck-volume');
   assert.equal(await overflow(), 0);
 
   // Two accounts in the playground.

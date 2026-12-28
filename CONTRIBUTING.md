@@ -53,7 +53,8 @@ To hide a fault, list several `causes`. Each one has its own changes to the clou
 must share the same symptom, and `start.en.md` must not favour one of them.
 
 A lab can also break a compute host: give it a `fault` in the list `hosts`. [The schema](schemas/cloud.schema.json) names
-the faults. The learner reaches the hosts only when the cloud has `admin: true`.
+the faults. The learner reaches the hosts only when the cloud has `admin: true`. The list `storage_hosts` adds the host of
+Cinder, and `volumes` the disks, whose detach can be left unfinished (`detach`).
 
 The learner can go inside a VM that has `open: true`, with a few commands that look at its network. Outside the cloud,
 there are only `mirror.example.com` and a DNS server, `192.0.2.53`.

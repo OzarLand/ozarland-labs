@@ -1,5 +1,5 @@
 /**
- * The hosts seen from the inside: power, their agent (`nova-compute`, or `neutron-dhcp-agent` on a network node), its log
+ * The hosts seen from the inside: power, their agent (`nova-compute`, `neutron-dhcp-agent` on a network host, `cinder-volume` on a storage host), its log
  * and the journal of systemd.
  *
  * Layout and names are those of Kolla-Ansible 22.2.0 with Docker; the messages come from Nova 33.0.2 and
@@ -23,7 +23,7 @@ export type HostAction =
   | 'reboot';
 
 /** The fault a lab puts on a host. */
-export type HostFault = 'agent-stopped' | 'agent-cut-off' | 'no-power';
+export type HostFault = 'agent-stopped' | 'agent-cut-off' | 'agent-restarted' | 'no-power';
 
 /** The agent of a host that a lab can break, and where it writes. */
 const AGENTS = {
@@ -36,6 +36,11 @@ const AGENTS = {
     container: 'neutron_dhcp_agent',
     log: '/var/log/kolla/neutron/neutron-dhcp-agent.log',
     started: ['neutron.agent.dhcp.agent', 'DHCP agent started'],
+  },
+  storage: {
+    container: 'cinder_volume',
+    log: '/var/log/kolla/cinder/cinder-volume.log',
+    started: ['cinder.volume.manager', 'Driver initialization completed successfully.'],
   },
 } as const;
 export const agentOf = (host: Host) => AGENTS[host.role];
@@ -68,7 +73,7 @@ export const isUp = (host: Host, now: number) => host.power === 'on' && host.boo
 export const agentRuns = ({ agent }: Host, now: number) => agent.started_at !== null && agent.started_at <= now;
 
 /** From when the agent takes orders; `null` as long as it cannot. */
-function readyAt({ agent }: Host): number | null {
+export function readyAt({ agent }: Host): number | null {
   return agent.started_at !== null && agent.connected ? agent.started_at + AGENT_START : null;
 }
 
@@ -113,7 +118,7 @@ export const runsOn = (state: CloudState, host: Host, id: string) =>
 
 // ---------------------------------------------------------------- what is written on the host
 
-const log = (host: Host, at: number, level: LogLine['level'], logger: string, text: string, context = '-') =>
+export const writeLog = (host: Host, at: number, level: LogLine['level'], logger: string, text: string, context = '-') =>
   host.log.push({ at, level, logger, context, text });
 
 /** The context of a periodic task: a request that nobody asked for. */
@@ -136,7 +141,7 @@ function writeStop(host: Host, at: number): void {
 
 function writeAgentStart(host: Host, at: number): void {
   const [logger, text] = agentOf(host).started;
-  log(host, at, 'INFO', logger, text);
+  writeLog(host, at, 'INFO', logger, text);
 }
 
 // ---------------------------------------------------------------- building
@@ -164,20 +169,28 @@ export const newMachine = (now: number): Machine => ({
   log: [],
 });
 
+/** How long ago the fault of a lab happened. */
+export const FAULT_AGE = 25 * MINUTE;
+
 /** Puts the host in the state a lab wants, a while before the learner arrives. */
 export function prepareHost(state: CloudState, host: Host, now: number, fault?: HostFault): void {
   writeStart(host, host.agent.started_at!);
   writeAgentStart(host, host.agent.started_at! + 3 * SECOND);
-  const since = now - 25 * MINUTE;
+  const since = now - FAULT_AGE;
   switch (fault) {
     case 'agent-stopped':
       host.agent = { ...host.agent, started_at: null, stopped_at: since, unit_active: false, last_report: since };
       return writeStop(host, since);
+    case 'agent-restarted':
+      writeStop(host, since);
+      writeStart(host, since + SECOND);
+      host.agent.started_at = since + SECOND;
+      return writeAgentStart(host, since + 4 * SECOND);
     case 'agent-cut-off': {
       host.agent = { ...host.agent, connected: false, last_report: since };
       const id = stableId(`${host.name} rabbit`);
       const unreachable = (at: number, reason: string, wait: number) =>
-        log(
+        writeLog(
           host,
           at,
           'ERROR',
@@ -190,11 +203,11 @@ export function prepareHost(state: CloudState, host: Host, now: number, fault?: 
       unreachable(since + 5 * SECOND, '[Errno 111] Connection refused', 4);
       if (host.role === 'network') {
         const lost = `oslo_messaging.exceptions.MessagingTimeout: Timed out waiting for a reply to message ID ${stableId(`${host.name} lost`).replaceAll('-', '')}`;
-        log(host, since + 60 * SECOND, 'ERROR', 'neutron.agent.dhcp.agent', `Failed reporting state!: ${lost}`, periodic(host, 'report'));
+        writeLog(host, since + 60 * SECOND, 'ERROR', 'neutron.agent.dhcp.agent', `Failed reporting state!: ${lost}`, periodic(host, 'report'));
         return;
       }
       const text = 'Lost connection to nova-conductor for reporting service status.';
-      log(host, since + 70 * SECOND, 'WARNING', 'nova.servicegroup.drivers.db', text, periodic(host, 'report'));
+      writeLog(host, since + 70 * SECOND, 'WARNING', 'nova.servicegroup.drivers.db', text, periodic(host, 'report'));
       return;
     }
     case 'no-power':
@@ -299,7 +312,7 @@ export function settleHosts(cloud: Cloud): void {
       writeAgentStart(host, ready - 2 * SECOND);
       for (const left of host.leftovers.filter((l) => l.reason === 'evacuated')) {
         const text = 'Destroying instance as it has been evacuated from this host but still exists in the hypervisor';
-        log(host, ready, 'INFO', 'nova.compute.manager', `[instance: ${left.id}] ${text}`, periodic(host, 'init'));
+        writeLog(host, ready, 'INFO', 'nova.compute.manager', `[instance: ${left.id}] ${text}`, periodic(host, 'init'));
       }
       host.leftovers = host.leftovers.filter((l) => l.reason !== 'evacuated');
       for (const m of cloud.state.migrations) {
@@ -311,7 +324,7 @@ export function settleHosts(cloud: Cloud): void {
         const text = 
           'Instance shutdown by itself. Calling the stop API. Current vm_state: active, current task_state: None, ' +
           'original DB power_state: 1, current VM power_state: 4';
-        log(host, ready, 'WARNING', 'nova.compute.manager', `[instance: ${server.id}] ${text}`, periodic(host, 'sync'));
+        writeLog(host, ready, 'WARNING', 'nova.compute.manager', `[instance: ${server.id}] ${text}`, periodic(host, 'sync'));
         server.vm_state = 'stopped';
         server.updated_at = ready;
         for (const port of cloud.state.ports) if (port.device_id === server.id) port.status = 'DOWN';

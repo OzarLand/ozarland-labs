@@ -130,6 +130,8 @@ export interface Task {
   step: 'schedule' | 'plug' | 'finish';
   started_at: number;
   next_at: number;
+  /** A hard reboot builds the VM again. */
+  hard?: boolean;
   /** The host that does the work, when it is not the host of the VM: a move. */
   host?: string;
   /** The record of a move. */
@@ -163,6 +165,8 @@ export interface Action {
   start_time: number;
   updated_at: number;
   message: string | null;
+  /** For the actions whose event is shown: `null` until it ends. */
+  result?: 'Success' | 'Error' | null;
 }
 
 export interface Server {
@@ -192,15 +196,55 @@ export interface Server {
   online: boolean;
   /** The DNS servers that came with this address. */
   dns: string[];
+  /** The volumes that Nova believes it plugged. */
+  mappings: { id: string; volume_id: string; device: string; attachment_id: string }[];
+  /** The volumes that the hypervisor gave to the VM. */
+  disks: { volume_id: string; device: string }[];
   /** The learner has an account inside, and may log in. */
   open: boolean;
   actions: Action[];
 }
 
+export interface Volume {
+  id: string;
+  name: string;
+  description: string | null;
+  /** In GiB. */
+  size: number;
+  status: 'creating' | 'available' | 'reserved' | 'in-use' | 'detaching' | 'deleting' | 'error';
+  metadata: Record<string, string>;
+  project_id: string;
+  user_id: string;
+  created_at: number;
+  updated_at: number;
+  task: VolumeTask | null;
+}
+
+/** `host`: the agent of the compute host must act. `storage`: `cinder-volume` must, before `deadline` when there is one. */
+export interface VolumeTask {
+  name: 'create' | 'delete' | 'attach' | 'detach';
+  step: 'host' | 'storage';
+  next_at: number;
+  deadline?: number;
+  server_id?: string;
+  attachment_id?: string;
+  request_id?: string;
+}
+
+/** What Cinder knows of a volume plugged into a VM. */
+export interface Attachment {
+  id: string;
+  volume_id: string;
+  server_id: string;
+  device: string;
+  status: 'reserved' | 'attached';
+  attached_at: number | null;
+}
+
 export interface Host {
   name: string;
-  /** A `network` host runs no VM: it carries the routers and the DHCP service. */
-  role: 'compute' | 'network';
+  /** Only a `compute` host runs VMs. `network` carries the routers and the DHCP service, `storage` carries the volumes. */
+  role: 'compute' | 'network' | 'storage';
   vcpus: number;
   ram: number;
   disk: number;
@@ -303,6 +347,8 @@ export interface CloudState {
   security_groups: SecurityGroup[];
   keypairs: Keypair[];
   servers: Server[];
+  volumes: Volume[];
+  attachments: Attachment[];
   migrations: Migration[];
   hosts: Host[];
 }

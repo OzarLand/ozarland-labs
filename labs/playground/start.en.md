@@ -29,7 +29,8 @@ openstack server list -f json | jq -r '.[] | .Name + " " + .Status'
 | Networks, subnets, routers | create, connect, delete |
 | Floating IPs, security groups | create, attach, delete |
 | Compute hosts | see their room, disable and enable them (administrator) |
+| Volumes | create, attach, detach, delete |
 | Images, flavors | read only |
 
-Volumes, load balancers, Heat and the dashboard are not here. When the cloud does not know something, it says so with an
+Snapshots, load balancers, Heat and the dashboard are not here. When the cloud does not know something, it says so with an
 error 501: it never makes up an answer.

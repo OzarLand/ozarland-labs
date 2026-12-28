@@ -1,11 +1,12 @@
 /** Turns the short description of a cloud (`clouds/*.yaml`) into the full state the engine plays. */
 import { fingerprint } from './compute.ts';
 import { addDhcpPorts } from './dhcp.ts';
-import { newMachine, prepareHost } from './hosts.ts';
+import { FAULT_AGE, newMachine, prepareHost, writeLog } from './hosts.ts';
 import type { HostFault } from './hosts.ts';
 import { stableHex, stableId, stableMac } from './ids.ts';
 import { ROUTER_GATEWAY, ROUTER_INTERFACE } from './network.ts';
-import type { CloudState, Port, SecurityGroupRule, Server } from './types.ts';
+import type { CloudState, Port, SecurityGroupRule, Server, Volume } from './types.ts';
+import { writeRefusal } from './volumes.ts';
 
 interface RuleDescription {
   /** Without a protocol, everything is let in. */
@@ -27,6 +28,8 @@ export interface CloudDescription {
   hosts: { name: string; vcpus: number; ram_mb: number; disk_gb: number; disabled?: string; fault?: HostFault }[];
   /** The hosts of the routers and of the DHCP service. Without one, the cloud has them, and nobody sees where. */
   network_hosts?: { name: string; fault?: HostFault }[];
+  /** The host of the volumes. Without one, the cloud has it, and nobody sees where. */
+  storage_hosts?: { name: string; fault?: HostFault }[];
   flavors: { name: string; id: string; vcpus: number; ram_mb: number; disk_gb: number }[];
   images: {
     name: string;
@@ -62,6 +65,17 @@ export interface CloudDescription {
     dns?: string[];
     /** The learner may log in. Only for an Ubuntu VM. */
     open?: boolean;
+  }[];
+  volumes?: {
+    name: string;
+    size: number;
+    /** The VM that has it. */
+    server?: string;
+    /**
+     * Someone asked to detach it, and it never ended. `waiting`: for the agent of the host. `lost`: that agent was
+     * restarted meanwhile. `refused`: the VM gave it back, and `cinder-volume` was not there to hear it.
+     */
+    detach?: 'waiting' | 'lost' | 'refused';
   }[];
   floating_ips?: { address: string; network: string; server?: string }[];
 }
@@ -110,6 +124,7 @@ export function buildCloud(d: CloudDescription, now = Date.now()): CloudState {
   const hosts = [
     ...d.hosts.map((h) => ({ ...h, role: 'compute' as const })),
     ...(d.network_hosts ?? []).map((h) => ({ vcpus: 8, ram_mb: 16384, disk_gb: 100, disabled: undefined, ...h, role: 'network' as const })),
+    ...(d.storage_hosts ?? []).map((h) => ({ vcpus: 8, ram_mb: 16384, disk_gb: 2000, disabled: undefined, ...h, role: 'storage' as const })),
   ];
   const state: CloudState = {
     release: d.release,
@@ -174,6 +189,8 @@ export function buildCloud(d: CloudDescription, now = Date.now()): CloudState {
       created_at,
     })),
     servers: [],
+    volumes: [],
+    attachments: [],
     migrations: [],
     hosts: hosts.map((h) => ({
       name: h.name,
@@ -264,6 +281,8 @@ export function buildCloud(d: CloudDescription, now = Date.now()): CloudState {
       interrupted: false,
       online: !s.no_address,
       dns: s.no_address ? [] : (s.dns ?? d.networks.find((n) => n.name === s.network)!.subnet.dns ?? []),
+      mappings: [],
+      disks: [],
       open: s.open ?? false,
       actions: [
         {
@@ -315,7 +334,61 @@ export function buildCloud(d: CloudDescription, now = Date.now()): CloudState {
   }
   addDhcpPorts(state, now);
   state.hosts.forEach((host, i) => prepareHost(state, host, now, hosts[i]!.fault));
+  for (const v of d.volumes ?? []) addVolume(state, v, now);
   return state;
+}
+
+type VolumeDescription = NonNullable<CloudDescription['volumes']>[number];
+
+function addVolume(state: CloudState, v: VolumeDescription, now: number): void {
+  const created = Date.parse(CREATED_AT);
+  const id = stableId(`volume ${v.name}`);
+  const server = state.servers.find((s) => s.name === v.server);
+  const volume: Volume = {
+    id,
+    name: v.name,
+    description: null,
+    size: v.size,
+    status: server ? 'in-use' : 'available',
+    metadata: {},
+    project_id: state.projects[0]!.id,
+    user_id: state.users[0]!.id,
+    created_at: created,
+    updated_at: created,
+    task: null,
+  };
+  state.volumes.push(volume);
+  if (!server) return;
+  const device = `/dev/vd${'bcdefgh'[server.mappings.length]}`;
+  const attachment_id = stableId(`attachment ${v.name}`);
+  state.attachments.push({ id: attachment_id, volume_id: id, server_id: server.id, device, status: 'attached', attached_at: created + 600_000 });
+  server.mappings.push({ id: stableId(`mapping ${v.name}`), volume_id: id, device, attachment_id });
+  if (v.detach !== 'refused') server.disks.push({ volume_id: id, device });
+  if (!v.detach) return;
+
+  // The fault of the host is a little older, or a little younger, than the request.
+  const at = now - FAULT_AGE + { waiting: 20_000, lost: -9_000, refused: 180_000 }[v.detach];
+  const ended = v.detach === 'refused';
+  const request_id = `req-${stableId(`detach ${v.name}`)}`;
+  volume.status = 'detaching';
+  volume.updated_at = at;
+  server.actions.push({
+    request_id,
+    action: 'detach_volume',
+    start_time: at,
+    updated_at: ended ? at + 303_000 : at,
+    message: ended ? 'Error' : null,
+    result: ended ? 'Error' : null,
+  });
+  if (v.detach === 'waiting') {
+    volume.task = { name: 'detach', step: 'host', next_at: at, server_id: server.id, attachment_id, request_id };
+    return;
+  }
+  const host = state.hosts.find((h) => h.name === server.host)!;
+  const text = `[instance: ${server.id}] Attempting to driver detach volume ${id} from mountpoint ${device}`;
+  writeLog(host, at + 1000, 'INFO', 'nova.virt.block_device', text, `None ${request_id}`);
+  if (ended) writeRefusal(host, at + 303_000, attachment_id, `None ${request_id}`);
+  host.log.sort((a, b) => a.at - b.at);
 }
 
 function rule(seed: string, over: Partial<SecurityGroupRule>): SecurityGroupRule {
