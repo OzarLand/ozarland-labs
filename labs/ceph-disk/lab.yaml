@@ -1,0 +1,91 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 73
+title: Replace a dead disk
+summary: One of the nine disks died in the night. Find it, prove that nothing is missing, and change it without leaving a ghost.
+level: advanced
+minutes: 25
+releases: ["2026.1"]
+cloud: island-ceph
+changes:
+  ceph:
+    faults:
+      - { kind: disk-dead, osd: 4, minutes_ago: 180 }
+
+objectives:
+  - id: hurry
+    text: "It died three hours ago. Is there data with only two copies now?"
+    question:
+      choices:
+        - text: "Yes: a third of the data lacks a copy until the new disk is there"
+          why: "It was so for some minutes. Then Ceph stopped waiting for the disk, and made the missing copies again on the other disks."
+        - text: "No: Ceph has made the missing copies again, on other disks"
+          correct: true
+          why: "All the groups are active+clean. Ceph waits ten minutes for a silent disk, then puts it out and repairs alone. So you can change the disk in daylight, and after a coffee."
+        - text: "Nobody can know before the disk is changed"
+          why: "ceph -s counts the copies all the time, in its last lines."
+      shown_by: "ssh ceph-1 ceph -s"
+      shows: "active+clean"
+    hints:
+      - "`ssh ceph-1 ceph -s`: the lines under `pgs` count the groups of objects, by state. `degraded` means that a copy is missing."
+
+  - id: number
+    text: "Ceph let the dead disk go, and keeps its number for the next one. The new disk is in the server, and the OSD works again under the same number."
+    check: { resource: ceph, name: ceph, where: { osds: 9, osds_up: 9 } }
+    hints:
+      - "`ssh ceph-1 ceph health detail` names the service that failed. `ssh ceph-1 ceph osd tree` says in which server."
+      - "Before you touch the server, tell Ceph: `ssh ceph-1 ceph orch osd rm 4 --replace --zap`. `--replace` keeps the number for the next disk."
+      - "Which disk is it, for the hands in the room? `ssh ceph-2 lsblk` shows the disks that answer. One letter is missing."
+      - "`remote-hands disk ceph-2 sdc`. Ceph takes a new empty disk alone: give it a minute."
+      - "You changed the disk before you told Ceph? The new disk took another number, and the old one is a ghost: `ssh ceph-1 ceph orch osd rm 4` removes it."
+
+  - id: healthy
+    text: "All the data has its three copies, and Ceph says `HEALTH_OK`."
+    check: { resource: ceph, name: ceph, where: { osds: 9, osds_up: 9, clean: true, health: HEALTH_OK } }
+    hints:
+      - "The copies move to the new disk. It takes some minutes: `sleep 300`, then `ssh ceph-1 ceph -s`."
+
+  - id: vms
+    text: "The VMs felt nothing."
+    keep: true
+    check:
+      - { resource: server, name: shop, where: { status: ACTIVE, interrupted: false, io: ok } }
+      - { resource: server, name: db, where: { status: ACTIVE, interrupted: false, io: ok } }
+      - { resource: ceph, name: ceph, where: { stopped_writes: false } }
+    hints: []
+
+solution:
+  - ssh ceph-1 ceph -s
+  - ssh ceph-1 ceph health detail
+  - ssh ceph-1 ceph osd tree
+  - ssh ceph-1 ceph osd safe-to-destroy 4
+  - ssh ceph-1 ceph orch osd rm 4 --replace --zap
+  - ssh ceph-2 lsblk
+  - remote-hands disk ceph-2 sdc
+  - sleep 60
+  - ssh ceph-1 ceph osd tree
+  - sleep 600
+  - ssh ceph-1 ceph -s
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: the disk is changed before Ceph knows
+    commands:
+      - remote-hands disk ceph-2 sdc
+      - sleep 900
+    open: [hurry, number, healthy]
+  - name: Ceph knows, and nobody changes the disk
+    commands:
+      - ssh ceph-1 ceph orch osd rm 4 --replace --zap
+      - sleep 900
+    open: [hurry, number, healthy]
+  - name: another disk of the server is pulled out
+    commands:
+      - ssh ceph-1 ceph orch osd rm 4 --replace --zap
+      - remote-hands disk ceph-2 sdb || true
+      - sleep 900
+    open: [hurry, number, healthy]
+
+learn_more:
+  - { title: "The OSD service: replacing a disk, in the documentation of Ceph", url: "https://docs.ceph.com/en/tentacle/cephadm/services/osd/" }

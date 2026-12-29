@@ -1,7 +1,7 @@
 # A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
 format: 1
 version: 1
-order: 70
+order: 100
 title: The night without power
 summary: The three control servers were turned off with care for the electricians. In the morning, they are on, and the cloud does not start.
 level: advanced

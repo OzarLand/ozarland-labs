@@ -1,0 +1,95 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 78
+title: Two ways to the same disk
+summary: The array needs an update, and each of its controllers must restart. Give the VM a second way to its disk first.
+level: advanced
+minutes: 30
+releases: ["2026.1"]
+cloud: island-storage
+changes:
+  array: { update: 6.7.2 }
+
+objectives:
+  - id: today
+    text: "`shop` uses the volume `orders`. What happens to it if the controller `CT0` restarts now?"
+    question:
+      choices:
+        - text: "Nothing: the array has two controllers for this"
+          why: "The array has two, and the compute server uses one. Look at the ways of the volume: only one column says active."
+        - text: "It waits for its disk, then gets errors"
+          correct: true
+          why: "The only way goes through CT0, which is away for five minutes. After two minutes, the server gives up, and the system in the VM makes its disk read-only."
+        - text: "Cinder sends its data through CT1"
+          why: "Cinder is not on the way of the data. Only the compute server can use another way, and nobody told it to."
+      shown_by: "ssh admin@array-1 array paths"
+      shows: "active -"
+    hints:
+      - "`ssh admin@array-1 array paths` shows the ways of each volume in use, one column for each controller."
+
+  - id: ways
+    text: "`shop` reaches `orders` through both controllers."
+    check: { resource: server, name: shop, where: { status: ACTIVE, two_ways: true } }
+    hints:
+      - "One line in `globals.yml`: `enable_multipathd: \"yes\"`. Then `kolla-ansible deploy -i multinode -t multipathd,nova`: a new container on the compute servers, and a new setting in Nova."
+      - "`array paths` still shows one way? The volume was opened before your change. It takes both ways when a server opens it again."
+      - "Do not stop `shop` for this. Its disks are not in the server, so it can move: `openstack server migrate --live-migration shop`. The other server opens the volume."
+
+  - id: update
+    text: "Both controllers run the software 6.7.2, and work."
+    check: { resource: array, name: array-1, where: { software: 6.7.2, ready: 2 } }
+    hints:
+      - "`ssh admin@array-1 array controller restart CT0`, then wait five minutes: `sleep 330`."
+      - "`ssh admin@array-1 array status` says `ready` for `CT0`? Then, and not before, the other one."
+
+  - id: shop
+    text: "`shop` never waited too long for its disk, and never stopped."
+    keep: true
+    check: { resource: server, name: shop, where: { status: ACTIVE, interrupted: false }, not: { io: errors } }
+    hints:
+      - "Its disk became read-only? It stays so until the VM starts again. Start the lab again, and look at the ways before each restart."
+
+solution:
+  - ssh admin@array-1 array status
+  - ssh admin@array-1 array paths
+  - "echo 'enable_multipathd: \"yes\"' >> /etc/kolla/globals.yml"
+  - kolla-ansible deploy -i multinode -t multipathd,nova > run.txt
+  - tail -6 run.txt
+  - sleep 20
+  - ssh admin@array-1 array paths
+  - openstack server migrate --live-migration shop
+  - sleep 40
+  - openstack server list --long -c Name -c Status -c Host
+  - ssh admin@array-1 array paths
+  - ssh admin@array-1 array controller restart CT0
+  - sleep 30
+  - ssh admin@array-1 array paths
+  - sleep 330
+  - ssh admin@array-1 array status
+  - ssh admin@array-1 array controller restart CT1
+  - sleep 330
+  - ssh admin@array-1 array status
+  - openstack console log show shop --lines 3
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: the controllers restart one after the other, without a second way
+    commands:
+      - ssh admin@array-1 array controller restart CT0
+      - ssh admin@array-1 array controller restart CT1 || true
+      - sleep 330
+    open: [today, ways, update, shop]
+  - name: the volume is not opened again
+    commands:
+      - "echo 'enable_multipathd: \"yes\"' >> /etc/kolla/globals.yml"
+      - kolla-ansible deploy -i multinode -t multipathd,nova > run.txt
+      - sleep 20
+      - ssh admin@array-1 array controller restart CT0
+      - sleep 330
+      - ssh admin@array-1 array controller restart CT1
+      - sleep 330
+    open: [today, ways, shop]
+
+learn_more:
+  - { title: "Cinder, in Kolla-Ansible", url: "https://docs.openstack.org/kolla-ansible/2026.1/reference/storage/cinder-guide.html" }

@@ -9,6 +9,8 @@ import { ApiError, CLOUD_URL, errorResponse } from './http.ts';
 import type { ApiRequest, ApiResponse, Service } from './http.ts';
 import { identity } from './identity.ts';
 import { settleHosts } from './hosts.ts';
+import { settleArray } from './backends.ts';
+import { settleCeph } from './ceph.ts';
 import { settleNodes } from './node.ts';
 import { settleCluster } from './cluster.ts';
 import { settleSwitches } from './switches.ts';
@@ -60,6 +62,8 @@ export class Cloud {
 
   /** Applies everything that should have happened by now. */
   settle(): void {
+    settleCeph(this);
+    settleArray(this.state, this.now());
     settleCluster(this);
     settleHosts(this);
     settleNodes(this);

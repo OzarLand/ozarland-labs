@@ -1,0 +1,89 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 77
+title: A disk for the system, a disk for the data
+summary: The island has two storages. Let people choose one by a simple name, then build a VM that uses both.
+level: intermediate
+minutes: 20
+releases: ["2026.1"]
+cloud: island-storage
+
+objectives:
+  - id: default
+    text: "Nobody chooses yet. Where does a new volume go?"
+    question:
+      choices:
+        - text: "To Ceph: it was there first"
+          why: "Cinder does not look at the age of a storage. Look at the host of the new volume: what comes after the at sign is the backend."
+        - text: "To the array: it says that it has more free space"
+          correct: true
+          why: "The scheduler of Cinder keeps the storages that can take the volume, and prefers the one with the most free space. Tomorrow, it may be the other one."
+        - text: "Nowhere: Cinder refuses, because it has two storages"
+          why: "The volume is made. Cinder chose alone."
+      shown_by: "openstack volume create --size 1 try -f value -c os-vol-host-attr:host"
+      shows: "Pure-FlashArray-iscsi"
+    hints:
+      - "Try: `openstack volume create --size 1 try`, and read the line `os-vol-host-attr:host`."
+      - "`openstack volume service list` shows the two names after the `@`. `rbd-1` is Ceph."
+
+  - id: types
+    text: "Two types of volume exist: `safe` goes to Ceph, and `fast` goes to the array."
+    check:
+      - { resource: volume_type, name: safe, where: { backend_name: rbd-1 } }
+      - { resource: volume_type, name: fast, where: { backend_name: pure_iscsi_backend } }
+    hints:
+      - "Each storage has a name in `cinder.conf`, `volume_backend_name`: `ssh control-1 grep volume_backend_name /etc/kolla/cinder-volume/cinder.conf`."
+      - "`openstack volume type create --property volume_backend_name=rbd-1 safe`, then the same for `fast`, with the other name."
+      - "A mistake in the property? `openstack volume type set --property volume_backend_name=… fast` replaces it."
+
+  - id: till
+    text: "The VM `till` runs, and its first disk is in Ceph."
+    check: { resource: server, name: till, where: { status: ACTIVE, disk: ceph } }
+    hints:
+      - "Nothing special here: on this cloud, Nova puts the first disk of every VM in Ceph. `openstack server create --image cirros --flavor m1.tiny --network demo-net till`"
+
+  - id: sales
+    text: "`till` has a volume `sales`, of 20 GB, in the array."
+    check: { resource: volume, name: sales, where: { status: in-use, size: 20, type: fast, backend: Pure-FlashArray-iscsi, server: till, in_vm: till } }
+    hints:
+      - "`openstack volume create --size 20 --type fast sales`, then `openstack server add volume till sales`."
+      - "The volume is in `error`? No storage has the name that the type asks for. `openstack volume type list --long` shows it. Correct the type, delete the volume, and make it again."
+
+solution:
+  - openstack volume service list
+  - openstack volume create --size 1 try
+  - ssh control-1 grep volume_backend_name /etc/kolla/cinder-volume/cinder.conf
+  - openstack volume type create --property volume_backend_name=rbd-1 safe
+  - openstack volume type create --property volume_backend_name=pure_iscsi_backend fast
+  - openstack volume type list --long
+  - openstack server create --image cirros --flavor m1.tiny --network demo-net till
+  - openstack volume create --size 20 --type fast sales
+  - sleep 20
+  - openstack server add volume till sales
+  - sleep 5
+  - openstack volume list --long
+  - ssh ceph-1 rbd ls -l vms
+  - ssh admin@array-1 array volumes
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: the types have no property
+    commands:
+      - openstack volume type create safe
+      - openstack volume type create fast
+      - openstack volume create --size 20 --type fast sales
+      - openstack server create --image cirros --flavor m1.tiny --network demo-net till
+    open: [default, types, sales]
+  - name: the name of the backend is wrong
+    commands:
+      - openstack volume type create --property volume_backend_name=rbd-1 safe
+      - openstack volume type create --property volume_backend_name=Pure-FlashArray-iscsi fast
+      - openstack server create --image cirros --flavor m1.tiny --network demo-net till
+      - openstack volume create --size 20 --type fast sales
+      - sleep 20
+      - openstack server add volume till sales || true
+    open: [default, types, sales]
+
+learn_more:
+  - { title: "Several storages in Cinder", url: "https://docs.openstack.org/cinder/2026.1/admin/multi-backend.html" }

@@ -1,7 +1,7 @@
 # A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
 format: 1
 version: 1
-order: 67
+order: 97
 title: Three control servers
 summary: The head of the cloud is on three servers. Turn one off, and see what moves alone, what holds, and what does not.
 level: intermediate

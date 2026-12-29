@@ -17,7 +17,7 @@ So use a tag to change a service that exists. To add one, run `deploy` without a
 group when it started, and it cuts the volumes in the pool. A volume takes its place there only when data comes in.
 
 **One disk, one server.** If `compute-2` stops, all the volumes stop with it, also for the VMs of `compute-1`. A volume is not a backup.
-Clouds that cannot stop use a storage system on several servers, such as Ceph.
+Clouds that cannot stop use a storage system on several servers, such as Ceph. The part about storage of this path does it.
 
 **Inside the VM**, the volume is an empty disk, `/dev/vdb`. On a real cloud, you would now give it a file system and mount it. The VMs of
 this lab have no system inside.

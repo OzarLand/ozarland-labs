@@ -20,11 +20,13 @@ import { filesUnder, quoted, replaceFiles } from './remote-shell.ts';
 import type { RemoteShell } from './remote-shell.ts';
 import { cloudHolds } from '../engine/services.ts';
 import { frontendAt } from '../engine/frontends.ts';
-import { curl, scp, sshKeygen } from './deploy-host.ts';
+import { curl, qemuImg, scp, sshKeygen } from './deploy-host.ts';
 import { ETC, HOME, SOURCES } from '../engine/deployed.ts';
 import { Files } from './files.ts';
 import { ls } from './ls.ts';
 import { openssl } from './openssl.ts';
+import { ArrayShell, CephShell, answersThere, cephMachine, storageMachines } from './storage-shell.ts';
+import type { Storage } from './storage-shell.ts';
 import { NotSimulated, VmShell, isOpen } from './vm-shell.ts';
 
 export { HOME };
@@ -102,6 +104,9 @@ export class Shell {
       const found = find(name);
       return found && { host: found, state: host.state(), now: now(), act: (action, container) => host.operate(name, action, container), wait: sleep, edit: (files) => host.edit(name, files) };
     };
+    const storage: Storage = { state: () => host.state(), now, wait: sleep, act: (order) => host.operate('', 'storage', JSON.stringify(order)) };
+    /** The servers of Ceph and the array, by name or by address. */
+    const store = (given: string) => (host.state().users.some((u) => u.admin) ? storageMachines(host.state()).find((m) => m.name === given || m.address === given) : undefined);
     const login = async (key: string, open: () => RemoteShell, command: string, welcome: string) => {
       const shell = this.machines.get(key) ?? open();
       this.machines.set(key, shell);
@@ -157,6 +162,8 @@ export class Shell {
         // A machine that nobody knows: it answers to ping, and lets nobody in.
         if (state.deployment?.strangers.includes(address)) return protocol === 'icmp' ? 'answer' : 'refused';
         if (cloudHolds(state, address)) return protocol === 'icmp' || frontendAt(state, address, port ?? 0) ? 'answer' : 'refused';
+        const kept = store(address);
+        if (kept) return !answersThere(state, kept.name, now()) ? 'lost' : protocol === 'icmp' || port === 22 ? 'answer' : 'refused';
         const compute = state.hosts.find((h) => find(h.name) && hostAddress(state, h) === address);
         if (!compute) return reach(state, address, protocol, port);
         if (!isUp(compute, now()) || !isReachable(state, compute)) return 'lost';
@@ -167,10 +174,18 @@ export class Shell {
       advance: (seconds) => host.advance(seconds),
       resolve(name) {
         const found = find(name);
+        const kept = store(name);
+        if (kept) return { address: kept.address };
         return found ? { address: hostAddress(host.state(), found) } : { failure: NO_NAME };
       },
       at(address) {
         const state = host.state();
+        const kept = store(address);
+        if (kept) {
+          const isArray = kept.name === state.array?.name;
+          const open = () => (isArray ? new ArrayShell(kept.name, storage) : new CephShell(kept.name, storage));
+          return { login: (command) => login(kept.name, open, command, isArray ? `You are the administrator of ${kept.name}. "array --help" shows its orders. "exit" brings you back.` : `You are root on ${kept.name}, a server of the storage. "exit" brings you back.`) };
+        }
         const name = state.hosts.find((h) => find(h.name) && hostAddress(state, h) === address)?.name;
         if (!name) return vm(address);
         const key = state.hosts.find((h) => h.name === name)!;
@@ -249,6 +264,7 @@ export class Shell {
       defineCommand('uname', async (args) => (args.length === 1 && args[0] === '-m' ? out('x86_64\n') : fail('uname: only "uname -m" is simulated here.', 1))),
       ls(),
       defineCommand('curl', (args, context) => curl(args, context, host.state())),
+      ...(host.state().ceph ? [defineCommand('qemu-img', qemuImg)] : []),
       defineCommand('ssh-keygen', (args, context) =>
         sshKeygen(args, context, async (name) => {
           const known = find(name);
@@ -256,7 +272,7 @@ export class Shell {
           return Boolean(known);
         }),
       ),
-      defineCommand('remote-hands', (args) => (host.state().nodes ? nodeHands(args, machine) : remoteHands(args, () => host.state(), machine))),
+      defineCommand('remote-hands', (args) => (host.state().nodes ? nodeHands(args, machine) : remoteHands(args, () => host.state(), machine, storage))),
       defineCommand('calendar', (args) => calendar(args, () => host.state(), now, () => host.operate('', 'calendar-next'))),
       defineCommand('openssl', (args, context) => openssl(args, context, host.state())),
       defineCommand('hostname', async () => out('deploy\n')),
@@ -304,7 +320,7 @@ export class Shell {
         defineCommand('ipmitool', async (args) => {
           const name = args[args.indexOf('-H') + 1]?.replace(/-bmc$/, '') ?? '';
           const m = machine(name);
-          if (!/ sol activate$/.test(args.join(' ')) || !m || !nodeOf(m.state, name)) return ipmitool(args, machine);
+          if (!/ sol activate$/.test(args.join(' ')) || !m || !nodeOf(m.state, name)) return ipmitool(args, (n) => machine(n) ?? cephMachine(storage, n));
           if (!isUp(m.host, now())) return fail('[SOL Session operational.  Use ~? for help]\n(Nothing on the screen: this server does not run, or it is still starting.)', 1);
           // The console of the machine: it works without the network of its system.
           const nowhere: NetworkHost = { resolve: () => ({ failure: NO_NAME }), at: () => undefined, reach: async () => 'lost', advance: sleep };

@@ -69,43 +69,59 @@ parts:
       - { number: 33, lab: kolla-cable-vm }
       - { number: 34, lab: kolla-mtu }
       - { number: 35, lab: kolla-harbour }
+  - title: The storage
+    summary: Put the images, the volumes and the disks of the VMs in Ceph, live with it, then connect a storage array.
+    labs:
+      - { number: 36, lab: ceph-look }
+      - { number: 37, lab: ceph-prepare }
+      - { number: 38, lab: ceph-glance }
+      - { number: 39, lab: ceph-cinder }
+      - { number: 40, lab: ceph-nova }
+      - { number: 41, lab: ceph-evacuate }
+      - { number: 42, lab: ceph-disk }
+      - { number: 43, lab: ceph-maintenance }
+      - { number: 44, lab: ceph-full }
+      - { number: 45, lab: array-connect }
+      - { number: 46, lab: array-types }
+      - { number: 47, lab: array-controller }
+      - { number: 48, lab: storage-silent }
   - title: On call
     summary: The phone rings. You have the hosts, their logs and the openstack client. Most of these labs hide one fault among several.
     labs:
-      - { number: 36, lab: compute-down }
-      - { number: 37, lab: silent-host }
-      - { number: 38, lab: restart-services }
-      - { number: 39, lab: drain-host }
-      - { number: 40, lab: failed-builds }
-      - { number: 41, lab: stuck-delete }
-      - { number: 42, lab: no-address }
-      - { number: 43, lab: refused-key }
-      - { number: 44, lab: no-internet }
-      - { number: 45, lab: stuck-volume }
-      - { number: 46, lab: ghost-allocations }
-      - { number: 47, lab: island-down }
+      - { number: 49, lab: compute-down }
+      - { number: 50, lab: silent-host }
+      - { number: 51, lab: restart-services }
+      - { number: 52, lab: drain-host }
+      - { number: 53, lab: failed-builds }
+      - { number: 54, lab: stuck-delete }
+      - { number: 55, lab: no-address }
+      - { number: 56, lab: refused-key }
+      - { number: 57, lab: no-internet }
+      - { number: 58, lab: stuck-volume }
+      - { number: 59, lab: ghost-allocations }
+      - { number: 60, lab: island-down }
   - title: The life of the servers
     summary: Machines wear out, get repaired and leave. The cloud stays. Follow them for years.
     labs:
-      - { number: 48, lab: servers-register }
-      - { number: 49, lab: servers-memory }
-      - { number: 50, lab: servers-reinstall }
-      - { number: 51, lab: servers-replace }
-      - { number: 52, lab: servers-years }
+      - { number: 61, lab: servers-register }
+      - { number: 62, lab: servers-memory }
+      - { number: 63, lab: servers-reinstall }
+      - { number: 64, lab: servers-replace }
+      - { number: 65, lab: servers-years }
   - title: Under the cloud
     summary: Kolla-Ansible installs OpenStack on servers that someone prepared. Prepare their system and their network yourself.
     labs:
-      - { number: 53, lab: system-roles }
-      - { number: 54, lab: system-clock }
-      - { number: 55, lab: system-bond }
-      - { number: 56, lab: system-vlans }
-      - { number: 57, lab: system-mtu }
-      - { number: 58, lab: system-hugepages }
-      - { number: 59, lab: system-cut-off }
+      - { number: 66, lab: system-roles }
+      - { number: 67, lab: system-clock }
+      - { number: 68, lab: system-bond }
+      - { number: 69, lab: system-vlans }
+      - { number: 70, lab: system-mtu }
+      - { number: 71, lab: system-hugepages }
+      - { number: 72, lab: system-cut-off }
   - title: Three control servers
     summary: The head of the cloud on three servers. Lose one, repair two, replace one, and start again after a night without power.
     labs:
-      - { number: 60, lab: control-three }
-      - { number: 61, lab: control-maintenance }
-      - { number: 62, lab: control-replace }
-      - { number: 63, lab: control-blackout }
+      - { number: 73, lab: control-three }
+      - { number: 74, lab: control-maintenance }
+      - { number: 75, lab: control-replace }
+      - { number: 76, lab: control-blackout }

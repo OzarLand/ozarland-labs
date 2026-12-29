@@ -1,0 +1,110 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 74
+title: Stop a storage server, and move nothing
+summary: Someone must open a server of Ceph for half an hour. Tell Ceph that it comes back, or it copies hundreds of gigabytes for nothing.
+level: advanced
+minutes: 20
+releases: ["2026.1"]
+cloud: island-ceph
+changes:
+  ceph:
+    servers: [{ name: ceph-1 }, { name: ceph-2 }, { name: ceph-3 }, { name: ceph-4 }]
+
+objectives:
+  - id: allowed
+    text: "Can all the disks of `ceph-3` stop at the same time, without one VM that waits?"
+    question:
+      choices:
+        - text: "No: the VMs with a copy there wait until it comes back"
+          why: "They have two other copies, in two other servers. Two are enough to read and to write."
+        - text: "Yes: each piece of data keeps two copies elsewhere"
+          correct: true
+          why: "This is what ok_to_stop says. Ceph looked at each group. Ask this question every time: if another server is already silent, the answer changes."
+        - text: "Yes, but only when no VM writes"
+          why: "The VMs go on writing, two copies at a time. When the server is back, Ceph gives it what it missed."
+      shown_by: "ssh ceph-1 ceph osd ok-to-stop 6 7 8"
+      shows: '"ok_to_stop":true'
+    hints:
+      - "Find the numbers of its disks: `ssh ceph-1 ceph osd tree`. Then ask Ceph: `ssh ceph-1 ceph osd ok-to-stop` and the three numbers."
+
+  - id: work
+    text: "`ceph-3` stayed off for at least 20 minutes, and it is back."
+    check: { resource: ceph, name: ceph, where: { long_off: ceph-3, osds_up: 12 } }
+    hints:
+      - "Stop it properly: `ssh ceph-3 shutdown -h now`. `ipmitool -H ceph-3-bmc power status` tells you when Jo may open it."
+      - "Jo works for 25 minutes: `sleep 1500`. Meanwhile, look at `ssh ceph-1 ceph -s`."
+      - "`ipmitool -H ceph-3-bmc power on`, then two minutes."
+
+  - id: still
+    text: "Ceph did not copy anything elsewhere."
+    keep: true
+    check: { resource: ceph, name: ceph, where: { moved: false } }
+    hints:
+      - "After ten minutes, Ceph thinks that the server is lost. A flag stops this: `ssh ceph-1 ceph osd set noout`, before you stop the server. The copies have moved already? Start the lab again."
+
+  - id: after
+    text: "Ceph watches over its disks again: no flag is left, and it says `HEALTH_OK`."
+    check: { resource: ceph, name: ceph, where: { long_off: ceph-3, flags: "", clean: true, health: HEALTH_OK } }
+    hints:
+      - "`ssh ceph-1 ceph health detail` says what you forgot."
+      - "The opposite of `set` is `unset`: `ssh ceph-1 ceph osd unset noout`."
+
+  - id: vms
+    text: "The VMs felt nothing."
+    keep: true
+    check:
+      - { resource: server, name: shop, where: { status: ACTIVE, interrupted: false, io: ok } }
+      - { resource: server, name: db, where: { status: ACTIVE, interrupted: false, io: ok } }
+      - { resource: ceph, name: ceph, where: { stopped_writes: false } }
+    hints: []
+
+solution:
+  - ssh ceph-1 ceph -s
+  - ssh ceph-1 ceph osd tree
+  - ssh ceph-1 ceph osd ok-to-stop 6 7 8
+  - ssh ceph-1 ceph osd set noout
+  - ssh ceph-3 shutdown -h now
+  - sleep 60
+  - ipmitool -H ceph-3-bmc power status
+  - ssh ceph-1 ceph -s
+  - sleep 1500
+  - ssh ceph-1 ceph -s
+  - ipmitool -H ceph-3-bmc power on
+  - sleep 180
+  - ssh ceph-1 ceph -s
+  - ssh ceph-1 ceph osd unset noout
+  - ssh ceph-1 ceph -s
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: nobody tells Ceph
+    commands:
+      - ssh ceph-3 shutdown -h now
+      - sleep 1500
+      - ipmitool -H ceph-3-bmc power on
+      - sleep 1200
+    open: [allowed, still]
+  - name: the flag stays
+    commands:
+      - ssh ceph-1 ceph osd set noout
+      - ssh ceph-3 shutdown -h now
+      - sleep 1500
+      - ipmitool -H ceph-3-bmc power on
+      - sleep 300
+    open: [allowed, after]
+  - name: a second server stops at the same time
+    commands:
+      - ssh ceph-1 ceph osd set noout
+      - ssh ceph-3 shutdown -h now
+      - ssh ceph-4 shutdown -h now
+      - sleep 1500
+      - ipmitool -H ceph-3-bmc power on
+      - ipmitool -H ceph-4-bmc power on
+      - sleep 300
+      - ssh ceph-1 ceph osd unset noout
+    open: [allowed, work, after, vms]
+
+learn_more:
+  - { title: "Stopping without rebalancing, in the documentation of Ceph", url: "https://docs.ceph.com/en/tentacle/rados/troubleshooting/troubleshooting-osd/" }

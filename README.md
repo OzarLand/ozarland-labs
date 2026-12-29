@@ -65,34 +65,47 @@ The labs follow two paths, and a [playground](labs/playground/) has the same clo
 | 33. [A VM on the cable](labs/kolla-cable-vm/) | No router: each compute host gets its own bridge |
 | 34. [Small packets pass, big ones do not](labs/kolla-mtu/) | The size of a packet, a tunnel around it, and a switch that says nothing |
 | 35. [The harbour is silent](labs/kolla-harbour/) | The exam of the network: one of three faults, link by link |
-| 36. [A compute host is down](labs/compute-down/) | On the host itself: containers, services, logs. One of three faults, and one of them needs an evacuation |
-| 37. [Every VM of one host is silent](labs/silent-host/) | Nova finds the host well. Do its VMs run, and who carries their packets? One of two faults |
-| 38. [Restart two services, and cut nobody](labs/restart-services/) | Read what a service carries before you restart it. One of two situations |
-| 39. [Empty a host before its maintenance](labs/drain-host/) | Live migration, cold migration, a restart, and back in service. One of three situations |
-| 40. [Every new VM fails](labs/failed-builds/) | `Exceeded maximum number of retries`: the hosts that tried know why. One of two faults |
-| 41. [A VM that will not go away](labs/stuck-delete/) | A delete that never ends, and why asking again is a trap. One of two faults |
-| 42. [New VMs get no address](labs/no-address/) | From the console of a VM to the DHCP agent, on the network host. One of three faults |
-| 43. [A new VM refuses your key](labs/refused-key/) | From `Permission denied` to the metadata service, on the network host. One of two faults |
-| 44. [A VM that cannot reach the Internet](labs/no-internet/) | Inside the VM: test the way out link by link. One of three faults |
-| 45. [A volume stuck in detaching](labs/stuck-volume/) | Cinder, Nova and the hypervisor disagree. Find who is right, then repair. One of three faults |
-| 46. [The cloud says it is full](labs/ghost-allocations/) | A host is almost empty and gets no VM: Placement counts one that is not there. One of two faults |
-| 47. [The island is down](labs/island-down/) | After a storm, four things are broken at once. Look at everything, then repair in the right order |
-| 48. [Know your servers](labs/servers-register/) | A register, a label and the log of the BMC: which machine is it, and which part fails next |
-| 49. [Change a memory module](labs/servers-memory/) | Empty a server, turn it off, change a part, and put it back to work |
-| 50. [Install a server again](labs/servers-reinstall/) | A new disk under the same name, and what the cloud remembers of the old one |
-| 51. [The server that does not come back](labs/servers-replace/) | An evacuation, then another machine in the same place |
-| 52. [Five years in the racks](labs/servers-years/) | A calendar brings the events: repairs, an arrival, a departure, and the VMs never stop |
-| 53. [Same rack, different jobs](labs/system-roles/) | What a control host and a compute host need, and a processor that cannot run VMs |
-| 54. [Three servers, two times](labs/system-clock/) | A clock that says it is right, and follows the wrong time server |
-| 55. [Pull the cable, and nothing stops](labs/system-bond/) | Two cables that act as one, tested with a cable in the hand |
-| 56. [Three networks on one bond](labs/system-vlans/) | VLANs for the tunnels and for the VMs that move, then a deployment that uses them |
-| 57. [Nine thousand bytes, everywhere or nowhere](labs/system-mtu/) | Jumbo frames, and the server that loses them in silence |
-| 58. [Memory set aside for the big VMs](labs/system-hugepages/) | Huge pages, the options of the kernel, and a restart to prove it |
-| 59. [The server that nobody can reach](labs/system-cut-off/) | A network change went wrong: enter by the console, and repair |
-| 60. [Three control servers](labs/control-three/) | Turn one off, and see what moves alone, what holds, and what does not |
-| 61. [One control server at a time](labs/control-maintenance/) | Repair two of them in one day, and the cloud answers all the time |
-| 62. [A control server is dead](labs/control-replace/) | Give the shop its road, then put a new machine in the group |
-| 63. [The night without power](labs/control-blackout/) | The three were turned off with care, and the cloud does not start |
+| 36. [Three copies of everything](labs/ceph-look/) | Ceph writes everything three times. Silence a disk, and read your letter anyway |
+| 37. [Prepare Ceph for OpenStack](labs/ceph-prepare/) | Three pools and two users, each with the rights that it needs and nothing more |
+| 38. [Put the images in Ceph](labs/ceph-glance/) | New images in Ceph, the old ones still readable: two traps, and one makes no noise |
+| 39. [Volumes that no server owns](labs/ceph-cinder/) | Cinder makes the disks, Nova opens them, and no compute server keeps them |
+| 40. [The first disk of a VM, in Ceph](labs/ceph-nova/) | The root disk of the VMs in Ceph, one empty server at a time |
+| 41. [A server dies, the disk stays](labs/ceph-evacuate/) | A server is dead. Its VM starts elsewhere, with all its data |
+| 42. [Replace a dead disk](labs/ceph-disk/) | Find the dead disk, tell Ceph, change it, and leave no ghost |
+| 43. [Stop a storage server, and move nothing](labs/ceph-maintenance/) | `noout`: a server of storage stops for half an hour, and nothing is copied |
+| 44. [The storage is full](labs/ceph-full/) | All the VMs are `ACTIVE`, and all wait: make room, and they wake up alone |
+| 45. [Connect a storage array](labs/array-connect/) | A token, an address, a library: Cinder gives orders to a storage array |
+| 46. [A disk for the system, a disk for the data](labs/array-types/) | Types of volumes: the system of a VM in Ceph, its data in the array |
+| 47. [Two ways to the same disk](labs/array-controller/) | `multipathd`: the controllers of the array restart, and the VM feels nothing |
+| 48. [No new VM, and nobody knows why](labs/storage-silent/) | The exam of the storage: every new VM fails. One of three faults |
+| 49. [A compute host is down](labs/compute-down/) | On the host itself: containers, services, logs. One of three faults, and one of them needs an evacuation |
+| 50. [Every VM of one host is silent](labs/silent-host/) | Nova finds the host well. Do its VMs run, and who carries their packets? One of two faults |
+| 51. [Restart two services, and cut nobody](labs/restart-services/) | Read what a service carries before you restart it. One of two situations |
+| 52. [Empty a host before its maintenance](labs/drain-host/) | Live migration, cold migration, a restart, and back in service. One of three situations |
+| 53. [Every new VM fails](labs/failed-builds/) | `Exceeded maximum number of retries`: the hosts that tried know why. One of two faults |
+| 54. [A VM that will not go away](labs/stuck-delete/) | A delete that never ends, and why asking again is a trap. One of two faults |
+| 55. [New VMs get no address](labs/no-address/) | From the console of a VM to the DHCP agent, on the network host. One of three faults |
+| 56. [A new VM refuses your key](labs/refused-key/) | From `Permission denied` to the metadata service, on the network host. One of two faults |
+| 57. [A VM that cannot reach the Internet](labs/no-internet/) | Inside the VM: test the way out link by link. One of three faults |
+| 58. [A volume stuck in detaching](labs/stuck-volume/) | Cinder, Nova and the hypervisor disagree. Find who is right, then repair. One of three faults |
+| 59. [The cloud says it is full](labs/ghost-allocations/) | A host is almost empty and gets no VM: Placement counts one that is not there. One of two faults |
+| 60. [The island is down](labs/island-down/) | After a storm, four things are broken at once. Look at everything, then repair in the right order |
+| 61. [Know your servers](labs/servers-register/) | A register, a label and the log of the BMC: which machine is it, and which part fails next |
+| 62. [Change a memory module](labs/servers-memory/) | Empty a server, turn it off, change a part, and put it back to work |
+| 63. [Install a server again](labs/servers-reinstall/) | A new disk under the same name, and what the cloud remembers of the old one |
+| 64. [The server that does not come back](labs/servers-replace/) | An evacuation, then another machine in the same place |
+| 65. [Five years in the racks](labs/servers-years/) | A calendar brings the events: repairs, an arrival, a departure, and the VMs never stop |
+| 66. [Same rack, different jobs](labs/system-roles/) | What a control host and a compute host need, and a processor that cannot run VMs |
+| 67. [Three servers, two times](labs/system-clock/) | A clock that says it is right, and follows the wrong time server |
+| 68. [Pull the cable, and nothing stops](labs/system-bond/) | Two cables that act as one, tested with a cable in the hand |
+| 69. [Three networks on one bond](labs/system-vlans/) | VLANs for the tunnels and for the VMs that move, then a deployment that uses them |
+| 70. [Nine thousand bytes, everywhere or nowhere](labs/system-mtu/) | Jumbo frames, and the server that loses them in silence |
+| 71. [Memory set aside for the big VMs](labs/system-hugepages/) | Huge pages, the options of the kernel, and a restart to prove it |
+| 72. [The server that nobody can reach](labs/system-cut-off/) | A network change went wrong: enter by the console, and repair |
+| 73. [Three control servers](labs/control-three/) | Turn one off, and see what moves alone, what holds, and what does not |
+| 74. [One control server at a time](labs/control-maintenance/) | Repair two of them in one day, and the cloud answers all the time |
+| 75. [A control server is dead](labs/control-replace/) | Give the shop its road, then put a new machine in the group |
+| 76. [The night without power](labs/control-blackout/) | The three were turned off with care, and the cloud does not start |
 
 ## How it works
 

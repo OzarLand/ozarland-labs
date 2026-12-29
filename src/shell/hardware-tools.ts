@@ -4,6 +4,8 @@ import { day, objection, pastEvents } from '../engine/hardware.ts';
 import type { HandsAction } from '../engine/hardware.ts';
 import type { CloudState } from '../engine/types.ts';
 import type { Machine } from './host-tools.ts';
+import { changeDisk } from './storage-shell.ts';
+import type { Storage } from './storage-shell.ts';
 import { fail, out } from './network-tools.ts';
 import type { ToolResult } from './network-tools.ts';
 
@@ -53,18 +55,20 @@ in real life, it is a ticket, a phone call, or you with a screwdriver.
   remote-hands reinstall SERVER     put a new system disk, and install Ubuntu 24.04 with the same name and address
   remote-hands replace SERVER       put the server of the shelf in its place, with Ubuntu 24.04, the same name and address
   remote-hands retire SERVER        erase the disks and take the server out of the rack
+  remote-hands disk SERVER DISK     change a dead disk of a server of Ceph, such as: disk ceph-2 sdc
   remote-hands shelf                say what waits on the shelf
 
 Nobody opens a server that is on.
 `;
 
-export async function remoteHands(args: string[], state: () => CloudState, machine: (name: string) => Machine | undefined): Promise<ToolResult> {
+export async function remoteHands(args: string[], state: () => CloudState, machine: (name: string) => Machine | undefined, storage: Storage): Promise<ToolResult> {
   const [order = '', name = '', slot, ...more] = args;
   if (!order || /^(-h|--help|help)$/.test(order)) return out(HANDS);
   if (order === 'shelf') {
     const { spares = [] } = state();
     return out(spares.length ? spares.map((s) => `${s.model}, serial ${s.serial}, ${s.vcpus} processors, ${s.ram_mb / 1024} GB\n`).join('') : 'The shelf is empty.\n');
   }
+  if (order === 'disk' && slot && !more.length) return changeDisk(storage, name, slot);
   if (!/^(memory|reinstall|replace|retire)$/.test(order) || more.length || (order === 'memory') !== Boolean(slot)) return fail(HANDS.trimEnd(), 2);
   const m = machine(name);
   if (!m) return fail(`There is no server "${name}" in the rack.`, 1);

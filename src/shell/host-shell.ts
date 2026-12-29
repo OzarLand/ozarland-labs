@@ -20,6 +20,8 @@ import { RemoteShell, filesUnder, replaceFiles } from './remote-shell.ts';
 const LOGS = '/var/log/kolla';
 
 const AGENT_LOG = `${LOGS}/neutron/neutron-openvswitch-agent.log`;
+/** What these two say of their storage when they start. */
+const STORAGE_LOGS = [['cinder_volume', `${LOGS}/cinder/cinder-volume.log`], ['glance_api', `${LOGS}/glance/glance-api.log`]] as const;
 const AGENT_LOGGER = 'neutron.plugins.ml2.drivers.openvswitch.agent.ovs_neutron_agent';
 
 export class HostShell extends RemoteShell {
@@ -108,6 +110,15 @@ export class HostShell extends RemoteShell {
     if (server && server.log) {
       const lines = server.log.map(({ at, text }) => logText({ at, level: 'ERROR', logger: 'neutron.plugins.ml2.managers', context: `None req-${stableId(text)}`, text }));
       await this.bash.fs.writeFile(`${LOGS}/neutron/neutron-server.log`, lines.map((l) => `${l}\n`).join(''));
+    }
+    for (const [name, path] of STORAGE_LOGS) {
+      const container = deployment.hosts[host.name]!.containers[name];
+      const lines = container?.log?.filter((l) => l.at <= now) ?? [];
+      if (lines.length) await this.bash.fs.mkdir(path.replace(/\/[^/]+$/, ''), { recursive: true });
+      if (lines.length) await this.bash.fs.writeFile(path, lines.map(({ at, text }) => {
+        const [, level = 'INFO', logger = '', rest = ''] = /^(\S+) (\S+) (.*)$/s.exec(text) ?? [];
+        return `${logText({ at, level: level as 'INFO', logger, context: '-', text: rest })}\n`;
+      }).join(''));
     }
     const agent = deployment.in_service && deployment.hosts[host.name]!.containers[AGENT];
     if (agent && agent.log) {

@@ -1,0 +1,86 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 76
+title: Connect a storage array
+summary: A closed box full of fast disks arrives. Give Cinder its address, its token and its library, and the box obeys OpenStack.
+level: advanced
+minutes: 35
+releases: ["2026.1"]
+cloud: island
+changes:
+  array: {}
+
+objectives:
+  - id: token
+    text: "The array knows Cinder: the user `cinder` has a token there."
+    check: { resource: array, name: array-1, where: { cinder_token: true } }
+    hints:
+      - "`ssh admin@array-1` opens its command line. `array --help` lists what it can do."
+      - "`ssh admin@array-1 array token create cinder`. The token appears once: keep it. If you lose it, make another one. The first no longer works."
+
+  - id: ready
+    text: "Cinder is deployed, and it gives orders to the array."
+    check: { resource: host, name: control-1, where: { backends: Pure-FlashArray-iscsi } }
+    hints:
+      - "`control-1` goes under `[storage]` in `multinode`. The lines of `globals.yml` are in the text of the lab. Then `kolla-ansible deploy -i multinode`, without a tag."
+      - "`openstack volume service list` says that `cinder-volume` is `down`? Its log says why: `ssh control-1 tail /var/log/kolla/cinder/cinder-volume.log`."
+      - "`Missing 'py-pure-client' python module`: the usual image does not have the library of this maker. Jo built one that has it, and `cinder_volume_tag` chooses it."
+      - "`failed to set up primary array`: the address is wrong, or the token. A new token needs a new run: `kolla-ansible reconfigure -i multinode -t cinder`."
+
+  - id: volume
+    text: "`shop` has a volume named `orders`, of 100 GB, in the array."
+    check: { resource: volume, name: orders, where: { status: in-use, size: 100, server: shop, in_vm: shop, backend: Pure-FlashArray-iscsi } }
+    hints:
+      - "`openstack volume create --size 100 orders`, some seconds, then `openstack server add volume shop orders`."
+      - "The cloud says that `iscsid` is missing on `compute-1`? This is the program that plugs the disk. The two last lines of the list in the text ask for it. Then `deploy` again."
+
+  - id: vms
+    text: "`shop` and `db` never stopped."
+    keep: true
+    check:
+      - { resource: server, name: shop, where: { status: ACTIVE, interrupted: false } }
+      - { resource: server, name: db, where: { status: ACTIVE, interrupted: false } }
+    hints: []
+
+solution:
+  - ssh admin@array-1 array status
+  - ssh admin@array-1 array token create cinder > token.txt
+  - "sed -i '/^.storage.$/a control-1' multinode"
+  - "printf 'enable_cinder: \"yes\"\\nenable_cinder_backup: \"no\"\\nenable_cinder_backend_pure_iscsi: \"yes\"\\npure_san_ip: \"192.0.2.40\"\\n' >> /etc/kolla/globals.yml"
+  - "echo \"pure_api_token: $(cat token.txt)\" >> /etc/kolla/globals.yml"
+  - "printf 'cinder_volume_tag: \"2026.1-ubuntu-noble-array\"\\nenable_cinder_backend_iscsi: \"yes\"\\nenable_iscsid_for_cinder: \"yes\"\\n' >> /etc/kolla/globals.yml"
+  - tail -9 /etc/kolla/globals.yml
+  - kolla-ansible prechecks -i multinode --use-test-images > checks.txt
+  - tail -6 checks.txt
+  - kolla-ansible deploy -i multinode > deploy.txt
+  - tail -6 deploy.txt
+  - sleep 40
+  - openstack volume service list
+  - openstack volume create --size 100 orders
+  - sleep 5
+  - openstack server add volume shop orders
+  - sleep 5
+  - openstack volume list
+  - ssh admin@array-1 array volumes
+  - ssh admin@array-1 array hosts
+  - ssh admin@array-1 array paths
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: the usual image of cinder-volume, and nobody to plug the disk
+    commands:
+      - "sed -i '/^.storage.$/a control-1' multinode"
+      - "printf 'enable_cinder: \"yes\"\\nenable_cinder_backup: \"no\"\\nenable_cinder_backend_pure_iscsi: \"yes\"\\npure_san_ip: \"192.0.2.40\"\\n' >> /etc/kolla/globals.yml"
+      - "echo \"pure_api_token: $(ssh admin@array-1 array token create cinder)\" >> /etc/kolla/globals.yml"
+      - kolla-ansible deploy -i multinode > deploy.txt
+      - sleep 40
+      - ssh control-1 tail -5 /var/log/kolla/cinder/cinder-volume.log | grep py-pure-client
+      - openstack volume create --size 100 orders
+      - sleep 5
+      - openstack server add volume shop orders || true
+    open: [ready, volume]
+
+learn_more:
+  - { title: "Pure Storage FlashArray, in Kolla-Ansible", url: "https://docs.openstack.org/kolla-ansible/2026.1/reference/storage/cinder-guide-pure.html" }
+  - { title: "The volume drivers of Cinder", url: "https://docs.openstack.org/cinder/2026.1/configuration/block-storage/volume-drivers.html" }

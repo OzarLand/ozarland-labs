@@ -39,7 +39,7 @@ ${Object.entries(values).map(([name, value]) => `${name}: "${value}"\n`).join(''
 
 /** The example files, then the same with the hosts of the lab and a password for each name. These open nothing. */
 const FILES = `
-import json, re, yaml
+import json, re, uuid, yaml
 def lab_files(groups):
     share = "/kolla/share/kolla-ansible"
     inventory = open(f"{share}/ansible/inventory/multinode").read()
@@ -48,6 +48,9 @@ def lab_files(groups):
     def fake(name, value):
         if isinstance(value, dict):
             return {key: f"{name}_{key}" for key in value}
+        # libvirt wants this shape for the number of a secret.
+        if name.endswith("secret_uuid"):
+            return str(uuid.uuid5(uuid.NAMESPACE_DNS, name))
         return "lab" if name == "keystone_admin_password" else f"lab_{name}"
     passwords = {name: fake(name, value) for name, value in yaml.safe_load(example["passwords"]).items()}
     ready = {"inventory": heads + inventory[inventory.index("[deployment]"):], "passwords": yaml.safe_dump(passwords, explicit_start=True)}
@@ -102,8 +105,12 @@ async function replay(description: CloudDescription, base: KollaStart, past: Pas
   const cloud = new Cloud(buildCloud(description, Date.now(), base));
   const { client } = await startClient(cloud);
   let files = { ...base.files };
-  for (const { write = {}, new_passwords, append = {}, run, output, lost, fails = false } of past) {
+  for (const { write = {}, new_passwords, replace = [], append = {}, run, output, lost, fails = false } of past) {
     Object.assign(files, write);
+    for (const { file, from, to } of replace) {
+      if (files[file]?.split(from).length !== 2) throw new Error(`${file} does not hold "${from}" once.`);
+      files[file] = files[file]!.replace(from, () => to);
+    }
     for (const [name, text] of Object.entries(append)) files[name] = (files[name] ?? '') + text;
     if (new_passwords) {
       const name = `${ETC}/passwords.yml`;
@@ -148,11 +155,13 @@ function longAgo({ state }: Cloud) {
 export const causeStart = async (lab: CloudDescription, changes: CloudChanges = {}) => (changes.deploy_host?.past ? kollaStart(changeCloud(lab, changes)) : undefined);
 
 /** All that counts for the deployment of a cloud in service. What the lab adds to it comes later: these labs share one. */
-function beforeService({ release, project, user, admin, quota, control_hosts, hosts, deploy_host = {} }: CloudDescription): CloudDescription {
+function beforeService({ release, project, user, admin, quota, control_hosts, hosts, ceph, array, deploy_host = {} }: CloudDescription): CloudDescription {
   // The dates count from the start of the lab, and not here.
   const { past, registry, new_builds, new_disks, edited, containers, files, strangers, clock_stopped, other_interfaces, ...shared } = deploy_host;
   const plain = (h: CloudDescription['hosts'][number]) => ({ name: h.name, vcpus: h.vcpus, ram_mb: h.ram_mb, disk_gb: h.disk_gb });
-  return { title: 'The start', release, project, user, admin, quota, hosts: hosts.map(plain), control_hosts: control_hosts!.map((h) => plain(h as never)), deploy_host: shared, flavors: [], images: [], networks: [] };
+  // What a colleague did may use the storage, as it was then. Its files only name the three monitors, which are always the same.
+  const storage = past ? { ...(ceph ? { ceph: { prepared: true } } : {}), ...(array ? { array: array.token ? { token: array.token } : {} } : {}) } : {};
+  return { ...storage, title: 'The start', release, project, user, admin, quota, hosts: hosts.map(plain), control_hosts: control_hosts!.map((h) => plain(h as never)), deploy_host: shared, flavors: [], images: [], networks: [] };
 }
 
 const withPast = async (description: CloudDescription, past: PastStep[]) => replay(description, (await kollaStart(description))!, past);
@@ -160,15 +169,21 @@ const withPast = async (description: CloudDescription, past: PastStep[]) => repl
 /** The deployments in progress: two labs may ask for the same one at the same time. */
 const making = new Map<string, Promise<KollaStart>>();
 
-/** A deployment takes half a minute: kept in `.cache` as long as nothing that it depends on changes. */
-export async function kollaStart(lab: CloudDescription): Promise<KollaStart | undefined> {
-  if (!lab.control_hosts) return undefined;
+/** What a start is made from, and the file that keeps it as long as nothing that it depends on changes. */
+export function plan(lab: CloudDescription) {
   const { past, ...deploy_host } = lab.deploy_host ?? {};
   const description = deploy_host.in_service ? beforeService(lab) : past ? { ...lab, deploy_host } : lab;
   const digest = createHash('sha256').update(JSON.stringify(past ? [description, past] : description));
-  const engine = ['build', 'certificates', 'cluster', 'containers', 'deployed', 'hosts', 'kolla', 'netplan', 'node', 'services', 'system'].map((name) => `src/engine/${name}.ts`);
+  const engine = ['array', 'backends', 'build', 'ceph', 'certificates', 'cluster', 'containers', 'deployed', 'hosts', 'kolla', 'netplan', 'node', 'services', 'system'].map((name) => `src/engine/${name}.ts`);
   for (const file of ['.cache/client/kolla.zip', '.cache/client/client.zip', 'client/bootstrap.py', 'client/kolla.py', 'tools/kolla-start.ts', ...engine]) digest.update(read(file));
   const kept = path.join(ROOT, `.cache/kolla/${digest.digest('hex').slice(0, 16)}.json`);
+  return { description, past, kept };
+}
+
+/** A deployment takes half a minute: kept in `.cache`. */
+export async function kollaStart(lab: CloudDescription): Promise<KollaStart | undefined> {
+  if (!lab.control_hosts) return undefined;
+  const { description, past, kept } = plan(lab);
   if (existsSync(kept)) return JSON.parse(readFileSync(kept, 'utf8'));
   const start = await (making.get(kept) ?? making.set(kept, past ? withPast(description, past) : make(description)).get(kept)!);
   mkdirSync(path.dirname(kept), { recursive: true });

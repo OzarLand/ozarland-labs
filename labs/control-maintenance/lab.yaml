@@ -1,7 +1,7 @@
 # A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
 format: 1
 version: 1
-order: 68
+order: 98
 title: One control server at a time
 summary: Two of the three control servers need a new part. Change both in one day, and nobody must notice.
 level: advanced

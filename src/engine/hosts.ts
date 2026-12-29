@@ -18,6 +18,8 @@ import type { QueueAction } from './cluster.ts';
 import { DATABASE, databaseStarted, databaseStopped } from './database.ts';
 import { RESERVED, TIME_SERVICE, loadFiles, runningNova, setting } from './deployed.ts';
 import { switchAgentStarted, unplugCard } from './switches.ts';
+import { backendReadyAt, backendsOf, hasStorage } from './backends.ts';
+import { operateStorage } from './storage-orders.ts';
 import type { CloudState, Helper, Host, LogLine, Server } from './types.ts';
 
 /** What someone can do to a host without the API: on the host itself, or to its power. */
@@ -27,6 +29,8 @@ export type HostAction =
   | QueueAction
   /** On no host in particular: the calendar goes to its next event. */
   | 'calendar-next'
+  /** An order for the Ceph cluster, or for the array: a text in JSON (`storage-orders.ts`). */
+  | 'storage'
   /** The system of a server: the rest is a `NodeAction`, in JSON. */
   | 'node'
   | 'unit-start'
@@ -175,14 +179,15 @@ export function deployedStorage({ deployment }: Pick<CloudState, 'deployment'>):
 }
 
 /** From when `cinder-volume` takes orders. A cloud without a storage host has it, and nobody sees where. */
-export const storageReadyAt = (state: CloudState): number => {
+export const storageReadyAt = (state: CloudState, now = 0, backends?: (string | undefined)[]): number => {
+  if (hasStorage(state)) return Math.max(0, ...(backends ?? backendsOf(state).map((b) => b.name)).map((name) => backendReadyAt(state, name, now)));
   const host = storageHost(state);
   if (state.deployment?.in_service) return deployedStorage(state)?.ready_at ?? Infinity;
   return host ? (readyAt(host) ?? Infinity) : 0;
 };
 
 /** When the work in progress on a VM takes effect. It waits for the agent of its host. */
-export function dueAt(state: CloudState, server: Server): number {
+export function dueAt(state: CloudState, server: Server, now = 0): number {
   const { task } = server;
   if (!task) return Infinity;
   const host = state.hosts.find((h) => h.name === (task.host ?? server.host));
@@ -203,7 +208,8 @@ export function dueAt(state: CloudState, server: Server): number {
   const soft = task.name === 'reboot' && !task.hard;
   const needed = [LIBVIRT, ...(plugs ? [OVS_AGENT] : []), ...(plugs && !soft ? [OVS_SWITCH] : [])];
   const from = Math.max(task.next_at, readyAt(host) ?? Infinity, ...(host.role === 'compute' ? needed.map((n) => helperReadyAt(host, n)) : []));
-  return task.deadline === undefined ? from : Math.max(from, Math.min(storageReadyAt(state), task.deadline));
+  const backends = server.mappings.map((m) => state.volumes.find((v) => v.id === m.volume_id)?.backend);
+  return task.deadline === undefined ? from : Math.max(from, Math.min(storageReadyAt(state, now, backends), task.deadline));
 }
 
 /** The virtual machines that libvirt has on a host. */
@@ -392,7 +398,7 @@ function stopAgent(host: Host, now: number): void {
 }
 
 function startAgent(state: CloudState, host: Host, at: number): void {
-  if (!loadFiles(state, host, agentOf(host).container)) return;
+  if (!loadFiles(state, host, agentOf(host).container, at)) return;
   // A new process opens a new connection.
   const wrong = wrongQueue(state, host);
   Object.assign(host.agent, { started_at: at, connected: !wrong, returning: true });
@@ -477,6 +483,7 @@ function act(cloud: Cloud, name: string, action: HostAction, container?: string)
   const now = cloud.now();
   const { state } = cloud;
   if (action === 'calendar-next') return nextEvent(cloud);
+  if (action === 'storage') return operateStorage(cloud, JSON.parse(container!));
   const host = state.hosts.find((h) => h.name === name)!;
   if (action === 'node') return actOnNode(cloud, host, JSON.parse(container!));
   if (/^(hands|events|key)-/.test(action)) return handle(cloud, host, action as HandsAction, container);
@@ -502,7 +509,7 @@ function act(cloud: Cloud, name: string, action: HostAction, container?: string)
   }
   if (container && container !== agentOf(host).container) {
     if (container === OVS_SWITCH && action !== 'unit-start' && helperRuns(host.helpers[container]!, now)) cutNetwork(state, host);
-    if (action !== 'unit-stop') loadFiles(state, host, container);
+    if (action !== 'unit-stop') loadFiles(state, host, container, now);
     if (action !== 'unit-stop' && container === DATABASE) {
       databaseStarted(state.deployment!, kept!, now);
       databaseRestarted(state, name, false, now);
@@ -574,7 +581,7 @@ export function powerOn(state: CloudState, host: Host, now: number): void {
   if (state.deployment?.in_service && !(agentOf(host).container in state.deployment.hosts[host.name]!.containers)) return;
   host.agent.unit_active = true;
   for (const [name, kept] of Object.entries(state.deployment?.hosts[host.name]?.containers ?? {})) {
-    loadFiles(state, host, name);
+    loadFiles(state, host, name, now);
     // The units of all the containers are enabled: what someone stopped starts again with the server.
     if (host.role === 'control' && state.cluster && !kept.failing_since) delete kept.stopped_at;
     if (kept.waiting) for (const field of ['waiting', 'failing_since', 'stopped_at'] as const) delete kept[field];

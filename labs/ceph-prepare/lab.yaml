@@ -1,0 +1,86 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 68
+title: Prepare Ceph for OpenStack
+summary: OpenStack does not make its own place in Ceph. Give it three pools, and two users who may open only what they need.
+level: intermediate
+minutes: 20
+releases: ["2026.1"]
+cloud: island
+changes:
+  ceph: {}
+
+objectives:
+  - id: pools
+    text: "Ceph has three pools ready for disks: `images`, `volumes` and `vms`."
+    check: { resource: ceph, name: ceph, where: { pools: images vms volumes } }
+    hints:
+      - "Two commands for each pool. `ssh ceph-1 ceph osd pool create images` makes it. `ssh ceph-1 rbd pool init images` says that it will hold disks."
+      - "A mistake in a name? `ssh ceph-1 ceph osd pool ls detail` shows the pools. A pool without `application rbd` at the end of its line lacks `rbd pool init`."
+
+  - id: glance
+    text: "The user `client.glance` writes in `images`, and nowhere else."
+    check: { resource: ceph, name: ceph, where: { users: glance, pools: images vms volumes } }
+    hints:
+      - "Open a shell there first, with `ssh ceph-1`: the quotes of the command then arrive whole. `exit` brings you back."
+      - "`ceph auth get-or-create client.glance mon 'profile rbd' osd 'profile rbd pool=images'`"
+      - "You gave too much? `ceph auth caps client.glance`, with the same end, replaces what it may do. The key does not change."
+
+  - id: cinder
+    text: "The user `client.cinder` writes in `volumes` and in `vms`. It reads `images`, and cannot write there."
+    check: { resource: ceph, name: ceph, where: { users: cinder, pools: images vms volumes } }
+    hints:
+      - "One user for two services: Nova opens the disks of the VMs and the volumes with the same key. The rights go in one text, with commas: `osd 'profile rbd pool=volumes, profile rbd pool=vms, …'`"
+      - "To read without writing, the profile has another name: `profile rbd-read-only pool=images`."
+
+  - id: leak
+    text: "A thief finds the key of `client.glance` on a server. What can this thief open?"
+    question:
+      choices:
+        - text: "All the disks of the island: a key is a key"
+          why: "It would be so with osd 'allow *', which many old guides show. Your user has a profile on one pool, and Ceph refuses the others."
+        - text: "The images, and nothing else"
+          correct: true
+          why: "Ceph checks each user and each pool. The thief can still destroy all the images, so a key is precious. But the disks of the VMs stay closed."
+        - text: "Nothing: the key works only from the server of Glance"
+          why: "Ceph does not look at the address. Whoever has the key and can reach the servers is client.glance."
+      shown_by: "ssh ceph-1 \"ceph auth get-or-create client.glance mon 'profile rbd' osd 'profile rbd pool=images'\"; ssh ceph-1 ceph auth get client.glance"
+      shows: 'caps osd = "profile rbd pool=images"'
+    hints:
+      - "Read what you wrote: `ssh ceph-1 ceph auth get client.glance`."
+
+solution:
+  - ssh ceph-1 ceph osd pool create images
+  - ssh ceph-1 ceph osd pool create volumes
+  - ssh ceph-1 ceph osd pool create vms
+  - ssh ceph-1 rbd pool init images
+  - ssh ceph-1 rbd pool init volumes
+  - ssh ceph-1 rbd pool init vms
+  - ssh ceph-1 ceph osd pool ls detail
+  - "ssh ceph-1 \"ceph auth get-or-create client.glance mon 'profile rbd' osd 'profile rbd pool=images'\""
+  - "ssh ceph-1 \"ceph auth get-or-create client.cinder mon 'profile rbd' osd 'profile rbd pool=volumes, profile rbd pool=vms, profile rbd-read-only pool=images'\""
+  - ssh ceph-1 ceph auth ls
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: the pools are not ready for disks
+    commands:
+      - for p in images volumes vms; do ssh ceph-1 ceph osd pool create $p; done
+      - "ssh ceph-1 \"ceph auth get-or-create client.glance mon 'profile rbd' osd 'profile rbd pool=images'\""
+    open: [pools, glance, cinder, leak]
+  - name: the users may do everything
+    commands:
+      - for p in images volumes vms; do ssh ceph-1 ceph osd pool create $p; ssh ceph-1 rbd pool init $p; done
+      - "ssh ceph-1 \"ceph auth get-or-create client.glance mon 'allow r' osd 'allow *'\""
+      - "ssh ceph-1 \"ceph auth get-or-create client.cinder mon 'profile rbd' osd 'profile rbd pool=volumes, profile rbd pool=vms, profile rbd pool=images'\""
+    open: [glance, cinder, leak]
+  - name: the quotes are lost on the way
+    commands:
+      - for p in images volumes vms; do ssh ceph-1 ceph osd pool create $p; ssh ceph-1 rbd pool init $p; done
+      - ssh ceph-1 ceph auth get-or-create client.glance mon 'profile rbd' osd 'profile rbd pool=images' || true
+    open: [glance, cinder, leak]
+
+learn_more:
+  - { title: "Block devices and OpenStack, in the documentation of Ceph", url: "https://docs.ceph.com/en/tentacle/rbd/rbd-openstack/" }
+  - { title: "External Ceph, in Kolla-Ansible", url: "https://docs.openstack.org/kolla-ansible/2026.1/reference/storage/external-ceph-guide.html" }

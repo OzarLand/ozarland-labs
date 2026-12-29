@@ -1,7 +1,7 @@
 # A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
 format: 1
 version: 1
-order: 69
+order: 99
 title: A control server is dead
 summary: One of the three does not come back. Give the shop its road, then put a new machine in the place of the dead one.
 level: advanced

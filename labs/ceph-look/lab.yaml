@@ -1,0 +1,105 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 67
+title: Three copies of everything
+summary: The island bought three servers full of disks. Look at how Ceph keeps data, then silence a disk and read your letter anyway.
+level: intermediate
+minutes: 20
+releases: ["2026.1"]
+cloud: island
+changes:
+  ceph: {}
+
+objectives:
+  - id: space
+    text: "The cluster has nine disks of 500 GB. How much can the VMs of the island really store?"
+    question:
+      choices:
+        - text: "About 4.4 TiB: nine disks of 500 GB"
+          why: "This is the raw space, in RAW STORAGE. Ceph writes each piece of data three times, so it fills three times faster than you think."
+        - text: "About 1.4 TiB"
+          correct: true
+          why: "MAX AVAIL of a pool already counts the three copies. It also keeps some room, because Ceph stops writing before a disk is really full."
+        - text: "About 2.2 TiB: half of it, like two disks in a mirror"
+          why: "A mirror has two copies. The pools of Ceph have three by default: one copy may disappear, and the data is still safe."
+      shown_by: "ssh ceph-1 ceph df"
+      shows: "1.4 TiB"
+    hints:
+      - "`ssh ceph-1 ceph df` shows two tables. The first counts the disks. The second counts what a user of a pool can store."
+      - "Read the column MAX AVAIL of the second table."
+
+  - id: letter
+    text: "A pool named `test` holds an object. Ceph is told what the pool is for, and its health is `HEALTH_OK`."
+    check: { resource: ceph, name: ceph, where: { used_pools: test, health: HEALTH_OK } }
+    hints:
+      - "A pool is a drawer: `ssh ceph-1 ceph osd pool create test`. An object is what you put in it: `ssh ceph-1 rados -p test put letter /etc/hosts` puts a file there, under the name `letter`."
+      - "`ssh ceph-1 ceph health detail` complains about an application? It wants to know who uses the pool, and it gives the command. Any word is good: `ssh ceph-1 ceph osd pool application enable test letters`"
+
+  - id: places
+    text: "Where are the three copies of an object?"
+    question:
+      choices:
+        - text: "On three disks of the same server"
+          why: "Then one server that stops would take the three copies away. Look at the numbers after acting, then find them in ceph osd tree."
+        - text: "On three disks, one in each server"
+          correct: true
+          why: "This is the rule of the pool: never two copies in one server. Nobody keeps a list of the places: they are computed from the name of the object, so every client finds them alone."
+        - text: "On the first disk, and the two others are backups"
+          why: "There is no main disk. Each object has its own three places. The first number of its list, the primary, only receives the writes for the two others."
+      shown_by: "ssh ceph-1 ceph osd pool create test 2> /dev/null; ssh ceph-1 ceph osd map test letter"
+      shows: "acting (["
+    hints:
+      - "`ssh ceph-1 ceph osd map test letter` gives three numbers, such as `acting ([3,6,0], p3)`. Each number is a disk."
+      - "Now `ssh ceph-1 ceph osd tree`: under which server is each number?"
+
+  - id: silence
+    text: "You silenced a disk that holds a copy of your letter: for a moment, the cluster had two copies of some data."
+    check: { resource: ceph, name: ceph, where: { used_pools: test, worst_copies: 2 } }
+    hints:
+      - "Each disk has its own small service, an OSD. Stop the first one of your list. If it is `3`: `ssh ceph-1 ceph orch daemon stop osd.3`"
+      - "Then read: `ssh ceph-1 ceph -s`. After some seconds, it says `1 osds down`, and it counts the data that lacks a copy. `ssh ceph-1 rados -p test stat letter` still answers."
+
+  - id: back
+    text: "Your disk works again, and all the data has its three copies."
+    check: { resource: ceph, name: ceph, where: { used_pools: test, worst_copies: 2, osds_up: 9, clean: true, health: HEALTH_OK } }
+    hints:
+      - "The opposite of `stop` is `start`: `ssh ceph-1 ceph orch daemon start osd.3`"
+      - "Give it some seconds, then `ssh ceph-1 ceph -s`: `9 up`, and only `active+clean`."
+
+solution:
+  - ssh ceph-1 ceph -s
+  - ssh ceph-1 ceph df
+  - ssh ceph-1 ceph osd pool create test
+  - ssh ceph-1 rados -p test put letter /etc/hosts
+  - ssh ceph-1 ceph health detail
+  - ssh ceph-1 ceph osd pool application enable test letters
+  - ssh ceph-1 ceph osd map test letter
+  - ssh ceph-1 ceph osd tree
+  - ssh ceph-1 ceph orch daemon stop osd.0
+  - sleep 40
+  - ssh ceph-1 ceph -s
+  - ssh ceph-1 rados -p test stat letter
+  - ssh ceph-1 ceph orch daemon start osd.0
+  - sleep 30
+  - ssh ceph-1 ceph -s
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: the pool has no application
+    commands:
+      - ssh ceph-1 ceph osd pool create test
+      - ssh ceph-1 rados -p test put letter /etc/hosts
+    open: [space, letter, places, silence, back]
+  - name: the disk stays silent
+    commands:
+      - ssh ceph-1 ceph osd pool create test
+      - ssh ceph-1 ceph osd pool application enable test letters
+      - ssh ceph-1 rados -p test put letter /etc/hosts
+      - ssh ceph-1 ceph orch daemon stop osd.0
+      - sleep 60
+    open: [space, letter, places, back]
+
+learn_more:
+  - { title: "The architecture of Ceph", url: "https://docs.ceph.com/en/tentacle/architecture/" }
+  - { title: "Where Cinder and Glance keep their data: LVM, Ceph or NFS", url: "https://academy.ozarland.com/deploy/storage/cinder-and-glance-backends-compared-lvm-ceph-nfs/" }

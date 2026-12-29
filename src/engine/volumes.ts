@@ -13,6 +13,8 @@ import { agentReady, deployedStorage, readyAt, serviceUp, storageHost, storageRe
 import { newId } from './ids.ts';
 import { runningNova, setting } from './deployed.ts';
 import { page } from './lists.ts';
+import { backendNamed, backendReadyAt, backendsOf, chooseBackend, hasStorage, makeVolume, plugVolume, removeVolume, reopen, resizeVolume, unplugVolume, writeAttachError } from './backends.ts';
+import { DEFAULT_TYPE, typeOf, typeView, volumeTypes } from './volume-types.ts';
 import type { Attachment, CloudState, Host, Server, Volume } from './types.ts';
 
 const SECOND = 1000;
@@ -21,13 +23,20 @@ const PACE = { create: 3 * SECOND, delete: 3 * SECOND, plug: 3 * SECOND };
 export const INSIST = 300 * SECOND;
 /** Defaults of Cinder. */
 const QUOTA = { volumes: 10, gigabytes: 1000 };
-const TYPE = '__DEFAULT__';
+const TYPE = DEFAULT_TYPE.name;
 const LATEST = 71;
 const BROKEN = 'The server has either erred or is incapable of performing the requested operation.';
 
 /** The host whose name the volumes have. */
 const hostOfVolumes = (state: CloudState) => deployedStorage(state)?.host ?? storageHost(state)?.name ?? 'storage';
-const storageReady = (cloud: Cloud) => storageReadyAt(cloud.state) <= cloud.now();
+const readyFor = (state: CloudState, volume: Pick<Volume, 'backend'>, now: number) => storageReadyAt(state, now, [volume.backend]);
+const storageReady = (cloud: Cloud, volume: Volume) => readyFor(cloud.state, volume, cloud.now()) <= cloud.now();
+/** `host@backend#pool`, as Cinder writes where a volume is. */
+const placeOf = (state: CloudState, volume: Volume) => {
+  if (!hasStorage(state)) return `${hostOfVolumes(state)}@lvm-1#lvm-1`;
+  const b = backendNamed(state, volume.backend);
+  return b ? `${hostOfVolumes(state)}@${b.name}#${b.label}` : null;
+};
 const iso = (ms: number) => micro(ms).replace('Z', '');
 const refused = (reason: string) => bad(`Invalid volume: ${reason}`);
 /** The way Nova repeats a refusal of Cinder. */
@@ -41,7 +50,7 @@ export function settleVolumes(cloud: Cloud): void {
   for (;;) {
     const now = cloud.now();
     const due = state.volumes
-      .map((volume) => ({ volume, at: dueAt(state, volume) }))
+      .map((volume) => ({ volume, at: dueAt(state, volume, now) }))
       .filter(({ at }) => at <= now)
       .sort((a, b) => a.at - b.at)[0];
     if (!due) return;
@@ -49,13 +58,14 @@ export function settleVolumes(cloud: Cloud): void {
   }
 }
 
-function dueAt(state: CloudState, { task }: Volume): number {
+function dueAt(state: CloudState, volume: Volume, now: number): number {
+  const { task } = volume;
   if (!task) return Infinity;
   if (task.step === 'host') {
     const host = state.hosts.find((h) => h.name === state.servers.find((s) => s.id === task.server_id)?.host);
     return Math.max(task.next_at, host ? (readyAt(host) ?? Infinity) : 0);
   }
-  return Math.min(Math.max(task.next_at, storageReadyAt(state)), task.deadline ?? Infinity);
+  return Math.min(Math.max(task.next_at, readyFor(state, volume, now)), task.deadline ?? Infinity);
 }
 
 function applyStep(state: CloudState, volume: Volume, at: number): void {
@@ -69,17 +79,20 @@ function applyStep(state: CloudState, volume: Volume, at: number): void {
     if (action) Object.assign(action, { updated_at: at, message: result === 'Error' ? 'Error' : null, result });
   };
   const context = `None ${task.request_id ?? '-'}`;
-  const heard = storageReadyAt(state) <= at;
+  const heard = readyFor(state, volume, at) <= at;
   switch (task.name) {
     case 'create':
       // `cinder-scheduler` finds no host for it.
       volume.status = heard ? 'available' : 'error';
+      if (heard) makeVolume(state, volume, at);
       return end('Success');
     case 'delete':
+      removeVolume(state, volume, at);
       state.volumes = state.volumes.filter((v) => v !== volume);
       return;
     case 'extend':
       volume.size = task.new_size!;
+      resizeVolume(state, volume);
       volume.status = state.attachments.some((a) => a.volume_id === volume.id) ? 'in-use' : 'available';
       return end('Success');
     case 'attach': {
@@ -91,8 +104,15 @@ function applyStep(state: CloudState, volume: Volume, at: number): void {
         forget(server, volume);
         return end('Error');
       }
+      const { refusal, paths } = hasStorage(state) ? plugVolume(state, server, volume, server.host!, at) : {};
+      if (refusal) {
+        if (host) writeAttachError(host, server, volume, refusal, at, context);
+        release(state, volume, record);
+        forget(server, volume);
+        return end('Error');
+      }
       Object.assign(record, { status: 'attached', attached_at: at });
-      server.disks.push({ volume_id: volume.id, device: record.device });
+      server.disks.push({ volume_id: volume.id, device: record.device, ...(paths ? { paths, opened_at: at } : {}) });
       volume.status = 'in-use';
       return end('Success');
     }
@@ -133,7 +153,9 @@ export function writeRefusal(host: Host, at: number, attachment: string, context
 /** Cinder forgets an attachment. Without any, the volume is free. */
 function release(state: CloudState, volume: Volume, record: Attachment): void {
   state.attachments = state.attachments.filter((a) => a !== record);
-  if (!state.attachments.some((a) => a.volume_id === volume.id)) volume.status = 'available';
+  if (state.attachments.some((a) => a.volume_id === volume.id)) return;
+  volume.status = 'available';
+  unplugVolume(state, volume);
 }
 
 function forget(server: Server, volume: Volume): void {
@@ -164,12 +186,11 @@ export function rebuildDisks(state: CloudState, server: Server): void {
  * `false`: it did not, and the new attachment stays there, reserved (Nova, `_do_rebuild_instance`).
  */
 export function moveVolumes(state: CloudState, server: Server, dest: Host, at: number): boolean {
-  const heard = storageReadyAt(state) <= at;
   for (const mapping of server.mappings) {
     const old = state.attachments.find((a) => a.id === mapping.attachment_id);
     const record: Attachment = { id: newId(), volume_id: mapping.volume_id, server_id: server.id, device: mapping.device, status: 'reserved', attached_at: null };
     state.attachments.push(record);
-    if (!heard) {
+    if (readyFor(state, state.volumes.find((v) => v.id === mapping.volume_id)!, at) > at) {
       writeRefusal(dest, at, mapping.attachment_id, `None ${server.actions.at(-1)?.request_id ?? '-'}`);
       return false;
     }
@@ -177,6 +198,7 @@ export function moveVolumes(state: CloudState, server: Server, dest: Host, at: n
     Object.assign(record, { status: 'attached', attached_at: at });
     mapping.attachment_id = record.id;
   }
+  reopen(state, server, dest.name, at);
   return true;
 }
 
@@ -214,7 +236,7 @@ export function serverVolumes(cloud: Cloud, caller: Caller, server: Server, req:
     const volume = visible(state, caller).find((v) => v.id === volumeId);
     if (!volume) throw missing(`Volume ${volumeId} could not be found.`);
     check('attach_volume');
-    if (state.deployment?.in_service) needWholeCinder(state, server);
+    if (state.deployment?.in_service) needWholeCinder(state, server, volume);
     // Nova looks at its own records first: an administrator may have forced the status in Cinder.
     const holders = state.servers.filter((s) => s.mappings.some((m) => m.volume_id === volume.id));
     if (holders.length) throw refused(`volume ${volume.id} is already attached to instances: ${holders.map((s) => s.id).join(' ')}`);
@@ -260,20 +282,22 @@ export function serverVolumes(cloud: Cloud, caller: Caller, server: Server, req:
 }
 
 /** What a VM of this host needs besides the API of Cinder, and that Kolla-Ansible has not deployed. */
-export function lacksForVolumes({ deployment }: Pick<CloudState, 'deployment'>, compute: string): string[] {
+export function lacksForVolumes(state: CloudState, compute: string, backend?: string): string[] {
+  const { deployment } = state;
+  const kinds = hasStorage(state) ? backendsOf(state).filter((b) => !backend || b.name === backend).map((b) => b.kind) : ['lvm'];
   const { hosts } = deployment!;
   const runs = (host: string, container: string) => hosts[host]?.containers[container] && !hosts[host]!.containers[container]!.stopped_at;
   const storage = deployedStorage({ deployment })?.host;
   return [
     ...(setting(runningNova(deployment!, compute), 'cinder', 'catalog_info') ? [] : ['the section [cinder] in the nova.conf of nova_compute']),
-    ...(runs(compute, 'iscsid') ? [] : [`the container iscsid on ${compute}`]),
-    ...(storage && runs(storage, 'tgtd') ? [] : ['the container tgtd beside cinder_volume']),
+    ...(kinds.every((k) => k === 'rbd') || runs(compute, 'iscsid') ? [] : [`the container iscsid on ${compute}`]),
+    ...(!kinds.includes('lvm') || (storage && runs(storage, 'tgtd')) ? [] : ['the container tgtd beside cinder_volume']),
   ];
 }
 
 /** What Nova does with half of Cinder is not in the simulation, which says so. */
-function needWholeCinder(state: CloudState, server: Server): void {
-  const lacks = lacksForVolumes(state, server.host!);
+function needWholeCinder(state: CloudState, server: Server, volume: Volume): void {
+  const lacks = lacksForVolumes(state, server.host!, volume.backend);
   if (lacks.length) throw new ApiError(501, 'notImplemented', `Cinder is not deployed in full, and this simulated cloud does not play what happens then. It lacks ${lacks.join(', ')}.`);
 }
 
@@ -316,7 +340,7 @@ function volumeView(state: CloudState, caller: Caller, v: Volume, version: numbe
     updated_at: iso(v.updated_at),
     name: v.name,
     description: v.description,
-    volume_type: TYPE,
+    volume_type: v.type ?? TYPE,
     snapshot_id: null,
     source_volid: null,
     metadata: v.metadata,
@@ -336,7 +360,7 @@ function volumeView(state: CloudState, caller: Caller, v: Volume, version: numbe
       device: a.device,
       attached_at: iso(a.attached_at ?? v.updated_at),
     })),
-    ...(caller.admin ? { migration_status: null, 'os-vol-host-attr:host': `${hostOfVolumes(state)}@lvm-1#lvm-1` } : {}),
+    ...(caller.admin ? { migration_status: null, 'os-vol-host-attr:host': placeOf(state, v) } : {}),
     'os-vol-tenant-attr:tenant_id': v.project_id,
     ...(version >= 13 ? { group_id: null } : {}),
   };
@@ -424,7 +448,7 @@ export function volume(cloud: Cloud, req: ApiRequest): ApiResponse {
         if (state.servers.some((s) => s.mappings.some((m) => m.attachment_id === found.id))) {
           throw conflict(`ConflictNovaUsingAttachment: Detach volume from instance ${found.server_id} using the Compute API`);
         }
-        if (!storageReady(cloud)) {
+        if (!storageReady(cloud, state.volumes.find((v) => v.id === found.volume_id)!)) {
           cloud.advance(60);
           throw new ApiError(500, 'computeFault', BROKEN);
         }
@@ -434,9 +458,13 @@ export function volume(cloud: Cloud, req: ApiRequest): ApiResponse {
     }
     throw notSimulated(req);
   }
+  if (kind === 'types') {
+    const answer = volumeTypes(cloud, caller, req, id, sub, parts[3]);
+    if (answer) return answer;
+  }
   if (req.method !== 'GET') throw notSimulated(req);
   if (kind === 'types') {
-    const type = { id: '6b1f3a52-0000-4000-8000-000000000001', name: TYPE, description: 'Default Volume Type', is_public: true, extra_specs: {}, qos_specs_id: null, 'os-volume-type-access:is_public': true };
+    const type = typeView(DEFAULT_TYPE);
     if (!id) return json(200, { volume_types: [type] });
     if (id === type.id || id === 'default') return json(200, { volume_type: type });
     throw missing(`Volume type ${id} could not be found.`);
@@ -489,9 +517,17 @@ function services(cloud: Cloud, query: URLSearchParams, version: number) {
     disabled_reason: null,
   });
   const reported = host && !agentReady(host, now) ? host.agent.last_report : now;
+  const holder = Object.values(cloud.state.deployment?.hosts ?? {}).find((h) => 'cinder_volume' in h.containers)?.containers.cinder_volume;
+  // A driver that never started says nothing: its service is down. One that lost its storage still reports.
+  const ofBackend = (name: string) => {
+    const starts = Boolean(holder?.opened?.includes(name)) && !holder?.stopped_at && (holder?.started_at ?? 0) + 5000 <= now;
+    const since = holder?.stopped_at ?? holder?.started_at ?? now - 3_600_000;
+    const row = view('cinder-volume', `${hostOfVolumes(cloud.state)}@${name}`, starts || now - since <= 60_000, starts ? now : since);
+    return version >= 49 ? { ...row, backend_state: starts ? (backendReadyAt(cloud.state, name, now) <= now ? 'up' : 'down') : null } : row;
+  };
   return [
     view('cinder-scheduler', 'control-1', true, now),
-    view('cinder-volume', `${hostOfVolumes(cloud.state)}@lvm-1`, alive, reported),
+    ...(hasStorage(cloud.state) ? backendsOf(cloud.state).map((b) => ofBackend(b.name)) : [view('cinder-volume', `${hostOfVolumes(cloud.state)}@lvm-1`, alive, reported)]),
   ].filter((s) => (!query.get('host') || s.host.split('@')[0] === query.get('host')) && (!query.get('binary') || s.binary === query.get('binary')));
 }
 
@@ -499,9 +535,11 @@ function createVolume(cloud: Cloud, caller: Caller, req: ApiRequest, version: nu
   const { state } = cloud;
   const { name, description, size, metadata, availability_zone, volume_type, ...rest } = req.body?.volume ?? {};
   const other = Object.entries(rest).find(([, value]) => value !== null);
-  if (other || (availability_zone && availability_zone !== 'nova') || (volume_type && volume_type !== TYPE)) {
+  if (other || (availability_zone && availability_zone !== 'nova') || (volume_type && !typeOf(state, volume_type) && !hasStorage(state))) {
     throw unknown(`This simulated cloud creates empty volumes only. It does not know the option "${other?.[0] ?? 'type or zone'}" yet.`);
   }
+  const type = typeOf(state, volume_type ?? TYPE);
+  if (!type) throw missing(`Volume type ${volume_type} could not be found.`);
   if (!Number.isInteger(size) || size < 1) throw bad(`Invalid input received: Invalid volume size provided for create request: ${size} (size argument must be an integer (or string representation of an integer) and greater than zero).`);
   const own = state.volumes.filter((v) => v.project_id === caller.project.id);
   if (own.length >= QUOTA.volumes) {
@@ -517,10 +555,13 @@ function createVolume(cloud: Cloud, caller: Caller, req: ApiRequest, version: nu
     );
   }
   const now = cloud.now();
+  const backend = hasStorage(state) ? chooseBackend(state, type, size, now) : undefined;
+  const waits = hasStorage(state) ? !backend : state.deployment?.in_service && storageReadyAt(state) === Infinity;
   const made: Volume = {
     id: newId(), name: name ?? '', description: description ?? null, size, status: 'creating', metadata: metadata ?? {},
     project_id: caller.project.id, user_id: caller.user.id, created_at: now, updated_at: now,
-    task: { name: 'create', step: 'storage', next_at: now + PACE.create, ...(state.deployment?.in_service && storageReadyAt(state) === Infinity ? { deadline: now + PACE.create } : {}) },
+    ...(type.name === TYPE ? {} : { type: type.name }), ...(backend ? { backend } : {}),
+    task: { name: 'create', step: 'storage', next_at: now + PACE.create, ...(waits ? { deadline: now + PACE.create } : {}) },
   };
   state.volumes.push(made);
   return json(202, { volume: volumeView(state, caller, made, version) });
@@ -529,7 +570,7 @@ function createVolume(cloud: Cloud, caller: Caller, req: ApiRequest, version: nu
 /** `VolumeActionsController._extend`, then `volume.api.API._extend`. Before the version 3.42, only a volume that nobody uses can grow. */
 function extend(cloud: Cloud, caller: Caller, volume: Volume, size: number, req: ApiRequest, version: number): ApiResponse {
   const { state } = cloud;
-  if (!storageReady(cloud)) throw notSimulated(req);
+  if (!storageReady(cloud, volume)) throw notSimulated(req);
   if (size <= volume.size) {
     throw bad(`Invalid input received: New size for extend must be greater than current size. (current: ${volume.size}, extended: ${size}).`);
   }

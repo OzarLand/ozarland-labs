@@ -37,9 +37,39 @@ export async function curl(args: string[], { fs, cwd }: CommandContext, state: C
   const [name, others] = take(args, '-o');
   const address = others.find((a) => !a.startsWith('-')) ?? '';
   if (!CIRROS.address.test(address)) return fail('curl: this page reaches no other site. It only has the image of CirrOS 0.6.3 that init-runonce asks for.', 6);
-  if (!name && !args.includes('-O')) return fail('curl: give a name to the file with -o', 23);
+  if (!name && !args.some((a) => /^-[A-Za-z]*O/.test(a))) return fail('curl: give a name to the file with -o', 23);
   await fs.writeFile(fs.resolvePath(cwd, name ?? address.split('/').at(-1)!), CIRROS.text);
   return out('');
+}
+
+/** Changes the format of an image. It only knows the one that `curl` brings. */
+export async function qemuImg(args: string[], { fs, cwd }: CommandContext) {
+  const known = async (name: string) => {
+    const path = fs.resolvePath(cwd, name);
+    const text = (await fs.exists(path)) ? await fs.readFile(path) : undefined;
+    return text === CIRROS.text ? 'qcow2' : text === CIRROS.raw ? 'raw' : text;
+  };
+  const words = args.filter((a) => !a.startsWith('-'));
+  const lost = (name: string) => fail(`qemu-img: Could not open '${name}': Could not open '${name}': No such file or directory`, 1);
+  if (args[0] === 'info' && args.length === 2) {
+    const format = await known(args[1]!);
+    if (format === undefined) return lost(args[1]!);
+    if (format !== 'qcow2' && format !== 'raw') return fail('qemu-img: this lab only knows the image of CirrOS that curl brings.', 1);
+    const size = format === 'raw' ? '112 MiB' : '20.7 MiB';
+    return out(`image: ${args[1]}\nfile format: ${format}\nvirtual size: 112 MiB (${CIRROS.virtual_size} bytes)\ndisk size: ${size}\n`);
+  }
+  if (args[0] === 'convert') {
+    const [from, a] = take(args.slice(1), '-f');
+    const [to, b] = take(a, '-O');
+    const [source, target, ...more] = b;
+    if (!source || !target || more.length || words.length < 3 || to !== 'raw' || (from ?? 'qcow2') !== 'qcow2') return fail('qemu-img: this lab only has: qemu-img convert -f qcow2 -O raw FILE NEW_FILE', 1);
+    const format = await known(source);
+    if (format === undefined) return lost(source);
+    if (format !== 'qcow2') return fail('qemu-img: this lab only knows the image of CirrOS that curl brings.', 1);
+    await fs.writeFile(fs.resolvePath(cwd, target), CIRROS.raw);
+    return out('');
+  }
+  return fail('qemu-img: this lab has "qemu-img info FILE" and "qemu-img convert -f qcow2 -O raw FILE NEW_FILE".', 1);
 }
 
 const text = (value: string) => new TextEncoder().encode(value);
