@@ -58,25 +58,28 @@ parts:
       - { number: 25, lab: kolla-remove-service }
       - { number: 26, lab: kolla-vault }
       - { number: 27, lab: kolla-first-step }
+      - { number: 28, lab: kolla-one-password }
   - title: The network
     summary: Change the network of the cloud with Neutron and Kolla-Ansible, while the VMs use it.
     labs:
-      - { number: 28, lab: kolla-packet }
-      - { number: 29, lab: kolla-names }
-      - { number: 30, lab: kolla-vlan }
-      - { number: 31, lab: kolla-second-cable }
+      - { number: 29, lab: kolla-packet }
+      - { number: 30, lab: kolla-names }
+      - { number: 31, lab: kolla-vlan }
+      - { number: 32, lab: kolla-second-cable }
+      - { number: 33, lab: kolla-cable-vm }
+      - { number: 34, lab: kolla-harbour }
   - title: On call
     summary: The phone rings. You have the hosts, their logs and the openstack client. Most of these labs hide one fault among several.
     labs:
-      - { number: 32, lab: compute-down }
-      - { number: 33, lab: silent-host }
-      - { number: 34, lab: restart-services }
-      - { number: 35, lab: drain-host }
-      - { number: 36, lab: failed-builds }
-      - { number: 37, lab: stuck-delete }
-      - { number: 38, lab: no-address }
-      - { number: 39, lab: refused-key }
-      - { number: 40, lab: no-internet }
-      - { number: 41, lab: stuck-volume }
-      - { number: 42, lab: ghost-allocations }
-      - { number: 43, lab: island-down }
+      - { number: 35, lab: compute-down }
+      - { number: 36, lab: silent-host }
+      - { number: 37, lab: restart-services }
+      - { number: 38, lab: drain-host }
+      - { number: 39, lab: failed-builds }
+      - { number: 40, lab: stuck-delete }
+      - { number: 41, lab: no-address }
+      - { number: 42, lab: refused-key }
+      - { number: 43, lab: no-internet }
+      - { number: 44, lab: stuck-volume }
+      - { number: 45, lab: ghost-allocations }
+      - { number: 46, lab: island-down }

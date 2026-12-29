@@ -4,6 +4,7 @@ import { noAnswer, rebuildDisks, serverVolumes, unplugVolumes } from './volumes.
 import { ApiError, CLOUD_URL, json, notSimulated } from './http.ts';
 import type { ApiRequest, ApiResponse } from './http.ts';
 import type { Caller, Cloud } from './cloud.ts';
+import { carries, noteRefusal } from './switches.ts';
 import { agentReady, bindsPorts, dueAt, plugsNow, writeBindingFailure, hostAddress, instanceName, isUp, lastReport, leaveBehind, serviceUp } from './hosts.ts';
 import { askAddress } from './dhcp.ts';
 import { newId, stableId } from './ids.ts';
@@ -89,9 +90,12 @@ function applyStep(cloud: Cloud, server: Server, task: Task, at: number): void {
         }
         plugServer(cloud, server, at);
         const host = cloud.state.hosts.find((h) => h.name === server.host)!;
-        if (server.network_ids.length && !bindsPorts(host, at)) {
+        const away = server.network_ids.map((id) => cloud.state.networks.find((n) => n.id === id)!).find((n) => !bindsPorts(host, at) || !carries(cloud.state, host.name, n));
+        if (away) {
           // Neutron refuses the port. The host gives the VM back, and Nova tries the next one.
-          writeBindingFailure(host, server.id, cloud.state.ports.find((p) => p.device_id === server.id)!.id, at);
+          const port = cloud.state.ports.find((p) => p.device_id === server.id && p.network_id === away.id)!.id;
+          writeBindingFailure(host, server.id, port, at);
+          noteRefusal(cloud.state, port, host.name, away, at);
           unplugServer(cloud, server);
           const tried = [...(task.tried ?? []), host.name];
           server.host = null;

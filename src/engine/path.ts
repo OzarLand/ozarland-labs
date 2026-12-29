@@ -2,7 +2,7 @@
 import { forwarders, networkHost } from './dhcp.ts';
 import { isRunning, isUp, wired } from './hosts.ts';
 import { parseCidr, toNumber } from './ipv4.ts';
-import { cablesOf, cablesOfNetwork } from './switches.ts';
+import { cablesOf, cablesOfNetwork, cablesOfVm } from './switches.ts';
 import { DHCP_PORT, ROUTER_GATEWAY, ROUTER_INTERFACE } from './network.ts';
 import type { CloudState, Port, Router, SecurityGroupRule, Server } from './types.ts';
 
@@ -36,6 +36,9 @@ export function reach(
   now = Date.now() + state.clock_shift,
   from = HOME_ADDRESS,
 ): Outcome {
+  // A VM on a provider network needs no router: its own host carries its packets to the cable.
+  const direct = state.ports.find((p) => hasAddress(p, address) && state.servers.some((s) => s.id === p.device_id) && cableOfVm(state, p));
+  if (direct) return arrive(state, direct, protocol, port, { address: from }, now);
   // The routers live on the network host.
   if (!routersWork(state, now)) return 'lost';
   if (!leadsOutside(state, address)) return 'lost';
@@ -49,6 +52,16 @@ export function reach(
   if (!router?.admin_state_up) return 'lost';
   return arrive(state, target, protocol, port, { address: from }, now);
 }
+
+/** The cable that a VM reaches from its own host, when its network describes it. */
+function cableOfVm(state: CloudState, port: Port): string | undefined {
+  const network = state.networks.find((n) => n.id === port.network_id);
+  const host = state.servers.find((s) => s.id === port.device_id)?.host ?? null;
+  const found = network ? cablesOf(state).filter((c) => cablesOfVm(state, host, network).includes(c.name)) : [];
+  const subnet = state.subnets.find((s) => s.id === port.fixed_ips[0]?.subnet_id);
+  return found.find((c) => c.gateway === subnet?.gateway_ip && inRange(c.cidr, port.fixed_ips[0]!.ip_address))?.name;
+}
+const inRange = (cidr: string, address: string) => toNumber(address) >= parseCidr(cidr)!.first && toNumber(address) <= parseCidr(cidr)!.last;
 
 /** The external network of OpenStack must describe the real one: the same addresses, and the same way out. */
 function leadsOutside(state: CloudState, address: string): boolean {
@@ -106,9 +119,9 @@ export function reachFrom(
     return arrive(state, inside, protocol, port, { address: own.fixed_ips[0]!.ip_address, port: own }, now);
   }
   if (neighbour) return 'lost';
-  const source = router && routerWorks(state, router, now) && sourceOutside(state, own, router);
+  const source = cableOfVm(state, own) ? own.fixed_ips[0]!.ip_address : router && routerWorks(state, router, now) && sourceOutside(state, own, router);
   if (!source) return 'lost';
-  if (!leadsOutside(state, source)) return 'lost';
+  if (!cableOfVm(state, own) && !leadsOutside(state, source)) return 'lost';
   return outside ? received(protocol, port, outside.ports) : reach(state, address, protocol, port, now, source);
 }
 

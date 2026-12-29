@@ -7,6 +7,7 @@
 import type { Cloud } from './cloud.ts';
 import { cardsOf, setting, textOf } from './deployed.ts';
 import { isUp } from './hosts.ts';
+import { stableId } from './ids.ts';
 import type { Cable, CloudState, DeployedContainer, Host, Network } from './types.ts';
 
 export const AGENT = 'neutron_openvswitch_agent';
@@ -73,13 +74,24 @@ export function switchAgentReady(state: CloudState, host: Host, now: number): bo
 
 /** Its container has just started: it goes on, or stops at once, and its unit starts it again. */
 export function switchAgentStarted(state: CloudState, host: Host, now: number): void {
-  const kept = state.deployment?.hosts[host.name]?.containers[AGENT];
-  if (!kept || host.role !== 'control') return;
+  const kept = state.deployment?.in_service && state.deployment.hosts[host.name]?.containers[AGENT];
+  if (!kept) return;
   delete kept.failing_since;
   const missing = missingBridge(state, host.name);
   if (!missing) return;
   (kept.log ??= []).push({ at: now, text: complaint(missing) });
   Object.assign(kept, { failing_since: now, stopped_at: now });
+  // On a compute host, this container also has a clock of its own.
+  const helper = host.helpers[AGENT];
+  if (helper) Object.assign(helper, { started_at: null, stopped_at: now, stops_at: null });
+}
+
+/** The cloud that the learner finds: the networks that have a way are plugged, and an agent without its bridge fails since `then`. */
+export function switchesAtStart(state: CloudState, then: number): void {
+  const place = carrier(state);
+  if (!place) return;
+  for (const host of state.hosts) if (missingBridge(state, host.name)) switchAgentStarted(state, host, then);
+  for (const network of state.networks) if (network.physical_network) network.cables = reached(state, place.name, network);
 }
 
 /** `setup_physical_bridges`, in the agent of Neutron 28.0.2. */
@@ -102,18 +114,37 @@ export function settleSwitches(cloud: Pick<Cloud, 'state' | 'now'>): void {
   const now = cloud.now();
   const host = carrier(state);
   if (!host) return;
-  const kept = placeOf(state, host.name).containers[AGENT];
-  // The bridge is there now: the next attempt of the unit goes on.
-  if (kept?.failing_since !== undefined && !missingBridge(state, host.name)) {
+  for (const { name, helpers } of state.hosts) {
+    const kept = placeOf(state, name).containers[AGENT];
+    if (kept?.failing_since === undefined || missingBridge(state, name)) continue;
+    // The bridge is there now: the next attempt of the unit goes on.
     delete kept.failing_since;
     delete kept.stopped_at;
     kept.started_at = now;
+    if (helpers[AGENT]) Object.assign(helpers[AGENT], { started_at: now, restarted: true });
   }
   if (!switchAgentReady(state, host, now)) return;
   for (const network of state.networks) if (network.physical_network) network.cables = reached(state, host.name, network);
 }
 
-/** The cables where the packets of a network arrive. */
+/** The agent of a host has this physical network in its mappings: Neutron accepts to plug a VM there (`check_segment_for_agent`). */
+export const carries = (state: CloudState, host: string, network: Network): boolean =>
+  !network.physical_network || !state.deployment?.in_service || mappingsOf(state, host).some(([name]) => name === network.physical_network);
+
+/** The cables that a VM on this network reaches from its own host, without a router. */
+export const cablesOfVm = (state: CloudState, host: string | null, network: Network): string[] =>
+  network.physical_network && host && state.deployment?.in_service ? reached(state, host, network) : [];
+
+/** Neutron has refused a port: only the log of its server says where, and for which network. */
+export function noteRefusal(state: CloudState, port: string, host: string, network: Network, at: number): void {
+  const place = carrier(state);
+  const kept = place && placeOf(state, place.name).containers.neutron_server;
+  if (!kept) return;
+  const segment = `{'id': '${stableId(`segment ${network.id}`)}', 'network_type': '${!network.physical_network ? 'vxlan' : network.vlan ? 'vlan' : 'flat'}', 'physical_network': ${network.physical_network ? `'${network.physical_network}'` : 'None'}, 'segmentation_id': ${network.vlan ?? 'None'}, 'network_id': '${network.id}'}`;
+  (kept.log ??= []).push({ at, text: `Failed to bind port ${port} on host ${host} for vnic_type normal using segments [${segment}]` });
+}
+
+/** The cables where the packets of a network arrive, by the network host. */
 export const cablesOfNetwork = (state: CloudState, network: Network): string[] =>
   carrier(state) ? (network.cables ?? []) : network.physical_network ? ['outside'] : [];
 

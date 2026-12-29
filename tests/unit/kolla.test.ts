@@ -15,8 +15,9 @@ import { imageId } from '../../src/engine/containers.ts';
 import { healthOf } from '../../src/engine/health.ts';
 import { CIRROS } from '../../src/engine/image.ts';
 import { viewOf } from '../../src/checker/view.ts';
-import { makeBridge, plugCard, switchAgentStarted } from '../../src/engine/switches.ts';
+import { cablesOfVm, carries, makeBridge, plugCard, switchAgentStarted } from '../../src/engine/switches.ts';
 import { reach } from '../../src/engine/path.ts';
+import { glanceEnters } from '../../src/engine/services.ts';
 import { refuse as refuseOf, runModule } from '../../src/engine/kolla.ts';
 
 const NOW = Date.now();
@@ -346,6 +347,34 @@ describe('a cloud in service', () => {
     later(20);
     cloud.settle();
     expect([agent(), cables('harbour')]).toEqual(['up', 'harbour']);
+  });
+
+  it('lets Glance enter the database with the password that MariaDB knows, and no other', () => {
+    make({});
+    const d = cloud.state.deployment!;
+    const loads = (password: string) => {
+      writeFile(d, 'control-1', '/glance', `[database]\nconnection = mysql+pymysql://glance:${password}@192.0.2.5/glance\n`);
+      d.hosts['control-1']!.containers.glance_api = { params: '', started_at: null, loaded: { '/etc/glance/glance-api.conf': d.hosts['control-1']!.files['/glance']! } };
+    };
+    loads('old');
+    expect(glanceEnters(cloud.state)).toBe(true);
+    d.database_users = { glance: 'new' };
+    expect(glanceEnters(cloud.state)).toBe(false);
+    loads('new');
+    expect(glanceEnters(cloud.state)).toBe(true);
+  });
+
+  it('gives a VM the cable of its own host only, and Neutron refuses the port elsewhere', () => {
+    make({ cables: [{ name: 'town', card: 'eth1', vlan: 120, cidr: '172.16.120.0/24', gateway: '172.16.120.1' }], networks: [{ name: 'town', physical_network: 'physnet1', vlan: 120, subnet: { name: 'town-subnet', cidr: '172.16.120.0/24' } }] });
+    const d = cloud.state.deployment!;
+    const town = cloud.state.networks.find((n) => n.name === 'town')!;
+    expect([carries(cloud.state, 'compute-1', town), cablesOfVm(cloud.state, 'compute-1', town)]).toEqual([false, []]);
+    writeFile(d, 'compute-1', '/agent', '[ovs]\nbridge_mappings = physnet1:br-ex\n');
+    d.hosts['compute-1']!.containers.neutron_openvswitch_agent = { params: '', started_at: null, loaded: { '/etc/neutron/plugins/ml2/openvswitch_agent.ini': d.hosts['compute-1']!.files['/agent']! } };
+    makeBridge(cloud.state, 'compute-1', 'br-ex', false);
+    plugCard(cloud.state, 'compute-1', 'br-ex', 'eth1', false);
+    expect([carries(cloud.state, 'compute-1', town), cablesOfVm(cloud.state, 'compute-1', town)]).toEqual([true, ['town']]);
+    expect(carries(cloud.state, 'compute-2', town)).toBe(false);
   });
 
   it('forgets a server that is empty and stopped, and not before', () => {

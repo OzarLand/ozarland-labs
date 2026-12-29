@@ -319,7 +319,7 @@
         "properties": {
           "name": { "$ref": "#/definitions/name" },
           "external": { "type": "boolean" },
-          "physical_network": { "$ref": "#/definitions/name", "description": "For an external network of a cloud deployed with Kolla-Ansible. Without it, physnet1." },
+          "physical_network": { "$ref": "#/definitions/name", "description": "The cable of a provider network, in a cloud deployed with Kolla-Ansible. An external network without it is on physnet1." },
           "vlan": { "type": "integer", "minimum": 1, "maximum": 4094 },
           "subnet": {
             "type": "object",

@@ -6,6 +6,7 @@ import { bareFiles, bareCommands } from './bare-host.ts';
 import { docker, extraFiles, ip, journalctl, logText, otherLogs, restart, systemctl, uptime } from './host-tools.ts';
 import type { Machine } from './host-tools.ts';
 import { AGENT, agentErrors } from '../engine/switches.ts';
+import { stableId } from '../engine/ids.ts';
 import { ETC, hasAgents } from '../engine/deployed.ts';
 import { RemoteShell, filesUnder, replaceFiles } from './remote-shell.ts';
 
@@ -75,7 +76,12 @@ export class HostShell extends RemoteShell {
       await this.bash.fs.mkdir(DATABASE_LOG.replace(/\/[^/]+$/, ''), { recursive: true });
       await this.bash.fs.writeFile(DATABASE_LOG, databaseLog(deployment, database, now));
     }
-    const agent = deployment.in_service && host.role === 'control' && deployment.hosts[host.name]!.containers[AGENT];
+    const server = deployment.in_service && deployment.hosts[host.name]!.containers.neutron_server;
+    if (server && server.log) {
+      const lines = server.log.map(({ at, text }) => logText({ at, level: 'ERROR', logger: 'neutron.plugins.ml2.managers', context: `None req-${stableId(text)}`, text }));
+      await this.bash.fs.writeFile(`${LOGS}/neutron/neutron-server.log`, lines.map((l) => `${l}\n`).join(''));
+    }
+    const agent = deployment.in_service && deployment.hosts[host.name]!.containers[AGENT];
     if (agent && agent.log) {
       const lines = agentErrors(agent, now).map(({ at, text }) => logText({ at, level: 'ERROR', logger: AGENT_LOGGER, context: '-', text }));
       await this.bash.fs.writeFile(AGENT_LOG, lines.map((l) => `${l}\n`).join(''));

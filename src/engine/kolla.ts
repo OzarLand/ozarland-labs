@@ -246,13 +246,12 @@ function startAgain(call: Call): Answer {
   kept.started_at = cloud.now();
   delete kept.stopped_at;
   if (args.name === DATABASE) databaseStarted(deployment, kept, cloud.now());
-  if (args.name === AGENT) switchAgentStarted(cloud.state, host, cloud.now());
   if (args.name === 'haproxy' && !haproxyStarts(deployment, kept.loaded)) kept.stopped_at = cloud.now();
   if (hasAgents(deployment, host.name) && (args.name === agentOf(host).container || host.helpers[args.name])) {
     operate(cloud, host.name, 'unit-restart', args.name);
     // The unit gives the hand back when the new container runs.
     cloud.advance(stopTime(args.name) / 1000);
-  }
+  } else if (args.name === AGENT) switchAgentStarted(cloud.state, host, cloud.now());
   return { changed: true, result: true };
 }
 
@@ -401,10 +400,13 @@ function toolbox(call: Call): Answer {
       once(call, [module_name, a.name]);
       // It gives the password again at each run, and cannot tell whether it is the same.
       return { changed: true };
-    case 'mysql_user':
+    case 'mysql_user': {
       if (a.name.startsWith('backup_')) once(call, BACKUP_USER);
       // Two tasks give the same user, and do not log in to the database in the same way.
+      // `update_password` is `always` by default: a user that exists takes the new password.
+      if (!call.dry && a.state !== 'absent' && a.password) (call.deployment.database_users ??= {})[a.name] = a.password;
       return once(call, [module_name, a.name, a.password, a.host, a.priv]);
+    }
     case 'openstack.cloud.catalog_service': {
       const { removed_services: removed = [] } = call.cloud.state;
       if (!removed.includes(a.name)) return once(call, [module_name, a]);

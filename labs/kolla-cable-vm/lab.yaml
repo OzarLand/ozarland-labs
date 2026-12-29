@@ -1,0 +1,123 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 58
+title: A VM on the cable
+summary: The printer server of the town hall must sit directly on its network, without a router. The first try is in ERROR. Give the compute hosts their own door.
+level: advanced
+minutes: 30
+releases: ["2026.1"]
+cloud: island
+changes:
+  cables:
+    - { name: town, card: ens4, vlan: 120, cidr: 172.16.120.0/24, gateway: 172.16.120.1 }
+  networks:
+    - { name: town, physical_network: physnet1, vlan: 120, subnet: { name: town-subnet, cidr: 172.16.120.0/24, dns: [192.0.2.53] } }
+  servers:
+    - name: printer
+      image: ubuntu-24.04
+      flavor: m1.small
+      network: town
+      status: ERROR
+      security_groups: [web]
+      tried: [compute-2, compute-1]
+      created_minutes_ago: 30
+      fault: "Exceeded maximum number of retries. Exhausted all hosts available for retrying build failures for instance {id}."
+  deploy_host:
+    past:
+      - write:
+          /etc/kolla/config/neutron/ml2_conf.ini: |
+            [ml2_type_vlan]
+            network_vlan_ranges = physnet1:100:199
+        run: kolla-ansible reconfigure -i multinode -t neutron
+
+objectives:
+  - id: why
+    text: "Both compute hosts tried to start `printer`, and gave up. Why?"
+    question:
+      choices:
+        - text: "They have no way to `physnet1`, the cable of the network `town`"
+          correct: true
+          why: "Only `control-1` has the bridge `br-ex`. A compute host sends the packets of its VMs in tunnels, and `town` is not in a tunnel: it is on the cable. Neutron refuses to plug the VM there, and Nova tries the next host."
+        - text: "They have no memory left"
+          why: "Nova would not have tried them. The words of the log are `Binding failed for port`: it is about the network."
+        - text: "The Open vSwitch agent is stopped on both"
+          why: "It gives the same message, so look: `openstack network agent list`. All of them are alive."
+      shown_by: "ssh control-1 tail -1 /var/log/kolla/neutron/neutron-server.log; ssh compute-1 docker exec openvswitch_vswitchd ovs-vsctl list-br"
+      shows: "'physical_network': 'physnet1'"
+    hints:
+      - "`openstack server show printer -c fault` only says that every host failed. The hosts know more: `ssh compute-1 grep Binding /var/log/kolla/nova/nova-compute.log`."
+      - "It sends you to the log of Neutron: `ssh control-1 tail -2 /var/log/kolla/neutron/neutron-server.log`. Which physical network does it name? And does `compute-1` have a bridge for it? `ssh compute-1 docker exec openvswitch_vswitchd ovs-vsctl list-br`."
+
+  - id: doors
+    text: "The two compute hosts have `br-ex` with the card `ens4`, and their Open vSwitch agent works."
+    check:
+      - { resource: host, name: compute-1, where: { bridges: "br-ex:ens4", network_agent: up, sick: "" } }
+      - { resource: host, name: compute-2, where: { bridges: "br-ex:ens4", network_agent: up, sick: "" } }
+    hints:
+      - "Kolla-Ansible gives the door to the compute hosts when you ask for provider networks: `enable_neutron_provider_networks: \"yes\"` in `/etc/kolla/globals.yml`."
+      - "A new bridge needs two roles: `kolla-ansible reconfigure -i multinode -t openvswitch,neutron > run.txt`."
+      - "You ran `-t neutron` alone? Then the agents of both hosts stop again and again, because `br-ex` is not there. Run again at once, with both tags."
+
+  - id: printer
+    text: "`printer` is `ACTIVE` on the network `town`, and answers to `ping` at its own address, without a floating IP."
+    check: { resource: server, name: printer, where: { status: ACTIVE, networks: town, has_floating_ip: false, reachable: icmp } }
+    hints:
+      - "A VM in `ERROR` does not start again by itself. `openstack server delete printer`, then create it."
+      - "`openstack server create --image ubuntu-24.04 --flavor m1.small --network town --security-group web --wait printer`. The group `web` lets `ping` in."
+
+  - id: "off"
+    text: "`control-1` stops for ten minutes. Do `shop` and `printer` still answer to the people outside?"
+    question:
+      choices:
+        - text: "`printer` does, and `shop` does not"
+          correct: true
+          why: "The packets of `printer` leave by the cable of its own compute host. Those of `shop` go through its router, on `control-1`. But without `control-1`, `printer` cannot renew its address, because the DHCP service is there: some minutes are fine, a day is not."
+        - text: "Both do"
+          why: "Remember the way of a packet: the router of `shop` is on `control-1`."
+        - text: "Neither does"
+          why: "Which server carries the packets of `printer`? Look at `br-ex`, on its compute host."
+      shown_by: "ssh compute-2 docker exec openvswitch_vswitchd ovs-vsctl list-br; openstack network agent list --router demo-router -c Host -f value"
+      shows: "control-1"
+    hints:
+      - "Follow each packet to the outside, and count the servers that it crosses."
+
+  - id: shop
+    text: "`shop` answers all the time."
+    keep: true
+    check: { resource: server, name: shop, where: { status: ACTIVE, interrupted: false, reachable: icmp } }
+    hints: []
+
+solution:
+  - openstack server show printer -c status -c fault
+  - ssh compute-1 grep Binding /var/log/kolla/nova/nova-compute.log
+  - ssh control-1 tail -2 /var/log/kolla/neutron/neutron-server.log
+  - openstack network agent list
+  - ssh compute-1 docker exec openvswitch_vswitchd ovs-vsctl list-br
+  - "echo 'enable_neutron_provider_networks: \"yes\"' >> /etc/kolla/globals.yml"
+  - kolla-ansible reconfigure -i multinode -t openvswitch,neutron > run.txt
+  - tail -6 run.txt
+  - ssh compute-1 docker exec openvswitch_vswitchd ovs-vsctl list-ports br-ex
+  - sleep 10
+  - openstack server delete printer
+  - openstack server create --image ubuntu-24.04 --flavor m1.small --network town --security-group web --wait printer
+  - ping -c 2 $(openstack server show printer -c addresses -f json | grep -o '172[0-9.]*')
+
+wrong_attempts:
+  - name: only the tag of Neutron
+    commands:
+      - "echo 'enable_neutron_provider_networks: \"yes\"' >> /etc/kolla/globals.yml"
+      - kolla-ansible reconfigure -i multinode -t neutron
+      - sleep 90
+      - openstack server delete printer
+      - "openstack server create --image ubuntu-24.04 --flavor m1.small --network town --security-group web --wait printer || true"
+    open: [why, doors, printer, "off"]
+  - name: the same command again
+    commands:
+      - openstack server delete printer
+      - "openstack server create --image ubuntu-24.04 --flavor m1.small --network town --security-group web --wait printer || true"
+    open: [why, doors, printer, "off"]
+
+learn_more:
+  - { title: "Provider networks, in Neutron", url: "https://docs.openstack.org/neutron/2026.1/admin/deploy-ovs-provider.html" }
+  - { title: "Neutron in Kolla-Ansible", url: "https://docs.openstack.org/kolla-ansible/2026.1/reference/networking/neutron.html" }
