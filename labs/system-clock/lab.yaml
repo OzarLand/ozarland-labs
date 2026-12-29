@@ -1,0 +1,77 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 91
+title: Three servers, two times
+summary: Each server says that its clock is right. One of them lies. Find it, and give the three the same time.
+level: beginner
+minutes: 15
+releases: ["2026.1"]
+cloud: racked-servers
+changes:
+  nodes:
+    - name: compute-2
+      drift: -94
+      files:
+        /etc/systemd/timesyncd.conf: |
+          # The time server of this machine. "systemctl restart systemd-timesyncd" reads this file again.
+          [Time]
+          NTP=192.0.2.54
+
+objectives:
+  - id: who
+    text: "Which server does not have the time of the others?"
+    question:
+      shown_by: "for h in control-1 compute-1 compute-2; do ssh $h 'hostname; timedatectl timesync-status | head -1'; done"
+      shows: "compute-2\n Server: 192.0.2.54"
+      choices:
+        - { text: control-1, why: "It has the same time as `compute-1`. When two agree and one does not, look at the one that is alone." }
+        - { text: compute-1, why: "It has the same time as `control-1`." }
+        - { text: compute-2, correct: true, why: "It is about a minute and a half behind. Its time comes from `192.0.2.54`, and the time of the others from `192.0.2.1`." }
+    hints:
+      - "Ask the time to the three, one right after the other: `for h in control-1 compute-1 compute-2; do ssh $h date +%T; done`."
+      - "Then ask each one where its time comes from: `ssh compute-2 timedatectl timesync-status`."
+
+  - id: same
+    text: "`compute-2` follows the same time server as the others, and has their time."
+    check: { resource: host, name: compute-2, where: { clock_ahead: 0, time_server: "192.0.2.1", lasting: true } }
+    hints:
+      - "The time server is in `/etc/systemd/timesyncd.conf`. Compare the file of `compute-1` with the one of `compute-2`."
+      - "Log in with `ssh compute-2`, change the line `NTP=` with `nano /etc/systemd/timesyncd.conf`, then `systemctl restart systemd-timesyncd`."
+
+  - id: lie
+    text: "On `compute-2`, `timedatectl` said `System clock synchronized: yes`, and the clock was wrong. Why?"
+    question:
+      shown_by: ssh compute-2 timedatectl
+      shows: "System clock synchronized: yes"
+      choices:
+        - text: "The service that keeps the time was stopped"
+          why: "It says `NTP service: active`. It worked very well, with the wrong teacher."
+        - text: "It agreed with its own time server, and that one was wrong"
+          correct: true
+          why: "`yes` means: I follow someone. It does not say that this someone is right. The checks of Kolla-Ansible read this same line, so they pass too."
+        - text: "The time zone was not the same"
+          why: "The three are in `Etc/UTC`. A wrong zone shifts the time by whole hours, in most countries, and not by a minute and a half."
+    hints:
+      - "`ssh compute-2 timedatectl` and `ssh compute-2 timedatectl timesync-status`: who does it follow?"
+
+solution:
+  - "for h in control-1 compute-1 compute-2; do ssh $h date +%T; done"
+  - ssh compute-2 timedatectl timesync-status
+  - ssh compute-1 cat /etc/systemd/timesyncd.conf
+  - ssh compute-2 "sed -i 's/^NTP=.*/NTP=192.0.2.1/' /etc/systemd/timesyncd.conf"
+  - ssh compute-2 systemctl restart systemd-timesyncd
+  - "for h in control-1 compute-1 compute-2; do ssh $h date +%T; done"
+
+wrong_attempts:
+  - name: the file is right, and nobody reads it again
+    commands:
+      - ssh compute-2 "sed -i 's/^NTP=.*/NTP=192.0.2.1/' /etc/systemd/timesyncd.conf"
+    open: [who, same, lie]
+  - name: the service restarts with the same file
+    commands:
+      - ssh compute-2 systemctl restart systemd-timesyncd
+    open: [who, same, lie]
+
+learn_more:
+  - { title: "Installation guide: the time of the servers", url: "https://docs.openstack.org/install-guide/environment-ntp.html" }

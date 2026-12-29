@@ -92,3 +92,13 @@ parts:
       - { number: 50, lab: servers-reinstall }
       - { number: 51, lab: servers-replace }
       - { number: 52, lab: servers-years }
+  - title: Under the cloud
+    summary: Kolla-Ansible installs OpenStack on servers that someone prepared. Prepare their system and their network yourself.
+    labs:
+      - { number: 53, lab: system-roles }
+      - { number: 54, lab: system-clock }
+      - { number: 55, lab: system-bond }
+      - { number: 56, lab: system-vlans }
+      - { number: 57, lab: system-mtu }
+      - { number: 58, lab: system-hugepages }
+      - { number: 59, lab: system-cut-off }

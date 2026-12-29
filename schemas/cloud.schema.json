@@ -99,6 +99,35 @@
         }
       }
     },
+    "nodes": {
+      "type": "array",
+      "description": "The system and the network of the servers, under OpenStack: one for each host, or none. With new servers only (deploy_host.servers: empty).",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "cards", "files"],
+        "properties": {
+          "name": { "$ref": "#/definitions/name" },
+          "cards": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "plug"],
+              "properties": {
+                "name": { "$ref": "#/definitions/name" },
+                "plug": { "enum": ["servers", "outside"], "description": "Where its cable goes: the switch of the servers, or the outside of the VMs." },
+                "broken": { "type": "boolean", "description": "Its cable died after the last start." }
+              }
+            }
+          },
+          "files": { "type": "object", "description": "Files of the system, by their full path. The network is in /etc/netplan.", "additionalProperties": { "type": "string" } },
+          "virtualization": { "type": "boolean", "description": "false: the firmware keeps it switched off, and there is no KVM." },
+          "drift": { "type": "integer", "description": "How far its clock is, in seconds, because its file names another time server than 192.0.2.1." }
+        }
+      }
+    },
     "spares": {
       "type": "array",
       "description": "Servers on the shelf: remote-hands replace puts the first one in the place of another.",

@@ -166,7 +166,7 @@ export async function kollaStart(lab: CloudDescription): Promise<KollaStart | un
   const { past, ...deploy_host } = lab.deploy_host ?? {};
   const description = deploy_host.in_service ? beforeService(lab) : past ? { ...lab, deploy_host } : lab;
   const digest = createHash('sha256').update(JSON.stringify(past ? [description, past] : description));
-  const engine = ['build', 'certificates', 'containers', 'deployed', 'hosts', 'kolla', 'services', 'system'].map((name) => `src/engine/${name}.ts`);
+  const engine = ['build', 'certificates', 'containers', 'deployed', 'hosts', 'kolla', 'netplan', 'node', 'services', 'system'].map((name) => `src/engine/${name}.ts`);
   for (const file of ['.cache/client/kolla.zip', '.cache/client/client.zip', 'client/bootstrap.py', 'client/kolla.py', 'tools/kolla-start.ts', ...engine]) digest.update(read(file));
   const kept = path.join(ROOT, `.cache/kolla/${digest.digest('hex').slice(0, 16)}.json`);
   if (existsSync(kept)) return JSON.parse(readFileSync(kept, 'utf8'));

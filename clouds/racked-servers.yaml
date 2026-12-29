@@ -1,0 +1,143 @@
+# The three servers of the island, seen from below: their cards, their system, their clock. OpenStack is not there yet.
+# All is right here. Each lab takes something away from one of them.
+title: The servers under the cloud
+release: "2026.1"
+project: island
+user: learner
+admin: true
+
+quota:
+  instances: 10
+  cores: 20
+  ram: 51200
+  key_pairs: 100
+  networks: 100
+  subnets: 100
+  routers: 10
+  floating_ips: 50
+  security_groups: 10
+  security_group_rules: 100
+  ports: 500
+
+control_hosts:
+  - { name: control-1, vcpus: 8, ram_mb: 16384, disk_gb: 500 }
+hosts:
+  - { name: compute-1, vcpus: 8, ram_mb: 16384, disk_gb: 500 }
+  - { name: compute-2, vcpus: 16, ram_mb: 32768, disk_gb: 1000 }
+
+deploy_host:
+  servers: empty
+  kolla_ansible: active
+  interfaces: [bond0, ens4]
+  inventory: ready
+  configuration: ready
+  commands: []
+
+# ens3 and ens5 go to the switch of the servers, each by its own cable. ens4 goes to the outside, for the VMs.
+nodes:
+  - name: control-1
+    cards: &cards
+      - { name: ens3, plug: servers }
+      - { name: ens4, plug: outside }
+      - { name: ens5, plug: servers }
+    files:
+      /etc/netplan/60-island.yaml: |
+        # The network of control-1
+        network:
+          version: 2
+          ethernets:
+            ens3: {}
+            ens4: {}
+            ens5: {}
+          bonds:
+            bond0:
+              interfaces: [ens3, ens5]
+              addresses: [192.0.2.13/24]
+              routes:
+                - to: default
+                  via: 192.0.2.1
+              mtu: 9000
+              parameters:
+                mode: active-backup
+                mii-monitor-interval: 100
+          vlans:
+            bond0.20:
+              id: 20
+              link: bond0
+              mtu: 9000
+              addresses: [10.20.0.13/24]
+            bond0.30:
+              id: 30
+              link: bond0
+              mtu: 9000
+              addresses: [10.30.0.13/24]
+  - name: compute-1
+    cards: *cards
+    files:
+      /etc/netplan/60-island.yaml: |
+        # The network of compute-1
+        network:
+          version: 2
+          ethernets:
+            ens3: {}
+            ens4: {}
+            ens5: {}
+          bonds:
+            bond0:
+              interfaces: [ens3, ens5]
+              addresses: [192.0.2.11/24]
+              routes:
+                - to: default
+                  via: 192.0.2.1
+              mtu: 9000
+              parameters:
+                mode: active-backup
+                mii-monitor-interval: 100
+          vlans:
+            bond0.20:
+              id: 20
+              link: bond0
+              mtu: 9000
+              addresses: [10.20.0.11/24]
+            bond0.30:
+              id: 30
+              link: bond0
+              mtu: 9000
+              addresses: [10.30.0.11/24]
+  - name: compute-2
+    cards: *cards
+    files:
+      /etc/netplan/60-island.yaml: |
+        # The network of compute-2
+        network:
+          version: 2
+          ethernets:
+            ens3: {}
+            ens4: {}
+            ens5: {}
+          bonds:
+            bond0:
+              interfaces: [ens3, ens5]
+              addresses: [192.0.2.12/24]
+              routes:
+                - to: default
+                  via: 192.0.2.1
+              mtu: 9000
+              parameters:
+                mode: active-backup
+                mii-monitor-interval: 100
+          vlans:
+            bond0.20:
+              id: 20
+              link: bond0
+              mtu: 9000
+              addresses: [10.20.0.12/24]
+            bond0.30:
+              id: 30
+              link: bond0
+              mtu: 9000
+              addresses: [10.30.0.12/24]
+
+flavors: []
+images: []
+networks: []

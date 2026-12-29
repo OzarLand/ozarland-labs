@@ -80,6 +80,12 @@ the servers lets pass (`src/engine/mtu.ts`).
 (`src/engine/hardware.ts`). The learner calls `remote-hands` to change a part, install a system again or replace a server by one of the `spares`.
 `timeline` lists events, days apart: `calendar next` goes to the next one. A part that gave a warning and that nobody changed fails 60 days later.
 
+`nodes` gives the system and the network under the servers (`src/engine/node.ts`, `clouds/racked-servers.yaml`): `cards` with the switch
+at the end of their cable (`plug: servers` or `outside`, `broken` for a dead cable), `files` such as `/etc/netplan/60-island.yaml`,
+`/etc/default/grub` or `/etc/sysctl.conf`, a `drift` of the clock, `virtualization: false` for a firmware that hides it. The files make the network, as `netplan`
+does (`src/engine/netplan.ts`): what it cannot simulate is refused. The learner enters by `ssh`, or by the console when the network is gone
+(`ipmitool -I lanplus -H compute-1-bmc sol activate`), and pulls cables with `remote-hands unplug`. Kolla-Ansible then finds the interfaces that the learner made.
+
 A file of `paths/` puts labs in an order. The home page shows the paths, and each has its own page. Every lab belongs to one,
 the playground excepted. A step without `lab` is one to come.
 

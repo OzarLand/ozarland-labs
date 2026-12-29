@@ -4,6 +4,7 @@ import { TIME_SERVICE, allCards } from '../engine/deployed.ts';
 import { imageId, shortName, usualImage } from '../engine/containers.ts';
 import { hostAddress } from '../engine/hosts.ts';
 import { stableHex } from '../engine/ids.ts';
+import { hugeMemory } from '../engine/node.ts';
 import { DOCKER_VERSION, clockStatus } from '../engine/system.ts';
 import { docker as containers, journalctl, systemctl as ofContainers } from './host-tools.ts';
 import { lvmCommands } from './lvm.ts';
@@ -66,11 +67,12 @@ function human(mib: number): string {
   return `${value < 10 ? (Math.floor(value * 10) / 10).toFixed(1) : Math.floor(value)}${unit}`;
 }
 
-function free(args: string[], { host }: Machine): ToolResult {
+function free(args: string[], { host, state }: Machine): ToolResult {
   if (args.length > 1 || (args[0] && !/^(-h|--human|-m|--mebi)$/.test(args[0]))) return absent(`free ${args.join(' ')}`);
   // The kernel keeps a little of it.
   const total = host.ram - 400;
-  const used = 540;
+  // The kernel counts the huge pages as used, whoever uses them.
+  const used = 540 + hugeMemory(state, host);
   const cache = 780;
   const write = !args[0] ? (n: number) => String(n * 1024) : args[0].includes('m') && args[0] !== '--human' ? String : human;
   const row = (title: string, values: string[]) => `${title.padEnd(8)}${values.map((v) => v.padStart(12)).join('')}\n`;

@@ -1,5 +1,6 @@
 /** The state of a fictional cloud. Plain data: it can be copied, saved and restored as JSON. */
 import type { Fault, Spare } from './hardware.ts';
+import type { Node } from './node.ts';
 
 export interface Image {
   id: string;
@@ -482,6 +483,8 @@ export interface CloudState {
   spares?: Spare[];
   /** The biggest packet that the switch between the servers lets pass. 1500 when it is not said. */
   road_mtu?: number;
+  /** The system and the network of the servers, by their names (`node.ts`). Only in the labs about them. */
+  nodes?: Record<string, Node>;
 }
 
 /**
