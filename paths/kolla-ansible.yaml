@@ -67,19 +67,20 @@ parts:
       - { number: 31, lab: kolla-vlan }
       - { number: 32, lab: kolla-second-cable }
       - { number: 33, lab: kolla-cable-vm }
-      - { number: 34, lab: kolla-harbour }
+      - { number: 34, lab: kolla-mtu }
+      - { number: 35, lab: kolla-harbour }
   - title: On call
     summary: The phone rings. You have the hosts, their logs and the openstack client. Most of these labs hide one fault among several.
     labs:
-      - { number: 35, lab: compute-down }
-      - { number: 36, lab: silent-host }
-      - { number: 37, lab: restart-services }
-      - { number: 38, lab: drain-host }
-      - { number: 39, lab: failed-builds }
-      - { number: 40, lab: stuck-delete }
-      - { number: 41, lab: no-address }
-      - { number: 42, lab: refused-key }
-      - { number: 43, lab: no-internet }
-      - { number: 44, lab: stuck-volume }
-      - { number: 45, lab: ghost-allocations }
-      - { number: 46, lab: island-down }
+      - { number: 36, lab: compute-down }
+      - { number: 37, lab: silent-host }
+      - { number: 38, lab: restart-services }
+      - { number: 39, lab: drain-host }
+      - { number: 40, lab: failed-builds }
+      - { number: 41, lab: stuck-delete }
+      - { number: 42, lab: no-address }
+      - { number: 43, lab: refused-key }
+      - { number: 44, lab: no-internet }
+      - { number: 45, lab: stuck-volume }
+      - { number: 46, lab: ghost-allocations }
+      - { number: 47, lab: island-down }

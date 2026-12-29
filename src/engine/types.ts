@@ -229,6 +229,8 @@ export interface Server {
   interrupted: boolean;
   /** It received its address by DHCP when it started. */
   online: boolean;
+  /** The size of packet that came with its address. */
+  mtu?: number;
   /** The DNS servers that came with this address. */
   dns: string[];
   /** What the metadata service answered to its last start. */
@@ -435,6 +437,8 @@ export interface CloudState {
   outside?: { cidr: string; gateway: string };
   /** The other networks that reach the servers. */
   cables?: Cable[];
+  /** The biggest packet that the switch between the servers lets pass. 1500 when it is not said. */
+  road_mtu?: number;
 }
 
 /**

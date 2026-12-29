@@ -1,0 +1,114 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 61
+title: Small packets pass, big ones do not
+summary: The VMs answer to ping, and ssh hangs. A new switch carries less than Neutron believes. Tell it, for the new networks and for the old ones.
+level: advanced
+minutes: 30
+releases: ["2026.1"]
+cloud: island
+changes:
+  road_mtu: 1400
+
+objectives:
+  - id: road
+    text: "What is the biggest packet that goes from `control-1` to `compute-1`?"
+    question:
+      choices:
+        - text: "1400 bytes"
+          correct: true
+          why: "`ping -s 1372` passes, and 1373 does not. Add 28 bytes: 20 for the header of IP, 8 for the one of ICMP. The cards of the servers say 1500, and the new switch does not."
+        - text: "1372 bytes"
+          why: "This is the number after `-s`: only the data. The packet also has its headers, 28 bytes."
+        - text: "1500 bytes"
+          why: "The cards believe it. Try it: `ssh control-1 ping -c 2 -M do -s 1472 compute-1`."
+      shown_by: "ssh control-1 ping -c 2 -M do -s 1372 compute-1; ssh control-1 ping -c 2 -M do -s 1373 compute-1 || true"
+      shows: "1373(1401) bytes of data"
+    hints:
+      - "`ping -s` chooses the size of the data, and `-M do` forbids to cut the packet: `ssh control-1 ping -c 2 -M do -s 1300 compute-1`."
+      - "Go up until nothing comes back. Then add 28 bytes of headers."
+
+  - id: new
+    text: "Neutron gives the right size to each network that someone will create."
+    check: { resource: host, name: control-1, where: { new_mtu: 1350, sick: "" } }
+    hints:
+      - "Neutron must know the road between the servers: the setting is `path_mtu`, in the section `[ml2]` of `ml2_conf.ini`. Give the size of the road. Neutron takes the 50 bytes of the tunnel away by itself."
+      - "Your own file is `/etc/kolla/config/neutron/ml2_conf.ini`, with two lines: `[ml2]` and `path_mtu = 1400`. Then `kolla-ansible reconfigure -i multinode -t neutron > run.txt`."
+
+  - id: old
+    text: "The network `demo-net`, which is there already, has the right size too."
+    check: { resource: network, name: demo-net, where: { mtu: 1350 } }
+    hints:
+      - "`openstack network show demo-net -c mtu`. Neutron computed this number once, when somebody made the network. A setting does not change it."
+      - "`openstack network set --mtu 1350 demo-net`."
+
+  - id: vms
+    text: "`shop` and `db` have learnt it, and the big packets pass."
+    check:
+      - { resource: server, name: shop, where: { status: ACTIVE, mtu: 1350, reachable: icmp } }
+      - { resource: server, name: db, where: { status: ACTIVE, mtu: 1350 } }
+    hints:
+      - "A VM learns the size with its address, by DHCP. A VM that runs asks again after some hours. A restart asks now."
+      - "First the network, then `openstack server reboot shop`, and the same for `db`. Then look: `ping -c 2 -M do -s 1322 203.0.113.150`."
+
+  - id: lie
+    text: "All the morning, the monitoring said that `shop` was fine. Why?"
+    question:
+      choices:
+        - text: "It uses `ping`, and a normal `ping` is small: 84 bytes"
+          correct: true
+          why: "It always fits. `ssh`, a web page or a backup fill their packets, and those were lost without a word. Test a cloud with a big `ping` too, or with a real file."
+        - text: "It looks at the VM from the inside"
+          why: "It used the same way as the customers. Only the size of its packets was different."
+        - text: "The switch lets ICMP pass, and stops TCP"
+          why: "`nc -zv 203.0.113.150 22` opens a TCP connection without a problem. And a big `ping` is lost too."
+      shown_by: "ping -c 2 203.0.113.150"
+      shows: "56(84) bytes of data"
+    hints:
+      - "Compare the first line of `ping -c 2 203.0.113.150` with the one of a big `ping`."
+
+solution:
+  - ping -c 2 203.0.113.150
+  - nc -zv 203.0.113.150 22
+  - "ping -c 2 -M do -s 1400 203.0.113.150 || true"
+  - ssh control-1 ping -c 2 -M do -s 1372 compute-1
+  - "ssh control-1 ping -c 2 -M do -s 1373 compute-1 || true"
+  - openstack network show demo-net -c mtu
+  - mkdir -p /etc/kolla/config/neutron
+  - "echo '[ml2]' > /etc/kolla/config/neutron/ml2_conf.ini"
+  - "echo 'path_mtu = 1400' >> /etc/kolla/config/neutron/ml2_conf.ini"
+  - kolla-ansible reconfigure -i multinode -t neutron > run.txt
+  - tail -6 run.txt
+  - openstack network show demo-net -c mtu
+  - openstack network set --mtu 1350 demo-net
+  - openstack server reboot shop
+  - openstack server reboot db
+  - sleep 60
+  - ping -c 2 -M do -s 1322 203.0.113.150
+
+wrong_attempts:
+  - name: the setting, and nothing else
+    commands:
+      - mkdir -p /etc/kolla/config/neutron
+      - "printf '[ml2]\\npath_mtu = 1400\\n' > /etc/kolla/config/neutron/ml2_conf.ini"
+      - kolla-ansible reconfigure -i multinode -t neutron
+      - openstack server reboot shop
+      - openstack server reboot db
+      - sleep 60
+    open: [road, old, vms, lie]
+  - name: the size of the network in place of the road
+    commands:
+      - mkdir -p /etc/kolla/config/neutron
+      - "printf '[ml2]\\npath_mtu = 1350\\n' > /etc/kolla/config/neutron/ml2_conf.ini"
+      - kolla-ansible reconfigure -i multinode -t neutron
+      - "openstack network set --mtu 1350 demo-net || true"
+    open: [road, new, old, vms, lie]
+  - name: the network, and nobody restarts the VMs
+    commands:
+      - openstack network set --mtu 1350 demo-net
+    open: [road, new, vms, lie]
+
+learn_more:
+  - { title: "Neutron: MTU considerations", url: "https://docs.openstack.org/neutron/2026.1/admin/config-mtu.html" }
+  - { title: "Neutron in Kolla-Ansible", url: "https://docs.openstack.org/kolla-ansible/2026.1/reference/networking/neutron.html" }

@@ -1,6 +1,7 @@
 /** Turns the short description of a cloud (`clouds/*.yaml`) into the full state the engine plays. */
 import { certificatesOf, renewedCertificate } from './certificates.ts';
 import { fingerprint } from './compute.ts';
+import { believes } from './mtu.ts';
 import { noteRefusal, settleSwitches, switchesAtStart } from './switches.ts';
 import { addDhcpPorts, dnsOf } from './dhcp.ts';
 import { DATABASE, databaseStarted, databaseStopped } from './database.ts';
@@ -126,6 +127,7 @@ export interface CloudDescription {
   /** What the cable of the external network leads to. Without it, any external network works. */
   outside?: CloudState['outside'];
   cables?: Cable[];
+  road_mtu?: number;
   networks: { name: string; external?: boolean; physical_network?: string; vlan?: number; subnet: { name: string; cidr: string; dns?: string[]; dhcp?: boolean } }[];
   /** `address` is the one the router takes on the external network. */
   routers?: { name: string; external: string; address: string; networks: string[]; snat?: boolean }[];
@@ -278,6 +280,7 @@ export function buildCloud(d: CloudDescription, now = Date.now(), kolla?: KollaS
     release: d.release,
     ...(d.outside ? { outside: d.outside } : {}),
     ...(d.cables ? { cables: d.cables } : {}),
+    ...(d.road_mtu ? { road_mtu: d.road_mtu } : {}),
     projects: fresh ? [admins, { id: stableHex('project service'), name: 'service' }] : [project, admins],
     users: fresh ? [administrator] : d.admin ? [user, administrator] : [user],
     quota: { ...d.quota },
@@ -504,6 +507,7 @@ export function buildCloud(d: CloudDescription, now = Date.now(), kolla?: KollaS
   for (const { name } of d.new_servers ?? []) neverDeployed(state.hosts.find((h) => h.name === name)!);
   state.hosts.forEach((host, i) => host.unknown_to_nova || prepareHost(state, host, now, hosts[i]!.fault));
   switchesAtStart(state, now - 14 * 3_600_000);
+  if (d.road_mtu) for (const server of state.servers) server.mtu = believes(state, server);
   settleHosts({ state, now: () => now });
   settleSwitches({ state, now: () => now });
   for (const s of d.servers ?? []) {

@@ -16,6 +16,8 @@ import { healthOf } from '../../src/engine/health.ts';
 import { CIRROS } from '../../src/engine/image.ts';
 import { viewOf } from '../../src/checker/view.ts';
 import { cablesOfVm, carries, makeBridge, plugCard, switchAgentStarted } from '../../src/engine/switches.ts';
+import { askAddress } from '../../src/engine/dhcp.ts';
+import { believes, longAnswers, networkMtu, passage } from '../../src/engine/mtu.ts';
 import { reach } from '../../src/engine/path.ts';
 import { glanceEnters } from '../../src/engine/services.ts';
 import { refuse as refuseOf, runModule } from '../../src/engine/kolla.ts';
@@ -362,6 +364,27 @@ describe('a cloud in service', () => {
     expect(glanceEnters(cloud.state)).toBe(false);
     loads('new');
     expect(glanceEnters(cloud.state)).toBe(true);
+  });
+
+  it('loses the packets that are too big for the road, and says nothing', () => {
+    make({ road_mtu: 1400 });
+    const shop = cloud.state.servers.find((s) => s.name === 'shop')!;
+    const net = cloud.state.networks.find((n) => n.id === shop.network_ids[0])!;
+    const from = (size: number) => passage(cloud.state, undefined, '203.0.113.150', size);
+    expect([from(1350), from(1351), from(1450)]).toEqual(['passes', 'lost', 'lost']);
+    expect(from(1451)).toEqual({ limit: 1450, said_by: '203.0.113.110' });
+    expect(longAnswers(cloud.state, undefined, '203.0.113.150')).toBe(false);
+
+    const d = cloud.state.deployment!;
+    writeFile(d, 'control-1', '/ml2', '[ml2]\npath_mtu = 1400\n');
+    d.hosts['control-1']!.containers.neutron_server = { params: '', started_at: null, loaded: { '/etc/neutron/plugins/ml2/ml2_conf.ini': d.hosts['control-1']!.files['/ml2']! } };
+    expect([networkMtu(cloud.state, {}), networkMtu(cloud.state, { physical_network: 'physnet1' })]).toEqual([1350, 1500]);
+    // The network that exists keeps its size, and the VM what it learnt.
+    expect([net.mtu, believes(cloud.state, shop)]).toEqual([1450, 1450]);
+    net.mtu = 1350;
+    expect([from(1351), believes(cloud.state, shop)]).toEqual([{ limit: 1350, said_by: '203.0.113.110' }, 1450]);
+    askAddress(cloud.state, shop, cloud.now());
+    expect(believes(cloud.state, shop)).toBe(1350);
   });
 
   it('gives a VM the cable of its own host only, and Neutron refuses the port elsewhere', () => {
