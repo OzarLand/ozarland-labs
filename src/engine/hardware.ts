@@ -6,6 +6,7 @@
  */
 import type { Cloud } from './cloud.ts';
 import { emptyHost, newDeployment } from './deployed.ts';
+import { forgetDisk } from './cluster.ts';
 import { cutPower, neverDeployed, powerOn } from './hosts.ts';
 import type { CloudState, Hardware, Host, TimelineEvent } from './types.ts';
 
@@ -92,6 +93,7 @@ function install(state: CloudState, host: Host, now: number): void {
   const { unknown_to_nova, agent_deleted_at, agent } = host;
   const { last_report } = agent;
   neverDeployed(host);
+  forgetDisk(state, host.name);
   // It had a place in these lists, and keeps it.
   if (!unknown_to_nova) delete host.unknown_to_nova;
   if (agent_deleted_at === undefined) delete host.agent_deleted_at;
@@ -148,6 +150,7 @@ function giveWay(state: CloudState, host: Host, at: number): void {
   if (!h || host.away || host.power !== 'on') return;
   const late = (since: number | undefined) => since !== undefined && since + WARNING_TIME <= at;
   if (late(h.disk_failing_since)) {
+    host.crashed = true;
     cutPower(state, host, at);
     host.power = 'broken';
     h.dead = 'disk';
@@ -156,6 +159,7 @@ function giveWay(state: CloudState, host: Host, at: number): void {
   const module = h.memory.find((m) => late(m.failing_since));
   if (!module) return;
   note(host, at, `Memory ${module.slot}`, 'Uncorrectable ECC');
+  host.crashed = true;
   cutPower(state, host, at);
   powerOn(state, host, at);
 }

@@ -4,6 +4,7 @@
  */
 import { cardsOf, textOf, writeFile } from './deployed.ts';
 import { hostAddress } from './hosts.ts';
+import { internalAddress } from './services.ts';
 import { groupOf } from './lvm.ts';
 import { interfacesOf, nodeOf } from './node.ts';
 import type { Answer, Call } from './kolla.ts';
@@ -127,7 +128,9 @@ function addresses({ cloud, deployment, host }: Call, name: string): Answer {
   const at = cardsOf(deployment, host.name).indexOf(name);
   if (at < 0) return ended(1, '', `Device "${name}" does not exist.`);
   if (at) return ended(0);
-  return ended(0, `2: ${name}    inet ${hostAddress(cloud.state, host)}/24 brd 192.0.2.255 scope global ${name}\\       valid_lft forever preferred_lft forever\n`);
+  const line = (address: string, more: string) => `2: ${name}    inet ${address} ${more}scope global ${name}\\       valid_lft forever preferred_lft forever\n`;
+  const shared = cloud.state.cluster?.address === host.name ? line(`${internalAddress({ deployment })}/32`, '') : '';
+  return ended(0, line(`${hostAddress(cloud.state, host)}/24`, 'brd 192.0.2.255 ') + shared);
 }
 
 /** Commands that only look at the system. Nothing when it is not one of them. */

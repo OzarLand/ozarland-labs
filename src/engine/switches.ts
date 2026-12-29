@@ -17,8 +17,12 @@ const ML2_FILE = '/etc/neutron/plugins/ml2/ml2_conf.ini';
 const START = 5_000;
 export const AGAIN = 11_000;
 
-/** The control host of a cloud in use also carries its networks. */
-export const carrier = (state: CloudState): Host | undefined => (state.deployment?.in_service ? state.hosts.find((h) => h.role === 'control') : undefined);
+/** The control host of a cloud in use also carries its networks. With several, they have the same files and the same cards: one that is on. */
+export function carrier(state: CloudState): Host | undefined {
+  if (!state.deployment?.in_service) return undefined;
+  const all = state.hosts.filter((h) => h.role === 'control');
+  return all.find((h) => state.cluster && h.power === 'on' && AGENT in state.deployment!.hosts[h.name]!.containers) ?? all[0];
+}
 
 const placeOf = (state: CloudState, host: string) => state.deployment!.hosts[host]!;
 export const bridgesOf = (state: CloudState, host: string): Record<string, string[]> => placeOf(state, host).bridges ?? {};

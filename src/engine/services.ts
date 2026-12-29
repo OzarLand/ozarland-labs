@@ -6,7 +6,8 @@
 import { makeBridge, plugCard } from './switches.ts';
 import { isDeployed, textOf } from './deployed.ts';
 import { agentOf, hostAddress, operate } from './hosts.ts';
-import { DATABASE, POSITION, databaseStopped } from './database.ts';
+import { databaseStatus, positionOf } from './cluster.ts';
+import { DATABASE, databaseStopped } from './database.ts';
 import { inHttps } from './certificates.ts';
 import { shortName, usualImage } from './containers.ts';
 import type { Service } from './http.ts';
@@ -21,8 +22,7 @@ const has = (call: Call, container: string) => running(place(call).containers).i
 /** Does the cloud itself hold this address, since `keepalived` runs? */
 export function cloudHolds(state: CloudState, address: string): boolean {
   if (!state.deployment) return false;
-  const call = { deployment: state.deployment };
-  return behindAll(call).includes('keepalived') && internalAddress(call) === address;
+  return holdsAddress(state) && internalAddress({ deployment: state.deployment }) === address;
 }
 
 /** The services of OpenStack that Kolla-Ansible deploys here: the container that answers, and its port. */
@@ -39,8 +39,8 @@ const ENDPOINTS: [Service, container: string, port: number][] = [
 export function endpoints(state: CloudState): Partial<Record<Service, string>> | undefined {
   if (!isDeployed(state)) return undefined;
   const call = { deployment: state.deployment! };
-  const there = behindAll(call);
-  if (!there.includes('haproxy') || !there.includes('keepalived')) return {};
+  const there = behindAll(state);
+  if (!there.includes('haproxy') || !holdsAddress(state)) return {};
   const found = ENDPOINTS.filter(([, container]) => there.includes(container));
   return Object.fromEntries(found.map(([service, , port]) => [service, `${inHttps(state) ? 'https' : 'http'}://${internalAddress(call)}:${port}`]));
 }
@@ -61,24 +61,28 @@ function haproxyStat(call: Call): string {
   return ['# pxname,svname', ...names.flatMap((n) => [`${n}_front,FRONTEND`, `${n}_back,BACKEND`]), ''].join('\n');
 }
 
-const behindAll = ({ deployment }: Pick<Call, 'deployment'>) => Object.values(deployment.hosts).flatMap((h) => running(h.containers));
+/** All the containers that run. With several control hosts, one of them may be off. */
+const behindAll = ({ deployment, hosts, cluster }: CloudState) =>
+  Object.entries(deployment!.hosts).flatMap(([name, h]) => (cluster && hosts.find((x) => x.name === name)?.power !== 'on' ? [] : running(h.containers)));
+
+/** Somebody has the internal address of the cloud. */
+const holdsAddress = (state: CloudState) => (state.cluster ? state.cluster.address !== null : behindAll(state).includes('keepalived'));
 
 /** The containers behind an address: those of its host, or those of all when it is the internal address of the cloud. */
 function behind({ cloud, deployment }: Call, address: string): string[] {
   const owner = cloud.state.hosts.find((h) => hostAddress(cloud.state, h) === address);
   if (owner) return running(deployment.hosts[owner.name]!.containers);
-  const all = behindAll({ deployment });
-  return all.includes('keepalived') ? all : [];
+  return holdsAddress(cloud.state) ? behindAll(cloud.state) : [];
 }
 
 const isOf = ({ cloud }: Call, address: string) => cloud.state.hosts.some((h) => hostAddress(cloud.state, h) === address);
 
 function databaseAnswers(call: Call, address: string): boolean {
   const there = behind(call, address);
-  return there.includes('mariadb') && (isOf(call, address) || there.includes('proxysql'));
+  return there.includes('mariadb') && call.cloud.state.cluster?.database.primary !== false && (isOf(call, address) || there.includes('proxysql'));
 }
 
-const internalAddress = ({ deployment }: Pick<Call, 'deployment'>) => {
+export const internalAddress = ({ deployment }: Pick<Call, 'deployment'>) => {
   for (const { files } of Object.values(deployment.hosts)) {
     const found = /virtual_ipaddress \{\s+([\d.]+)/.exec(textOf(deployment, files['/etc/kolla/keepalived/keepalived.conf']) ?? '')?.[1];
     if (found) return found;
@@ -179,6 +183,12 @@ export function prepare(call: Call): Answer {
 export function askServices(call: Call, module: string, a: Args): Answer | undefined {
   if (!has(call, 'kolla_toolbox')) return failed('kolla_toolbox container is missing or not running!');
   if (module.startsWith('mysql_')) {
+    const { state } = call.cloud;
+    const asked = state.cluster && state.hosts.find((h) => hostAddress(state, h) === a.login_host);
+    // Each server says how it is, even without the others.
+    if (asked && /wsrep_local_state_comment/.test(a.query ?? '') && behind(call, a.login_host).includes('mariadb')) {
+      return { changed: false, query_result: [[{ Variable_name: 'wsrep_local_state_comment', Value: databaseStatus(state, asked.name, call.cloud.now()).comment }]] };
+    }
     if (!databaseAnswers(call, a.login_host)) {
       return failed(`unable to connect to database, check login_user and login_password are correct. Exception message: (2003, "Can't connect to MySQL server on '${a.login_host}'")`);
     }
@@ -195,6 +205,8 @@ export function askServices(call: Call, module: string, a: Args): Answer | undef
     return absent(`The query "${a.query}"`);
   }
   if (module.startsWith('rabbitmq_') && !has(call, 'rabbitmq')) return failed('Error: unable to perform an operation on node. The container rabbitmq is not running.');
+  // Before a restart, this node gives its work to the others.
+  if (module.endsWith('rabbitmq_upgrade') && call.cloud.state.cluster) return { changed: true };
   if (module.startsWith('openstack.')) {
     const there = behind(call, internalAddress(call));
     if (!there.includes('keystone') || !there.includes('haproxy')) return failed('Failed to discover available identity versions: unable to establish a connection to Keystone.');
@@ -216,9 +228,10 @@ export function askServices(call: Call, module: string, a: Args): Answer | undef
 export function askContainers(call: Call, text: string): Answer | undefined {
   if (/^echo "show stat" \| docker exec -i haproxy socat unix-connect:\S+ stdio$/.test(text)) return has(call, 'haproxy') ? printed(haproxyStat(call)) : failed('No such container: haproxy');
   if (/^cp \S+\/mariadb\.log \/tmp\/mariadb_tmp\.log$/.test(text)) return printed('');
-  if (/^awk .*Recovered position.*\/tmp\/mariadb_tmp\.log$/.test(text)) return printed(POSITION.split(':')[1]!);
-  // Is another server further than this one? There is only one.
-  if (/^if \[\[ ! -z (\d+) && ! -z \1 .*\1 -lt \1 \]\]; then echo \1; fi$/s.test(text)) return printed('');
+  if (/^awk .*Recovered position.*\/tmp\/mariadb_tmp\.log$/.test(text)) return printed(String(positionOf(call.cloud.state, call.host.name)));
+  // Is another server further than this one?
+  const [, mine, other] = /^if \[\[ ! -z (\d+) && ! -z (\d+) .*\1 -lt \2 \]\]; then echo \2; fi$/s.exec(text) ?? [];
+  if (mine) return printed(Number(mine) < Number(other) ? `${other}\n` : '');
   const inside = /^docker exec (?:-\S+ )*(\S+) (.*)$/.exec(text);
   if (!inside) return /sysctl -n net\.ipv6\.conf\.all\.disable_ipv6$/.test(text) ? printed('0') : undefined;
   const [, name = '', line = ''] = inside;
@@ -229,7 +242,7 @@ export function askContainers(call: Call, text: string): Answer | undefined {
   if (name === 'rabbitmq' && line === 'rabbitmqctl list_queues --silent name type --formatter json') return printed('[{"name":"conductor","type":"quorum"}]');
   if (name === 'rabbitmq' && /^rabbitmqctl (wait|enable_feature_flag|list_policies) /.test(line)) return printed('');
   // Before a restart: the container goes on, and its queues are not simulated.
-  if (name === 'rabbitmq' && line === 'rabbitmqctl stop_app') return printed('Stopping rabbit application on node rabbit@control-1 ...\n');
+  if (name === 'rabbitmq' && line === 'rabbitmqctl stop_app') return printed(`Stopping rabbit application on node rabbit@${call.host.name} ...\n`);
   if (name === 'keystone_fernet' && line.endsWith('fernet-push.sh')) return printed('');
   if (name === 'keystone' && line.startsWith('kolla_keystone_bootstrap ')) return printed(JSON.stringify({ failed: false, ...once(call, 'the first account of Keystone') }));
   if (name === 'openvswitch_db' && line === 'ovs-vsctl --no-wait show') return printed('');

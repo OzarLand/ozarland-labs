@@ -89,6 +89,10 @@ The labs follow two paths, and a [playground](labs/playground/) has the same clo
 | 57. [Nine thousand bytes, everywhere or nowhere](labs/system-mtu/) | Jumbo frames, and the server that loses them in silence |
 | 58. [Memory set aside for the big VMs](labs/system-hugepages/) | Huge pages, the options of the kernel, and a restart to prove it |
 | 59. [The server that nobody can reach](labs/system-cut-off/) | A network change went wrong: enter by the console, and repair |
+| 60. [Three control servers](labs/control-three/) | Turn one off, and see what moves alone, what holds, and what does not |
+| 61. [One control server at a time](labs/control-maintenance/) | Repair two of them in one day, and the cloud answers all the time |
+| 62. [A control server is dead](labs/control-replace/) | Give the shop its road, then put a new machine in the group |
+| 63. [The night without power](labs/control-blackout/) | The three were turned off with care, and the cloud does not start |
 
 ## How it works
 

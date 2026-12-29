@@ -28,10 +28,11 @@ export function healthOf(state: CloudState, host: Host, name: string, checked: b
   const ends = helper?.stops_at ?? 0;
   const restarted = kept?.started_at ?? now - ageOf(state);
   const started = isAgent ? host.agent.started_at : helper ? (now < ends ? helper.before : helper.started_at) : Math.max(host.booted_at, restarted);
+  // The health check of an agent looks at its connection to the queues, and not at the answers.
   let health: Health['health'] = '';
   if (running && checked) {
     if (now - started! < HEALTH_CHECK) health = 'starting';
-    else health = (isAgent ? agentReady(host, now) : now < ends || !helper || helperReady(host, name, now)) ? 'healthy' : 'unhealthy';
+    else health = (isAgent ? agentReady({ ...host, silent_since: undefined }, now) : now < ends || !helper || helperReady(host, name, now)) ? 'healthy' : 'unhealthy';
   }
   return { running, started, stopped, health };
 }
