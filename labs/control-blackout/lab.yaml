@@ -1,0 +1,117 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 70
+title: The night without power
+summary: The three control servers were turned off with care for the electricians. In the morning, they are on, and the cloud does not start.
+level: advanced
+minutes: 25
+releases: ["2026.1"]
+cloud: three-controllers
+changes:
+  control_hosts:
+    - { name: control-1, fault: turned-off-and-on }
+    - { name: control-2, fault: turned-off-and-on }
+    - { name: control-3, fault: turned-off-and-on }
+  deploy_host:
+    files:
+      evening.txt: |
+        The electricians work in the room of the control servers tonight.
+        I turn the three servers off with "poweroff", one after the other, two minutes apart:
+          first   control-1
+          then    control-2
+          last    control-3
+        The compute servers are in the other room. They stay on.
+        The electricians press the three buttons when they leave.
+                                                            Jo
+
+objectives:
+  - id: why
+    text: "The three databases are there, with all their data. Why does none of them start?"
+    question:
+      choices:
+        - text: "Their data were damaged when the servers went off"
+          why: "`poweroff` lets the database close its files, and the log speaks of no damage. Read its last lines: what does it look for?"
+        - text: "Each one looks for a group that works, to join it, and there is none"
+          correct: true
+          why: "A server of the database never starts a group alone. It does not know if the two others work without it somewhere, with newer data. So the three of them wait for each other."
+        - text: "The shared address is on no server"
+          why: "Look: `ssh control-3 ip -br address`. The address is there, and this is why the error comes from the cloud, and not from your network."
+      shown_by: "ssh control-1 tail -4 /var/log/kolla/mariadb/mariadb.log"
+      shows: "failed to reach primary view"
+    hints:
+      - "Which container does not run? `ssh control-1 docker ps -a --filter status=exited`"
+      - "What does it write? `ssh control-1 tail -4 /var/log/kolla/mariadb/mariadb.log`. The \"primary view\" is the group that has the majority."
+
+  - id: newest
+    text: "One of them must start first, and the two others will copy it. Which one has the newest data?"
+    question:
+      choices:
+        - text: "`control-1`: it is the first"
+          why: "It left first. For four minutes, the others went on writing without it. With `control-1` as the model, these writes would be lost."
+        - text: "Any of them: they have the same data"
+          why: "They had the same data while they worked together. They stopped one after the other: read `evening.txt`."
+        - text: "`control-3`: it stopped last"
+          correct: true
+          why: "It went on writing when the others were gone. You do not have to remember it: each database knows the number of its last change, and the command of Kolla-Ansible compares them."
+      shown_by: "cat evening.txt"
+      shows: "last control-3"
+    hints:
+      - "The last one who leaves has seen everything. Jo left a note: `cat evening.txt`"
+
+  - id: cloud
+    text: "The database works with its three servers, and the cloud answers."
+    check: { resource: control, name: control, where: { database: 3, queues: 3, messages: true } }
+    hints:
+      - "Another `deploy` does not help, and it says so itself: look for the last `fatal` in what it writes. It also gives the name of the right command."
+      - "`kolla-ansible mariadb-recovery -i multinode`. Then look: `openstack server list`"
+
+  - id: proof
+    text: "A new VM, `proof`, runs: the cloud works, and does not only answer."
+    check: { resource: server, name: proof, where: { status: ACTIVE } }
+    hints:
+      - "`openstack server create --image cirros --flavor m1.tiny --network demo-net proof`, some seconds, then `openstack server list`"
+
+  - id: shop
+    text: "`db` and `shop` run all the time."
+    keep: true
+    check:
+      - { resource: server, name: shop, where: { status: ACTIVE, interrupted: false, reachable: icmp } }
+      - { resource: server, name: db, where: { status: ACTIVE, interrupted: false } }
+    hints: []
+
+solution:
+  - cat evening.txt
+  - openstack server list || true
+  - ping -c 1 203.0.113.150
+  - ssh control-1 docker ps -a --filter status=exited
+  - ssh control-1 tail -4 /var/log/kolla/mariadb/mariadb.log
+  - ssh control-3 ip -br address
+  - kolla-ansible mariadb-recovery -i multinode > recovery.txt
+  - sleep 20
+  - for n in 1 2 3; do ssh control-$n grep Recovered /var/log/kolla/mariadb/mariadb.log; done
+  - ssh control-1 'docker exec mariadb mariadb -uroot -plab_database_password -e "SHOW STATUS LIKE \"wsrep_cluster_size\""'
+  - openstack server list
+  - openstack server create --image cirros --flavor m1.tiny --network demo-net proof
+  - sleep 20
+  - openstack server list
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: deploy
+    commands:
+      - kolla-ansible deploy -i multinode > deploy.txt || true
+    open: [why, newest, cloud, proof]
+  - name: the databases are restarted one by one
+    commands:
+      - for n in 1 2 3; do ssh control-$n systemctl restart kolla-mariadb-container; sleep 60; done
+    open: [why, newest, cloud, proof]
+  - name: the three servers are restarted
+    commands:
+      - for n in 1 2 3; do ssh control-$n reboot; done || true
+      - sleep 200
+    open: [why, newest, cloud, proof]
+
+learn_more:
+  - { title: "Operating Kolla, in Kolla-Ansible", url: "https://docs.openstack.org/kolla-ansible/2026.1/user/operating-kolla.html" }
+  - { title: "The Quick lab: lose the quorum on real machines", url: "https://academy.ozarland.com/lab/" }

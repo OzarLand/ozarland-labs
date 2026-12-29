@@ -80,6 +80,11 @@ the servers lets pass (`src/engine/mtu.ts`).
 (`src/engine/hardware.ts`). The learner calls `remote-hands` to change a part, install a system again or replace a server by one of the `spares`.
 `timeline` lists events, days apart: `calendar next` goes to the next one. A part that gave a warning and that nobody changed fails 60 days later.
 
+`clouds/three-controllers.yaml` is the island with three hosts in `control_hosts` (`src/engine/cluster.ts`): one has the shared address, the
+database and the queues need a majority, and a router stays where it is. The `fault` of one of them is `no-power` (it is dead) or
+`turned-off-and-on`. An objective looks at the resource `control`: who has the `address`, how many servers answer in the `database` and for the
+`queues`, and what was `lost` at least once (`api`, `messages`, `router`).
+
 A file of `paths/` puts labs in an order. The home page shows the paths, and each has its own page. Every lab belongs to one,
 the playground excepted. A step without `lab` is one to come.
 

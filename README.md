@@ -82,6 +82,10 @@ The labs follow two paths, and a [playground](labs/playground/) has the same clo
 | 50. [Install a server again](labs/servers-reinstall/) | A new disk under the same name, and what the cloud remembers of the old one |
 | 51. [The server that does not come back](labs/servers-replace/) | An evacuation, then another machine in the same place |
 | 52. [Five years in the racks](labs/servers-years/) | A calendar brings the events: repairs, an arrival, a departure, and the VMs never stop |
+| 53. [Three control servers](labs/control-three/) | Turn one off, and see what moves alone, what holds, and what does not |
+| 54. [One control server at a time](labs/control-maintenance/) | Repair two of them in one day, and the cloud answers all the time |
+| 55. [A control server is dead](labs/control-replace/) | Give the shop its road, then put a new machine in the group |
+| 56. [The night without power](labs/control-blackout/) | The three were turned off with care, and the cloud does not start |
 
 ## How it works
 

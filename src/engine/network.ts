@@ -4,7 +4,7 @@ import type { ApiRequest, ApiResponse } from './http.ts';
 import type { Caller, Cloud } from './cloud.ts';
 import { newId, newMac } from './ids.ts';
 import { overlaps, parseCidr, toNumber, toText } from './ipv4.ts';
-import { agents, dhcpAgents, l3Agents } from './agents.ts';
+import { agents, carried, dhcpAgents, l3Agents } from './agents.ts';
 import { networkMtu } from './mtu.ts';
 import { physicalNetworks } from './switches.ts';
 import { filterItems } from './lists.ts';
@@ -902,7 +902,7 @@ export function network(cloud: Cloud, req: ApiRequest): ApiResponse {
     return json(200, { versions: [{ id: 'v2.0', status: 'CURRENT', links }] });
   }
   const c: Context = { cloud, state, caller: cloud.requireToken(req) };
-  const [, root, kind = '', id, sub] = req.path.split('/').map(decodeURIComponent);
+  const [, root, kind = '', id, sub, last] = req.path.split('/').map(decodeURIComponent);
   if (root !== 'v2.0') throw new ApiError(404, 'HTTPNotFound', 'The resource could not be found.');
 
   if (kind === 'extensions' && req.method === 'GET') {
@@ -913,6 +913,7 @@ export function network(cloud: Cloud, req: ApiRequest): ApiResponse {
     return json(200, { extension: found });
   }
   if (kind === 'agents' && (req.method === 'GET' || (req.method === 'DELETE' && id)) && !sub) return agents(c, req, id);
+  if (kind === 'agents' && id && ((/^(l3-routers|dhcp-networks)$/.test(sub ?? '') && (last ? req.method === 'DELETE' : /^(GET|POST)$/.test(req.method))))) return carried(c, req, id, sub!, last);
   if (kind === 'quotas' && id && req.method === 'GET') return quotas(c, id, sub);
 
   const collection = Object.hasOwn(COLLECTIONS, kind) ? COLLECTIONS[kind] : undefined;
@@ -936,7 +937,7 @@ export function network(cloud: Cloud, req: ApiRequest): ApiResponse {
       if (sub === 'remove_router_interface') return removeInterface(c, item, req.body ?? {});
     }
     if (kind === 'networks' && sub === 'dhcp-agents' && req.method === 'GET') return dhcpAgents(c, item);
-    if (kind === 'routers' && sub === 'l3-agents' && req.method === 'GET') return l3Agents(c);
+    if (kind === 'routers' && sub === 'l3-agents' && req.method === 'GET') return l3Agents(c, item);
     throw notSimulated(req);
   }
   if (req.method === 'GET') return json(200, { [one]: view(item) });

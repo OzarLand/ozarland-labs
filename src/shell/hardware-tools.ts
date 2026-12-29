@@ -68,7 +68,7 @@ export async function remoteHands(args: string[], state: () => CloudState, machi
   if (!/^(memory|reinstall|replace|retire)$/.test(order) || more.length || (order === 'memory') !== Boolean(slot)) return fail(HANDS.trimEnd(), 2);
   const m = machine(name);
   if (!m) return fail(`There is no server "${name}" in the rack.`, 1);
-  if (m.host.role !== 'compute' || !m.host.hardware || !m.state.deployment) return absent(`remote-hands on ${name}`);
+  if (!(m.host.role === 'compute' || m.state.cluster) || !m.host.hardware || !m.state.deployment) return absent(`remote-hands on ${name}`);
   const action = `hands-${order}` as HandsAction;
   const no = objection(m.state, m.host, action, slot, m.now);
   if (no) return fail(no, 1);

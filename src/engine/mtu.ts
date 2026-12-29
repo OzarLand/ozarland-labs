@@ -59,6 +59,7 @@ export function passage(state: CloudState, from: Server | undefined, address: st
 }
 
 const networkOf = (state: CloudState, port: Port) => state.networks.find((n) => n.id === port.network_id)!;
+/** With several control hosts, all of them are as far from the VMs. */
 const routerHost = (state: CloudState) => carrier(state)?.name ?? null;
 
 /** Between two servers, a packet goes in a tunnel, which needs its own part. */

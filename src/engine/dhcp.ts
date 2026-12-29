@@ -8,12 +8,25 @@ import type { Cloud } from './cloud.ts';
 import { AGENT_START, METADATA_AGENT, agentReady, helperReady, isUp, wired } from './hosts.ts';
 import { setting, textOf } from './deployed.ts';
 import { stableId, stableMac } from './ids.ts';
-import { DHCP_PORT, freeAddress, newPort } from './network.ts';
+import { DHCP_PORT, ROUTER_INTERFACE, freeAddress, newPort } from './network.ts';
+import { carrier } from './switches.ts';
+import { controls, dhcpHosts, routerHost } from './cluster.ts';
 import type { CloudState, Host, Port, Server } from './types.ts';
 
 /** With Kolla-Ansible, on a cloud in use, the control host is also the one of the networks. */
 export const networkHost = (state: CloudState): Host | undefined =>
-  state.hosts.find((h) => h.role === 'network' || (h.role === 'control' && state.deployment?.in_service));
+  state.hosts.find((h) => h.role === 'network') ?? carrier(state);
+
+/** The hosts that may serve a network now. With several control hosts, Neutron gives each network to one of them. */
+const servers = (state: CloudState, network_id: string, at: number): Host[] =>
+  state.cluster ? dhcpHosts(state, network_id, at) : [networkHost(state)].filter((h) => h !== undefined);
+
+/** The host whose metadata agent answers a VM: the one of its router. */
+function metadataHost(state: CloudState, port: Port, at: number): Host | undefined {
+  if (!state.cluster) return networkHost(state);
+  const plug = state.ports.find((p) => p.device_owner === ROUTER_INTERFACE && p.network_id === port.network_id);
+  return plug && routerHost(state, plug.device_id, at);
+}
 
 const DHCP_AGENT = 'neutron_dhcp_agent';
 
@@ -41,11 +54,10 @@ export const dhcpNetworks = (state: CloudState) => [
 ];
 
 function answers(state: CloudState, port: Port, at: number): boolean {
-  const node = networkHost(state);
   return port.fixed_ips.some(({ subnet_id }) => {
     if (!state.subnets.find((s) => s.id === subnet_id)?.enable_dhcp) return false;
-    if (!node) return true;
-    return isUp(node, at) && (dhcpReady(state, node, at) || (port.served && dhcpPort(state, subnet_id) !== undefined));
+    if (!networkHost(state)) return true;
+    return servers(state, port.network_id, at).some((node) => isUp(node, at) && (dhcpReady(state, node, at) || (port.served && dhcpPort(state, subnet_id) !== undefined)));
   });
 }
 
@@ -58,13 +70,13 @@ export function askAddress(state: CloudState, server: Server, at: number): void 
   server.online = port !== undefined;
   server.dns = port ? dnsOf(state, port) : [];
   if (port) server.mtu = state.networks.find((n) => n.id === port.network_id)!.mtu;
-  askMetadata(state, server, at);
+  askMetadata(state, server, at, port);
 }
 
 /** Then it asks for its public key, at each start as CirrOS does. A key that it has already stays on its disk. */
-function askMetadata(state: CloudState, server: Server, at: number): void {
-  const node = networkHost(state);
-  const answered = server.online && (!node || helperReady(node, METADATA_AGENT, at));
+function askMetadata(state: CloudState, server: Server, at: number, port?: Port): void {
+  const node = port && metadataHost(state, port, at);
+  const answered = server.online && (!networkHost(state) || (node !== undefined && helperReady(node, METADATA_AGENT, at)));
   server.metadata_answer = answered ? 'received' : 'missed';
   if (answered) server.key_installed = server.key_name !== null;
 }
@@ -77,9 +89,8 @@ export const dnsOf = (state: CloudState, port: Port): string[] =>
 
 /** A VM created now on this network would get its address. */
 export function servesNewPorts(state: CloudState, network_id: string, now: number): boolean {
-  const node = networkHost(state);
   const subnets = state.subnets.filter((s) => s.network_id === network_id);
-  return subnets.length > 0 && subnets.every((s) => s.enable_dhcp) && (!node || dhcpReady(state, node, now));
+  return subnets.length > 0 && subnets.every((s) => s.enable_dhcp) && (!networkHost(state) || servers(state, network_id, now).some((h) => dhcpReady(state, h, now)));
 }
 
 /** The DHCP service has a port, with an address, on each subnet it serves. */
@@ -109,9 +120,10 @@ export function addDhcpPorts(state: CloudState, at: number): void {
 /** The agent, when it works, tells dnsmasq about every port and every subnet. */
 export function settleDhcp(cloud: Cloud): void {
   const { state } = cloud;
-  const node = networkHost(state);
-  if (!node || !dhcpReady(state, node, cloud.now())) return;
-  addDhcpPorts(state, cloud.now());
-  const served = new Set(state.subnets.filter((s) => s.enable_dhcp).map((s) => s.id));
-  for (const port of state.ports) port.served = port.fixed_ips.some((f) => served.has(f.subnet_id));
+  const now = cloud.now();
+  const nodes = state.cluster ? controls(state) : [networkHost(state)].filter((h) => h !== undefined);
+  if (!nodes.some((h) => dhcpReady(state, h, now))) return;
+  addDhcpPorts(state, now);
+  const served = new Set(state.subnets.filter((s) => s.enable_dhcp && servers(state, s.network_id, now).some((h) => dhcpReady(state, h, now))).map((s) => s.id));
+  for (const port of state.ports) if (!state.cluster || !port.served) port.served = port.fixed_ips.some((f) => served.has(f.subnet_id));
 }

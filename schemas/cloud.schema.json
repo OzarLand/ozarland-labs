@@ -51,8 +51,8 @@
     },
     "control_hosts": {
       "type": "array",
-      "maxItems": 1,
-      "description": "The host of the APIs and of the databases. The computer of the learner is then the deploy host, with kolla-ansible. Not with network_hosts nor storage_hosts.",
+      "maxItems": 3,
+      "description": "The host of the APIs and of the databases: one, or three that share the work, with in_service. The computer of the learner is then the deploy host, with kolla-ansible. Not with network_hosts nor storage_hosts.",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -62,7 +62,10 @@
           "vcpus": { "$ref": "#/definitions/size" },
           "ram_mb": { "$ref": "#/definitions/size" },
           "disk_gb": { "$ref": "#/definitions/size" },
-          "fault": { "enum": ["agent-stopped"], "description": "nova-scheduler was stopped, a while ago." }
+          "fault": {
+            "enum": ["agent-stopped", "no-power", "turned-off-and-on"],
+            "description": "agent-stopped: nova-scheduler was stopped, a while ago. The others, with three hosts. no-power: the machine died a while ago. turned-off-and-on: someone turned it off in the evening, after the one before it in the list, and all of them are on since a while."
+          }
         }
       }
     },

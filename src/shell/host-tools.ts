@@ -13,6 +13,7 @@ import { vsctl } from './ovs.ts';
 import { DATABASE } from '../engine/database.ts';
 import { stableHex } from '../engine/ids.ts';
 import { askBmc } from './hardware-tools.ts';
+import { askCluster } from './cluster-tools.ts';
 
 export interface Machine {
   host: Host;
@@ -118,6 +119,8 @@ function readCopies(name: string, program: string, args: string[], m: Machine): 
 
 // ---------------------------------------------------------------- docker
 
+const servesHere = (state: CloudState, host: Host, network: string) => !state.cluster || (state.cluster.dhcp[network]?.hosts.includes(host.name) ?? false);
+
 /** The DHCP agent runs one dnsmasq for each network, in a container of its own that outlives it. */
 const containersOf = ({ host, state }: Machine): Known[] => {
   const place = state.deployment?.hosts[host.name];
@@ -125,7 +128,7 @@ const containersOf = ({ host, state }: Machine): Known[] => {
   if (place?.bare) return Object.entries(place.containers).map(([name, c]): Known => [name, c.image ?? name, c.checked ?? false]).reverse();
   return [
     ...(host.role === 'network' || host.role === 'control'
-      ? dhcpNetworks(state).map((id): Known => [`neutron_dhcp_agent_dnsmasq_qdhcp-${id}`, 'neutron-dhcp-agent', false])
+      ? dhcpNetworks(state).filter((id) => servesHere(state, host, id)).map((id): Known => [`neutron_dhcp_agent_dnsmasq_qdhcp-${id}`, 'neutron-dhcp-agent', false])
       : []),
     ...CONTAINERS[host.role],
   ];
@@ -250,6 +253,8 @@ export async function docker(args: string[], m: Machine): Promise<ToolResult> {
     if (!running) return fail(`Error response from daemon: container ${id} is not running`, 1);
     if (name === 'nova_libvirt' && program === 'virsh') return virsh(programArgs, m);
     if (/^openvswitch_(vswitchd|db)$/.test(name) && program === 'ovs-vsctl' && m.state.deployment?.in_service) return vsctl(programArgs, m);
+    const answer = await askCluster(name, program, programArgs, m, rest.slice(0, at));
+    if (answer) return answer;
     const copy = readCopies(name, program, programArgs, m);
     if (!copy && name === OVS_AGENT && !m.state.deployment?.in_service) return readInside(program, programArgs, m);
     return copy ?? absent(`"${[program, ...programArgs].join(' ')}" inside the container ${name}`);
@@ -376,7 +381,7 @@ export async function systemctl(args: string[], m: Machine): Promise<ToolResult>
         continue;
       }
       // It looks at its disk again.
-      if ((command === 'restart' && name === 'cinder_volume') || (command !== 'start' && name === DATABASE)) {
+      if ((command === 'restart' && name === 'cinder_volume') || (command !== 'start' && (name === DATABASE || (m.state.cluster && CLUSTERED.includes(name))))) {
         await m.act(`unit-${command as 'stop' | 'restart'}`, name);
         continue;
       }
@@ -450,11 +455,14 @@ export function uptime(args: string[], { host, now }: Machine): ToolResult {
   return out(` ${clock(new Date(now))} up ${days ? `${many(days, 'day')[0]}, ` : ''}${long},  1 user\n`);
 }
 
+/** What the other control hosts can do without: the simulation knows what happens then. */
+const CLUSTERED = ['rabbitmq', 'keepalived', 'haproxy', 'proxysql'];
+
 /** The network namespaces, on the network host. */
 export function ip(args: string[], { host, state }: Machine): ToolResult {
   const list = args[0] === 'netns' && (args.length === 1 || (args.length === 2 && /^(list|ls|show)$/.test(args[1]!)));
   if (!list || (host.role !== 'network' && host.role !== 'control')) return absent(`ip ${args.join(' ')}`);
-  const names = [...state.routers.map((r) => `qrouter-${r.id}`), ...dhcpNetworks(state).map((id) => `qdhcp-${id}`)];
+  const names = [...state.routers.filter((r) => !state.cluster || state.cluster.routers[r.id]?.host === host.name).map((r) => `qrouter-${r.id}`), ...dhcpNetworks(state).filter((id) => servesHere(state, host, id)).map((id) => `qdhcp-${id}`)];
   return out(names.map((n, i) => `${n} (id: ${i})\n`).join(''));
 }
 
@@ -516,12 +524,16 @@ export async function ipmitool(
       await m.act('power-on');
       return out('Chassis Power Control: Up/On\n');
     case 'off':
-      await m.act('power-off');
+      await m.act('power-cut');
       return out('Chassis Power Control: Down/Off\n');
+    // The BMC presses the button, and the system stops by itself.
+    case 'soft':
+      if (m.host.power === 'on') await m.act('power-off');
+      return out('Chassis Power Control: Soft\n');
     case 'cycle':
     case 'reset':
       if (m.host.power !== 'on') return fail('Set Chassis Power Control to Cycle failed: Command not supported in present state', 1);
-      await m.act('reboot');
+      await m.act('power-reset');
       return out(`Chassis Power Control: ${order === 'cycle' ? 'Cycle' : 'Reset'}\n`);
   }
   return absent(`ipmitool chassis power ${order ?? ''}`);

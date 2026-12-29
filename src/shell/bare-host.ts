@@ -3,9 +3,10 @@ import { defineCommand } from 'just-bash';
 import { TIME_SERVICE, allCards } from '../engine/deployed.ts';
 import { imageId, shortName, usualImage } from '../engine/containers.ts';
 import { hostAddress } from '../engine/hosts.ts';
+import { internalAddress } from '../engine/services.ts';
 import { stableHex } from '../engine/ids.ts';
 import { DOCKER_VERSION, clockStatus } from '../engine/system.ts';
-import { docker as containers, journalctl, systemctl as ofContainers } from './host-tools.ts';
+import { docker as containers, ip as namespaces, journalctl, systemctl as ofContainers } from './host-tools.ts';
 import { lvmCommands } from './lvm.ts';
 import { fail, out } from './network-tools.ts';
 import type { ToolResult } from './network-tools.ts';
@@ -32,17 +33,20 @@ function ip(args: string[], { host, state }: Machine): ToolResult {
   const [object = '', ...rest] = args.filter((a) => !/^-(br(ief)?|4|c(olor)?)$/.test(a));
   const words = rest.filter((w) => !/^(s|sh|show|ls|list|dev)$/.test(w));
   const links = /^l(ink)?$/.test(object);
+  if (object === 'netns' && state.deployment!.in_service && host.role === 'control') return namespaces(args, { host, state } as Machine);
   if (!(links || /^a(d(dr?(ess)?)?)?$/.test(object)) || words.length > 1) return absent(`ip ${args.join(' ')}`);
   const [first = '', ...others] = allCards(state.deployment!, host.name);
   const address = hostAddress(state, host);
-  const known = [
+  // The address of the cloud, on the control host that has it.
+  const shared = state.cluster?.address === host.name ? `${internalAddress({ deployment: state.deployment! })}/32` : '';
+  const known: { name: string; mac: string; address: string; state: string; shared?: string }[] = [
     { name: 'lo', mac: '00:00:00:00:00:00', address: '127.0.0.1/8', state: 'UNKNOWN' },
-    { name: first, mac: mac(`${host.name} ${first}`), address: `${address}/24`, state: 'UP' },
+    { name: first, mac: mac(`${host.name} ${first}`), address: `${address}/24`, state: 'UP', shared },
     ...others.map((name) => ({ name, mac: mac(`${host.name} ${name}`), address: '', state: 'UP' })),
   ];
   const shown = words[0] ? known.filter((i) => i.name === words[0]) : known;
   if (!shown.length) return fail(`Device "${words[0]}" does not exist.`, 1);
-  if (brief) return out(shown.map((i) => `${i.name.padEnd(16)} ${i.state.padEnd(14)} ${links ? i.mac : i.address} \n`).join(''));
+  if (brief) return out(shown.map((i) => `${i.name.padEnd(16)} ${i.state.padEnd(14)} ${links ? i.mac : [i.address, i.shared].filter(Boolean).join(' ')} \n`).join(''));
   return out(
     shown
       .map((i) => {
@@ -53,6 +57,7 @@ function ip(args: string[], { host, state }: Machine): ToolResult {
           ...(i.address && !links
             ? [`    inet ${i.address} ${lo ? '' : 'brd 192.0.2.255 '}scope ${lo ? 'host' : 'global'} ${i.name}`, '       valid_lft forever preferred_lft forever']
             : []),
+          ...(i.shared && !links ? [`    inet ${i.shared} scope global ${i.name}`, '       valid_lft forever preferred_lft forever'] : []),
         ];
         return `${lines.join('\n')}\n`;
       })

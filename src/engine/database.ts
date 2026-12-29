@@ -1,5 +1,6 @@
 /** MariaDB on the control host: it runs or not, and what it writes in its log. What it holds is not simulated. */
 import { textOf } from './deployed.ts';
+import { attempts } from './cluster.ts';
 import type { CloudState, DeployedContainer, Deployment } from './types.ts';
 
 export const DATABASE = 'mariadb';
@@ -48,8 +49,11 @@ const fileOf = (d: Deployment, c: DeployedContainer) => textOf(d, c.loaded['/etc
 
 export const logTime = (at: number) => new Date(at).toISOString().slice(0, 19).replace('T', ' ');
 /** The cluster, and the number of its last change. Both are invented. */
-export const POSITION = '6f1c2a3e-e2f4-11f1-9a0b-3a1b6d0c7e55:48213';
+export const CLUSTER_ID = '6f1c2a3e-e2f4-11f1-9a0b-3a1b6d0c7e55';
+export const POSITION = `${CLUSTER_ID}:48213`;
 const START = "/usr/sbin/mariadbd: ready for connections.";
+
+export const readyLine = (at: number) => ({ at, text: `${logTime(at)} 0 [Note] ${START}` });
 
 /** Its container has just started: it goes on, or stops at once, and its unit starts it again. */
 export function databaseStarted(d: Deployment, container: DeployedContainer, now: number): void {
@@ -58,10 +62,11 @@ export function databaseStarted(d: Deployment, container: DeployedContainer, now
   if (strange?.misspelled) {
     container.failing_since = now;
     container.stopped_at = now;
-  } else (container.log ??= []).push({ at: now, text: `${logTime(now)} 0 [Note] ${START}` });
+  } else (container.log ??= []).push(readyLine(now));
 }
 
 export function databaseStopped(container: DeployedContainer, now: number): void {
+  delete container.waiting;
   if (container.failing_since !== undefined) delete container.failing_since;
   else (container.log ??= []).push(...['(initiated by: unknown): Normal shutdown', ': Shutdown complete'].map((text) => ({ at: now, text: `${logTime(now)} 0 [Note] /usr/sbin/mariadbd${text.startsWith(':') ? '' : ' '}${text}` })));
 }
@@ -72,7 +77,8 @@ export const lastFailure = (since: number, now: number) => now - ((now - since) 
 /** The text of its log: what it wrote, and its last attempts. */
 export function databaseLog(d: Deployment, container: DeployedContainer, now: number): string {
   const lines = (container.log ?? []).filter((l) => l.at <= now).map((l) => l.text);
-  if (container.failing_since !== undefined) {
+  if (container.waiting) for (const { at, lines: said } of attempts(container, now)) lines.push(...said.map((text) => `${logTime(at)} 0 ${text}`));
+  else if (container.failing_since !== undefined) {
     const last = lastFailure(container.failing_since, now);
     const { line } = strangeSetting(fileOf(d, container))!;
     for (const at of [3, 2, 1, 0].map((n) => last - n * AGAIN).filter((t) => t >= container.failing_since!)) {
@@ -83,7 +89,8 @@ export function databaseLog(d: Deployment, container: DeployedContainer, now: nu
 }
 
 /** In the other labs, nobody sees where the database is: it answers. */
-export function databaseAnswers({ deployment }: Pick<CloudState, 'deployment'>): boolean {
+export function databaseAnswers({ deployment, cluster }: Pick<CloudState, 'deployment' | 'cluster'>): boolean {
+  if (cluster) return cluster.database.primary;
   if (!deployment?.in_service) return true;
   return Object.values(deployment.hosts).every(({ containers: c }) => !c[DATABASE]?.stopped_at);
 }

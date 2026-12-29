@@ -1,6 +1,7 @@
 /** What `nova-scheduler` writes when it chooses a host and `debug` is on: the texts of Nova 33.0.2. */
 import { runningNova, setting } from './deployed.ts';
-import { agentOf, writeLog } from './hosts.ts';
+import { controls } from './cluster.ts';
+import { agentOf, agentReady, writeLog } from './hosts.ts';
 import { stableId } from './ids.ts';
 import { computes, flavorOf, proposed } from './placement.ts';
 import type { CloudState, Host, Server } from './types.ts';
@@ -10,7 +11,7 @@ const FILTERS = ['ComputeFilter', 'ComputeCapabilitiesFilter', 'ImagePropertiesF
 const CODE = '/var/lib/kolla/venv/lib/python3.12/site-packages/nova';
 
 export function writeChoice(state: CloudState, server: Server, usable: (host: Host) => boolean, at: number): void {
-  const control = state.hosts.find((h) => h.role === 'control');
+  const control = controls(state).find((h) => agentReady(h, at)) ?? controls(state)[0];
   if (!control || !state.deployment) return;
   const running = (name: string, section = 'DEFAULT') => setting(runningNova(state.deployment!, control.name, agentOf(control).container), section, name);
   if (!/^(true|1|yes|on)$/i.test(running('debug') ?? '')) return;

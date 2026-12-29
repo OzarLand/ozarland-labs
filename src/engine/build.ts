@@ -1,6 +1,7 @@
 /** Turns the short description of a cloud (`clouds/*.yaml`) into the full state the engine plays. */
 import { certificatesOf, renewedCertificate } from './certificates.ts';
 import { fingerprint } from './compute.ts';
+import { clusterAtStart } from './cluster.ts';
 import { believes } from './mtu.ts';
 import { noteRefusal, settleSwitches, switchesAtStart } from './switches.ts';
 import { addDhcpPorts, dnsOf } from './dhcp.ts';
@@ -111,7 +112,7 @@ export interface CloudDescription {
   /** The host of the volumes. Without one, the cloud has it, and nobody sees where. */
   storage_hosts?: { name: string; fault?: HostFault }[];
   /** The host of the APIs and of the databases. The computer of the learner is then the deploy host, with `kolla-ansible`. */
-  control_hosts?: { name: string; vcpus?: number; ram_mb?: number; disk_gb?: number; fault?: undefined }[];
+  control_hosts?: { name: string; vcpus?: number; ram_mb?: number; disk_gb?: number; fault?: 'no-power' | 'turned-off-and-on' }[];
   /** Servers that joined the island since the last deployment: nothing is on them yet. */
   new_servers?: { name: string; vcpus: number; ram_mb: number; disk_gb: number }[];
   /** The machines behind the hosts, by the name of the host: their parts, their age, what wears out. */
@@ -525,6 +526,7 @@ export function buildCloud(d: CloudDescription, now = Date.now(), kolla?: KollaS
     const host = arrives && state.hosts.find((h) => h.name === name);
     if (host) Object.assign(host, { away: 'not-there-yet', power: 'off', off_since: now });
   }
+  clusterAtStart(state, now);
   switchesAtStart(state, now - 14 * 3_600_000);
   if (d.road_mtu) for (const server of state.servers) server.mtu = believes(state, server);
   settleHosts({ state, now: () => now });

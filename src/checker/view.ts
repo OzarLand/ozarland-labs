@@ -15,6 +15,8 @@ import { CONTAINERS } from '../engine/containers.ts';
 import { healthOf } from '../engine/health.ts';
 import { cablesOfNetwork } from '../engine/switches.ts';
 import { ROUTER_GATEWAY, interfacesOf } from '../engine/network.ts';
+import { clusterView } from '../engine/cluster.ts';
+import type { ClusterView } from '../engine/cluster.ts';
 import { isHealthy } from '../engine/hardware.ts';
 import { countsRight } from '../engine/placement.ts';
 import { servesNewPorts } from '../engine/dhcp.ts';
@@ -55,11 +57,12 @@ export interface CloudView {
     interrupted: boolean;
   }[];
   /** `dhcp`: a VM created now would get its address. `cable`: the networks of the real world where its packets arrive, on a cloud with Kolla-Ansible. */
-  network: { name: string; external: boolean; subnets: string[]; dhcp: boolean; cable: string; mtu: number }[];
+  network: { name: string; external: boolean; dhcp_hosts: string[]; subnets: string[]; dhcp: boolean; cable: string; mtu: number }[];
   subnet: { name: string; network: string; cidr: string; dhcp: boolean }[];
   /** `external` is the network of the gateway; `networks` are those plugged in on the inside. */
   /** `answers`: its address outside answers to ping. */
-  router: { name: string; external: string; networks: string[]; subnets: string[]; answers: boolean }[];
+  /** `host`: with several control hosts, the one that carries it. */
+  router: { name: string; host: string; external: string; networks: string[]; subnets: string[]; answers: boolean }[];
   /** `server` has it for Cinder, `in_vm` for the hypervisor. */
   volume: { name: string; status: string; size: number; server: string; in_vm: string }[];
   floating_ip: { name: string; network: string; server: string }[];
@@ -69,6 +72,7 @@ export interface CloudView {
   /** Compute hosts, which only the administrator sees. `counted_right`: Placement counts there the VMs that are there. `restarted`: containers, besides the main one. */
   host: {
     name: string;
+    power: 'on' | 'off';
     /** What Neutron, on this host, gives to a new network of a project. */
     new_mtu: number;
     enabled: boolean;
@@ -155,6 +159,8 @@ export interface CloudView {
   }[];
   /** The computer of the learner, in a lab with Kolla-Ansible. */
   deploy: DeployView[];
+  /** What the control hosts hold together, when there are several. Its name is `control`. */
+  control: ClusterView[];
 }
 
 function isComplete({ deployment }: CloudState, { name, role }: Host): boolean {
@@ -265,6 +271,7 @@ export function viewOf(state: CloudState, files: Files = {}, now = Date.now() + 
         external: n.external,
         subnets: state.subnets.filter((s) => s.network_id === n.id).map((s) => s.cidr),
         dhcp: servesNewPorts(state, n.id, now),
+        dhcp_hosts: state.cluster?.dhcp[n.id]?.hosts ?? [],
         cable: cablesOfNetwork(state, n).join(' '),
         mtu: n.mtu,
       })),
@@ -279,6 +286,7 @@ export function viewOf(state: CloudState, files: Files = {}, now = Date.now() + 
       const subnets = inside.flatMap((p) => p.fixed_ips.map((f) => state.subnets.find((s) => s.id === f.subnet_id)!));
       return {
         name: r.name,
+        host: state.cluster?.routers[r.id]?.host ?? '',
         external: networkName(r.external_network_id),
         networks: inside.map((p) => networkName(p.network_id)),
         subnets: subnets.map((s) => s.name),
@@ -316,8 +324,10 @@ export function viewOf(state: CloudState, files: Files = {}, now = Date.now() + 
       },
     ],
     deploy: state.deployment ? [deployView(state, files)] : [],
+    control: state.cluster ? [clusterView(state, now)] : [],
     host: state.hosts.map((h) => ({
       name: h.name,
+      power: h.power === 'on' ? 'on' : 'off',
       enabled: h.enabled,
       service: serviceUp(h, now) ? 'up' : 'down',
       ran_twice: h.ran_twice,

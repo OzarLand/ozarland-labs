@@ -1,0 +1,80 @@
+# The cloud of the island, with three control servers. Kolla-Ansible deployed it, and the VMs of the island run on it.
+title: The cloud of the island, with three control servers
+release: "2026.1"
+project: island
+user: learner
+admin: true
+
+quota:
+  instances: 10
+  cores: 20
+  ram: 51200
+  key_pairs: 100
+  networks: 100
+  subnets: 100
+  routers: 10
+  floating_ips: 50
+  security_groups: 10
+  security_group_rules: 100
+  ports: 500
+
+control_hosts:
+  - { name: control-1, vcpus: 8, ram_mb: 16384, disk_gb: 500 }
+  - { name: control-2, vcpus: 8, ram_mb: 16384, disk_gb: 500 }
+  - { name: control-3, vcpus: 8, ram_mb: 16384, disk_gb: 500 }
+hosts:
+  - { name: compute-1, vcpus: 8, ram_mb: 16384, disk_gb: 500 }
+  - { name: compute-2, vcpus: 16, ram_mb: 32768, disk_gb: 1000 }
+
+deploy_host:
+  servers: empty
+  kolla_ansible: active
+  interfaces: [ens3, ens4]
+  inventory: ready
+  configuration: ready
+  prepared: true
+  deployed: true
+  in_service: true
+
+flavors:
+  - { id: "1", name: m1.tiny, vcpus: 1, ram_mb: 512, disk_gb: 1 }
+  - { id: "2", name: m1.small, vcpus: 1, ram_mb: 2048, disk_gb: 20 }
+  - { id: "3", name: m1.medium, vcpus: 2, ram_mb: 4096, disk_gb: 40 }
+
+images:
+  - name: cirros
+    size_mb: 21
+    disk_mb: 112
+    os_distro: cirros
+    login: "login as 'cirros' user. default password: 'gocubsgo'. use 'sudo' for root."
+  - name: ubuntu-24.04
+    size_mb: 598
+    disk_mb: 3584
+    min_disk_gb: 10
+    min_ram_mb: 1024
+    os_distro: ubuntu
+
+outside: { cidr: 203.0.113.0/24, gateway: 203.0.113.1 }
+
+networks:
+  - name: demo-net
+    subnet: { name: demo-subnet, cidr: 10.0.0.0/24, dns: [192.0.2.53] }
+  - name: public1
+    external: true
+    subnet: { name: public1-subnet, cidr: 203.0.113.0/24 }
+
+routers:
+  - { name: demo-router, external: public1, address: 203.0.113.110, networks: [demo-net] }
+
+security_groups:
+  - name: web
+    description: Web servers
+    rules:
+      - { protocol: icmp }
+      - { protocol: tcp, ports: [22] }
+
+servers:
+  - { name: shop, image: ubuntu-24.04, flavor: m1.small, network: demo-net, address: 10.0.0.11, host: compute-1, status: ACTIVE, security_groups: [web] }
+  - { name: db, image: ubuntu-24.04, flavor: m1.medium, network: demo-net, address: 10.0.0.20, host: compute-2, status: ACTIVE }
+floating_ips:
+  - { address: 203.0.113.150, network: public1, server: shop }

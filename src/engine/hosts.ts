@@ -12,6 +12,8 @@ import { changeDisk, groupOf } from './lvm.ts';
 import type { LvmAction } from './lvm.ts';
 import { handle, nextEvent } from './hardware.ts';
 import type { HandsAction } from './hardware.ts';
+import { changeQueues, controls, databaseRestarted, settleCluster } from './cluster.ts';
+import type { QueueAction } from './cluster.ts';
 import { DATABASE, databaseStarted, databaseStopped } from './database.ts';
 import { RESERVED, TIME_SERVICE, loadFiles, runningNova, setting } from './deployed.ts';
 import { switchAgentStarted, unplugCard } from './switches.ts';
@@ -21,6 +23,7 @@ import type { CloudState, Helper, Host, LogLine, Server } from './types.ts';
 export type HostAction =
   | LvmAction
   | HandsAction
+  | QueueAction
   /** On no host in particular: the calendar goes to its next event. */
   | 'calendar-next'
   | 'unit-start'
@@ -33,10 +36,13 @@ export type HostAction =
   | 'card-unplug'
   | 'power-on'
   | 'power-off'
-  | 'reboot';
+  | 'reboot'
+  /** By the BMC: the system has no time to stop anything. */
+  | 'power-cut'
+  | 'power-reset';
 
 /** The fault a lab puts on a host. */
-export type HostFault = 'agent-stopped' | 'agent-cut-off' | 'agent-restarted' | 'no-power' | 'metadata-stopped' | 'switch-stopped' | 'network-agent-stopped' | 'rebooted' | 'file-changed';
+export type HostFault = 'agent-stopped' | 'agent-cut-off' | 'agent-restarted' | 'no-power' | 'metadata-stopped' | 'switch-stopped' | 'network-agent-stopped' | 'rebooted' | 'file-changed' | 'turned-off-and-on';
 
 /** The agent of a host that a lab can break, and where it writes. */
 const AGENTS = {
@@ -109,7 +115,8 @@ export const isUp = (host: Host, now: number) => host.power === 'on' && host.boo
 export const agentRuns = ({ agent }: Host, now: number) => agent.started_at !== null && agent.started_at <= now;
 
 /** From when the agent takes orders; `null` as long as it cannot. */
-export function readyAt({ agent }: Host): number | null {
+export function readyAt({ agent, silent_since }: Host): number | null {
+  if (silent_since !== undefined) return null;
   return agent.started_at !== null && agent.connected ? agent.started_at + AGENT_START : null;
 }
 
@@ -132,7 +139,7 @@ const PLUG_TIMEOUT = 300 * SECOND;
 /** The last report of the Open vSwitch agent. It says nothing while there is no switch to look after. */
 export function ovsReport(host: Host, now: number): number {
   const silent = [OVS_AGENT, OVS_SWITCH].map((name) => host.helpers[name]).filter((h) => h && !helperRuns(h, now));
-  return Math.min(now, ...silent.map((h) => h!.stopped_at ?? now));
+  return Math.min(now, host.silent_since ?? now, ...silent.map((h) => h!.stopped_at ?? now));
 }
 
 /** Neutron accepts to plug a VM on this host. */
@@ -177,8 +184,9 @@ export function dueAt(state: CloudState, server: Server): number {
   if (!task) return Infinity;
   const host = state.hosts.find((h) => h.name === (task.host ?? server.host));
   if (task.step === 'schedule') {
-    const control = state.hosts.find((h) => h.role === 'control');
-    return control ? Math.max(task.next_at, readyAt(control) ?? Infinity) : task.next_at;
+    // One scheduler is enough.
+    const ready = controls(state).map((h) => readyAt(h) ?? Infinity);
+    return ready.length ? Math.max(task.next_at, Math.min(...ready)) : task.next_at;
   }
   if (!host) return task.next_at;
   // Nova asks libvirt, and waits for the Open vSwitch agent to plug a VM that starts.
@@ -357,7 +365,14 @@ export function prepareHost(state: CloudState, host: Host, now: number, fault?: 
     case 'rebooted':
       cutPower(state, host, since);
       return powerOn(state, host, since);
+    case 'turned-off-and-on': {
+      // One after the other, in the evening. All of them again in the morning.
+      const evening = now - 11 * 60 * MINUTE + state.hosts.indexOf(host) * 2 * MINUTE;
+      cutPower(state, host, evening);
+      return powerOn(state, host, since);
+    }
     case 'no-power':
+      host.crashed = true;
       cutPower(state, host, since);
       host.power = 'broken';
   }
@@ -449,12 +464,19 @@ function operateHelper(host: Host, name: string, action: HostAction, now: number
 
 /** `container`: which one, when it is not the main agent of the host. */
 export function operate(cloud: Cloud, name: string, action: HostAction, container?: string): void {
+  act(cloud, name, action, container);
+  // What the other control hosts make of it.
+  settleCluster(cloud);
+}
+
+function act(cloud: Cloud, name: string, action: HostAction, container?: string): void {
   cloud.settle();
   const now = cloud.now();
   const { state } = cloud;
   if (action === 'calendar-next') return nextEvent(cloud);
   const host = state.hosts.find((h) => h.name === name)!;
   if (/^(hands|events|key)-/.test(action)) return handle(cloud, host, action as HandsAction, container);
+  if (action === 'queues-forget' || action === 'queues-grow' || action === 'queues-shrink') return changeQueues(state, action, container!);
   if (action === 'lvm-pv' || action === 'lvm-vg') return changeDisk(state.deployment!, name, action, container!, now);
   if (container === TIME_SERVICE) {
     state.deployment!.hosts[name]!.clock = action === 'unit-stop' ? 'stopped' : 'running';
@@ -477,7 +499,10 @@ export function operate(cloud: Cloud, name: string, action: HostAction, containe
   if (container && container !== agentOf(host).container) {
     if (container === OVS_SWITCH && action !== 'unit-start' && helperRuns(host.helpers[container]!, now)) cutNetwork(state, host);
     if (action !== 'unit-stop') loadFiles(state, host, container);
-    if (action !== 'unit-stop' && container === DATABASE) databaseStarted(state.deployment!, kept!, now);
+    if (action !== 'unit-stop' && container === DATABASE) {
+      databaseStarted(state.deployment!, kept!, now);
+      databaseRestarted(state, name, false, now);
+    }
     // The others are there or not: their work is not simulated.
     if (host.helpers[container]) operateHelper(host, container, action, now);
     if (action !== 'unit-stop' && container === OVS_AGENT) switchAgentStarted(state, host, now);
@@ -518,12 +543,19 @@ export function operate(cloud: Cloud, name: string, action: HostAction, containe
     case 'container-restart':
       stopAgent(host, now);
       return startAgent(state, host, now);
+    case 'power-cut':
     case 'power-off':
+      if (host.power === 'on') host.crashed = action === 'power-cut';
       if (host.power === 'on') cutPower(state, host, now);
       return;
+    case 'power-reset':
     case 'reboot':
     case 'power-on':
-      if (action === 'reboot' && host.power === 'on') cutPower(state, host, now);
+      if (action !== 'power-on' && host.power === 'on') {
+        host.crashed = action === 'power-reset';
+        cutPower(state, host, now);
+        settleCluster(cloud);
+      }
       if (host.power !== 'off') return;
       return powerOn(state, host, now);
   }
@@ -532,11 +564,17 @@ export function operate(cloud: Cloud, name: string, action: HostAction, containe
 export function powerOn(state: CloudState, host: Host, now: number): void {
   host.power = 'on';
   host.booted_at = now + BOOT;
+  delete host.crashed;
   host.off_since ??= now;
   // A new system, where Kolla-Ansible has not come back yet.
   if (state.deployment?.in_service && !(agentOf(host).container in state.deployment.hosts[host.name]!.containers)) return;
   host.agent.unit_active = true;
-  for (const name of Object.keys(state.deployment?.hosts[host.name]?.containers ?? {})) loadFiles(state, host, name);
+  for (const [name, kept] of Object.entries(state.deployment?.hosts[host.name]?.containers ?? {})) {
+    loadFiles(state, host, name);
+    // The units of all the containers are enabled: what someone stopped starts again with the server.
+    if (host.role === 'control' && state.cluster && !kept.failing_since) delete kept.stopped_at;
+    if (kept.waiting) for (const field of ['waiting', 'failing_since', 'stopped_at'] as const) delete kept[field];
+  }
   for (const [name, helper] of Object.entries(host.helpers)) {
     Object.assign(helper, { started_at: host.booted_at, restarted: true });
     systemd(helper, host.booted_at, `Started ${describe(unitOf(name))}.`);
