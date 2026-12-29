@@ -5,13 +5,13 @@ Monday, 9 o'clock. The shop works, the database too. But since this weekend, nob
 ```diagram
 alt: "A new VM needs four things in a row: Nova accepts it, a compute server prepares it, Ceph accepts the user and its key, and Ceph writes the disk."
 rows:
-  - - { box: Nova, note: "chooses a server", kind: service }
-    - { arrow: "" }
-    - { box: "`nova-compute`", note: "asks for a disk", kind: server }
-    - { arrow: "" }
-    - { box: The door of Ceph, note: "who are you, and what may you do?", kind: person }
-    - { arrow: "" }
-    - { box: The pool, note: "are there enough copies?", kind: network }
+  - { box: Nova, note: "chooses a server", kind: service }
+  - { arrow: "" }
+  - { box: "`nova-compute`", note: "asks for a disk", kind: server }
+  - { arrow: "" }
+  - { box: The door of Ceph, note: "who are you, and what may you do?", kind: person }
+  - { arrow: "" }
+  - { box: The pool, note: "are there enough copies?", kind: network }
 ```
 
 One link is broken. The lab chooses one fault among three, and does not tell you which.
