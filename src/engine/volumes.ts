@@ -78,6 +78,10 @@ function applyStep(state: CloudState, volume: Volume, at: number): void {
     case 'delete':
       state.volumes = state.volumes.filter((v) => v !== volume);
       return;
+    case 'extend':
+      volume.size = task.new_size!;
+      volume.status = state.attachments.some((a) => a.volume_id === volume.id) ? 'in-use' : 'available';
+      return end('Success');
     case 'attach': {
       const record = state.attachments.find((a) => a.id === task.attachment_id);
       if (!server || !record) return end('Error');
@@ -400,6 +404,7 @@ export function volume(cloud: Cloud, req: ApiRequest): ApiResponse {
       if (!caller.admin) throw policy('volume_extension:volume_admin_actions:reset_status');
       return resetStatus(state, found, req.body['os-reset_status'], req);
     }
+    if (sub === 'action' && req.method === 'POST' && req.body?.['os-extend']) return extend(cloud, caller, found, Number(req.body['os-extend'].new_size), req, version);
     throw notSimulated(req);
   }
   if (kind === 'attachments' && version >= 27) {
@@ -519,6 +524,31 @@ function createVolume(cloud: Cloud, caller: Caller, req: ApiRequest, version: nu
   };
   state.volumes.push(made);
   return json(202, { volume: volumeView(state, caller, made, version) });
+}
+
+/** `VolumeActionsController._extend`, then `volume.api.API._extend`. Before the version 3.42, only a volume that nobody uses can grow. */
+function extend(cloud: Cloud, caller: Caller, volume: Volume, size: number, req: ApiRequest, version: number): ApiResponse {
+  const { state } = cloud;
+  if (!storageReady(cloud)) throw notSimulated(req);
+  if (size <= volume.size) {
+    throw bad(`Invalid input received: New size for extend must be greater than current size. (current: ${volume.size}, extended: ${size}).`);
+  }
+  const expected = version >= 42 && volume.status === 'in-use' ? 'in-use' : 'available';
+  if (volume.status !== expected) {
+    throw refused(`Volume ${volume.id} status must be '{'status': '${expected}'}' to extend, currently ${volume.status}.`);
+  }
+  const used = state.volumes.filter((v) => v.project_id === caller.project.id).reduce((sum, v) => sum + v.size, 0);
+  if (used + size - volume.size > QUOTA.gigabytes) {
+    throw new ApiError(
+      413,
+      'overLimit',
+      'VolumeSizeExceedsAvailableQuota: Requested volume or snapshot exceeds allowed gigabytes quota. ' +
+        `Requested ${size - volume.size}G, quota is ${QUOTA.gigabytes}G and ${used}G has been consumed.`,
+    );
+  }
+  volume.status = 'extending';
+  volume.task = { name: 'extend', step: 'storage', next_at: cloud.now() + PACE.create, new_size: size };
+  return json(202, null);
 }
 
 /** Changes the records of Cinder, and nothing else. Work in progress goes on. */

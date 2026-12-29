@@ -1,0 +1,121 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 52
+title: Open a bookshop, alone
+summary: From an empty corner of the cloud to a website with its own network, its database and its disk. This time, nobody gives you the commands.
+level: intermediate
+minutes: 40
+releases: ["2026.1"]
+cloud: small-cloud
+changes:
+  title: The shop's cloud
+  storage_hosts:
+    - { name: storage-1 }
+  keypairs:
+    - { name: team, public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f team" }
+  security_groups:
+    - name: shop
+      description: The shop
+      rules:
+        - { protocol: icmp }
+  servers:
+    - { name: shop, image: ubuntu-24.04, flavor: m1.small, network: private, address: 10.0.0.11, host: compute-1, status: ACTIVE, security_groups: [shop] }
+  floating_ips:
+    - { address: 203.0.113.50, network: public, server: shop }
+
+objectives:
+  - id: network
+    text: "A network `books-net` gives addresses, and `books-router` joins it to `public`."
+    check:
+      - { resource: network, name: books-net, where: { dhcp: true, external: false } }
+      - { resource: router, name: books-router, where: { external: public, networks: books-net } }
+    hints:
+      - "It is the work of [Create a private network and its router](../private-network/): a network, a subnet, a router, its gateway, its plug."
+      - "Any range that nobody uses is fine, such as `192.168.30.0/24`. `openstack subnet create --network books-net --subnet-range 192.168.30.0/24 books-subnet`."
+
+  - id: web
+    text: "`books-web` runs on `books-net`, with the key pair `team`."
+    check: { resource: server, name: books-web, where: { status: ACTIVE, networks: books-net, key: team } }
+    hints:
+      - "Any image and flavor that go together. Name the network, since the project has two."
+
+  - id: db
+    text: "`books-db` runs on `books-net`, and has no floating IP."
+    check: { resource: server, name: books-db, where: { status: ACTIVE, networks: books-net, has_floating_ip: false } }
+    hints:
+      - "The same command, with another name. Nobody outside needs to reach a database."
+
+  - id: disk
+    text: "A volume `books-data`, of 10 GB or more, is attached to `books-db`."
+    check: { resource: volume, name: books-data, where: { status: in-use, server: books-db }, at_least: { size: 10 } }
+    hints:
+      - "See [Give a VM a disk of its own](../own-disk/)."
+
+  - id: open
+    text: "`books-web` answers to `ssh` from your computer. It lets anyone in on the port 80, and only you on the port 22."
+    check: { resource: server, name: books-web, where: { reachable: tcp/22, lets_in_world: tcp/80 }, not: { lets_in_world: tcp/22 } }
+    hints:
+      - "It needs a floating IP of `public`, and a group with two rules. See [A door for each role](../door-for-each/)."
+      - "`ssh` still does not answer? Follow the packet: the address, the VM, the group. And `books-router` must have its gateway."
+
+  - id: closed
+    text: "`books-db` lets in `books-web` on the port 3306, and nobody from outside."
+    check: { resource: server, name: books-db, where: { lets_in_vm: books-web tcp/3306 }, not: { lets_in_world: tcp/3306 } }
+    hints:
+      - "A group for the database, with one rule that names the group of the website: `--remote-group`."
+
+  - id: shop
+    text: "`shop` never stops, and it still answers."
+    keep: true
+    check: { resource: server, name: shop, where: { interrupted: false, reachable: icmp } }
+    hints: []
+
+solution:
+  - openstack network create books-net
+  - openstack subnet create --network books-net --subnet-range 192.168.30.0/24 --dns-nameserver 192.0.2.53 books-subnet
+  - openstack router create books-router
+  - openstack router set --external-gateway public books-router
+  - openstack router add subnet books-router books-subnet
+  - openstack security group create books-web
+  - openstack security group rule create --protocol tcp --dst-port 80 books-web
+  - openstack security group rule create --protocol tcp --dst-port 22 --remote-ip 198.51.100.10/32 books-web
+  - openstack security group create books-db
+  - openstack security group rule create --protocol tcp --dst-port 3306 --remote-group books-web books-db
+  - openstack server create --image ubuntu-24.04 --flavor m1.small --network books-net --key-name team --security-group books-web books-web
+  - openstack server create --image ubuntu-24.04 --flavor m1.small --network books-net --key-name team --security-group books-db books-db
+  - openstack volume create --size 10 books-data
+  - sleep 15
+  - openstack server add volume books-db books-data
+  - openstack floating ip create public --port $(openstack port list --server books-web -f value -c ID)
+  - sleep 5
+  - openstack server list
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: all on the network of the shop
+    commands:
+      - openstack server create --image ubuntu-24.04 --flavor m1.small --network private --key-name team books-web
+      - openstack server create --image ubuntu-24.04 --flavor m1.small --network private --key-name team books-db
+      - openstack volume create --size 10 books-data
+      - sleep 15
+      - openstack server add volume books-db books-data
+      - sleep 5
+    open: [network, web, db, open]
+  - name: the router has no gateway, and one group is for both
+    commands:
+      - openstack network create books-net
+      - openstack subnet create --network books-net --subnet-range 192.168.30.0/24 books-subnet
+      - openstack router create books-router
+      - openstack router add subnet books-router books-subnet
+      - openstack security group create books
+      - openstack security group rule create --protocol tcp books
+      - openstack server create --image ubuntu-24.04 --flavor m1.small --network books-net --key-name team --security-group books books-web
+      - openstack server create --image ubuntu-24.04 --flavor m1.small --network books-net --key-name team --security-group books books-db
+      - sleep 15
+      - openstack floating ip create public --port $(openstack port list --server books-web -f value -c ID) || true
+    open: [network, disk, open, closed]
+
+learn_more:
+  - { title: "Launch instances", url: "https://docs.openstack.org/nova/2026.1/user/launch-instances.html" }
+  - { title: "Networks, subnets and routers", url: "https://docs.openstack.org/neutron/2026.1/admin/intro-os-networking.html" }

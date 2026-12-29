@@ -17,8 +17,14 @@ The labs follow two paths, and a [playground](labs/playground/) has the same clo
 | 2. [Create your first VM](labs/first-vm/) | A key pair, a VM, and what the cloud did for you |
 | 3. [Create a private network and its router](labs/private-network/) | A network, its addresses and its way out |
 | 4. [Reach a VM from outside](labs/floating-ip/) | A floating IP and the security group rules that go with it |
-| 5. [A VM that nobody can reach](labs/unreachable-vm/) | Follow the packet; the page hides one of three faults |
-| 6. [No valid host was found](labs/no-valid-host/) | As the administrator; one of three faults again |
+| 5. [Give a VM a disk of its own](labs/own-disk/) | Volumes: plug one, make one bigger, and move it to another VM |
+| 6. [A door for each role](labs/door-for-each/) | Two security groups instead of one that lets everyone in |
+| 7. [The project is full](labs/over-quota/) | `Quota exceeded`: read the numbers, and find what nobody uses |
+| 8. [Leave nothing behind](labs/tidy-up/) | Remove an application in an order that the cloud accepts |
+| 9. [The cloud refuses your VM](labs/refused-vm/) | One command, four mistakes, and the messages as only help |
+| 10. [A VM that nobody can reach](labs/unreachable-vm/) | Follow the packet; the page hides one of three faults |
+| 11. [No valid host was found](labs/no-valid-host/) | As the administrator; one of three faults again |
+| 12. [Open a bookshop, alone](labs/first-app/) | A network, two VMs, a volume and three doors, without the commands |
 
 **[Deploy and run OpenStack](paths/kolla-ansible.yaml)**, for those who look after the servers. It uses Kolla-Ansible:
 

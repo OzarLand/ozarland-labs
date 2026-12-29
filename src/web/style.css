@@ -138,7 +138,7 @@ pre { margin: 0.8em 0; }
 .d-row > .d-box, .d-fan > .d-arrow { flex: 1 1 0; }
 .d-arrow { position: relative; display: grid; grid-template-columns: 1fr 1.2rem 1fr; align-items: center; min-height: 2.2rem; padding: 0.15rem 0; }
 .d-line { grid-column: 2; justify-self: center; align-self: stretch; position: relative; width: 2px; min-height: 1.9rem; background: var(--muted); }
-.d-label { grid-column: 3; padding-left: 0.3rem; color: var(--muted); font-size: 0.95em; }
+.d-label { grid-column: 3; padding-left: 0.3rem; text-align: left; color: var(--muted); font-size: 0.95em; }
 .d-line::before, .d-line::after { position: absolute; left: 50%; width: 0.5rem; height: 0.5rem; border: solid var(--muted); border-width: 0 2px 2px 0; }
 .d-line::after { bottom: 1px; transform: translateX(-50%) rotate(45deg); }
 .d-line::before { top: 1px; transform: translateX(-50%) rotate(-135deg); }
@@ -148,7 +148,7 @@ pre { margin: 0.8em 0; }
 /* Arrows side by side: each one has its words above it. */
 .d-fan > .d-arrow { display: flex; flex-direction: column-reverse; align-items: center; gap: 0.2rem; }
 .d-fan > .d-arrow > .d-line { flex: 1 0 1.6rem; align-self: center; }
-.d-fan > .d-arrow > .d-label { padding: 0; }
+.d-fan > .d-arrow > .d-label { padding: 0; text-align: center; }
 /* With room, a chain goes from left to right. */
 @container (min-width: 25rem) {
   .d-chain { align-items: center; gap: 0.3rem; }

@@ -247,7 +247,7 @@ export interface Volume {
   description: string | null;
   /** In GiB. */
   size: number;
-  status: 'creating' | 'available' | 'reserved' | 'in-use' | 'detaching' | 'deleting' | 'error';
+  status: 'creating' | 'available' | 'reserved' | 'in-use' | 'detaching' | 'deleting' | 'extending' | 'error';
   metadata: Record<string, string>;
   project_id: string;
   user_id: string;
@@ -258,7 +258,9 @@ export interface Volume {
 
 /** `host`: the agent of the compute host must act. `storage`: `cinder-volume` must, before `deadline` when there is one. */
 export interface VolumeTask {
-  name: 'create' | 'delete' | 'attach' | 'detach';
+  name: 'create' | 'delete' | 'attach' | 'detach' | 'extend';
+  /** For `extend`, in GiB. */
+  new_size?: number;
   step: 'host' | 'storage';
   next_at: number;
   deadline?: number;

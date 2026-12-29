@@ -1,0 +1,108 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 49
+title: The project is full
+summary: The cloud refuses a new VM because your project has reached its limit. Read the message, find what nobody uses, and make room.
+level: beginner
+minutes: 15
+releases: ["2026.1"]
+cloud: small-cloud
+changes:
+  title: The shop's cloud
+  quota: { instances: 10, cores: 8, ram: 16384, key_pairs: 100, networks: 100, subnets: 100, routers: 10, floating_ips: 50, security_groups: 10, security_group_rules: 100, ports: 500 }
+  servers:
+    - { name: shop, image: ubuntu-24.04, flavor: m1.medium, network: private, address: 10.0.0.11, host: compute-1, status: ACTIVE }
+    - { name: archive, image: ubuntu-24.04, flavor: m1.medium, network: private, address: 10.0.0.12, host: compute-1, status: SHUTOFF }
+    - { name: old-report, image: ubuntu-24.04, flavor: m1.medium, network: private, address: 10.0.0.13, host: compute-2, status: SHUTOFF }
+    - { name: test-1, image: ubuntu-24.04, flavor: m1.small, network: private, address: 10.0.0.14, host: compute-2, status: ACTIVE }
+    - { name: test-2, image: ubuntu-24.04, flavor: m1.small, network: private, address: 10.0.0.15, host: compute-2, status: ACTIVE }
+
+objectives:
+  - id: missing
+    text: "How many cores must you free before `report` can start?"
+    question:
+      choices:
+        - text: "4"
+          correct: true
+          why: "`Requested 4` and `already used 8 of 8`: nothing is free, and the new VM needs 4. The memory says the same: 8192 MB are missing."
+        - text: "8"
+          why: "8 is what you use now, and also your limit. How many does the new VM ask for?"
+        - text: "12"
+          why: "This is what you would use if the cloud said yes: 8 and 4. You need the part above the limit."
+      shown_by: "openstack server create --image ubuntu-24.04 --flavor m1.large --network private report 2>&1 || true"
+      shows: "Requested 4, 8192, but already used 8, 16384 of 8, 16384"
+    hints:
+      - "Type the command that creates `report`, and read the end of the message. The numbers come in the order of the names: `cores, ram`."
+
+  - id: stopped
+    text: "`archive` and `old-report` are stopped. Do they count in the quota?"
+    question:
+      choices:
+        - text: "Yes, like the others"
+          correct: true
+          why: "Two VMs that run have 1 core each, and `shop` has 2: that makes 4. The quota says 8, so the two stopped VMs count for the other 4. Their place stays reserved, so that they can start again."
+        - text: "No, only the VMs that run count"
+          why: "Then you would use 4 cores. What does `openstack quota show --usage` say?"
+        - text: "Only their memory counts"
+          why: "Compare the line `cores` of `openstack quota show --usage` with the VMs that run."
+      shown_by: openstack quota show --usage
+      shows: "| cores | 8 | 8 |"
+    hints:
+      - "`openstack quota show --usage` gives what you use. `openstack server list` gives the flavors, and `openstack flavor list` their cores, in the column `VCPUs`."
+
+  - id: report
+    text: "`report` runs, with the flavor `m1.large`."
+    check: { resource: server, name: report, where: { status: ACTIVE, flavor: m1.large } }
+    hints:
+      - "To stop a VM frees nothing. Only `openstack server delete` gives its cores back."
+      - "Read again what each owner says. Three VMs can go: `openstack server delete old-report test-1 test-2`."
+      - "Then the same command as before: `openstack server create --image ubuntu-24.04 --flavor m1.large --network private report`."
+
+  - id: archive
+    text: "`archive` is still there."
+    keep: true
+    check: { resource: server, name: archive, where: { status: SHUTOFF } }
+    hints: []
+
+  - id: shop
+    text: "`shop` never stops."
+    keep: true
+    check: { resource: server, name: shop, where: { status: ACTIVE, interrupted: false } }
+    hints: []
+
+solution:
+  - openstack server list
+  - openstack server create --image ubuntu-24.04 --flavor m1.large --network private report || echo "refused"
+  - openstack quota show --usage
+  - openstack server delete old-report test-1 test-2
+  - sleep 5
+  - openstack server create --image ubuntu-24.04 --flavor m1.large --network private report
+  - sleep 10
+  - openstack server list
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: the tests are stopped, and not deleted
+    commands:
+      - openstack server stop test-1 test-2
+      - sleep 10
+      - openstack server create --image ubuntu-24.04 --flavor m1.large --network private report || true
+    open: [missing, stopped, report]
+  - name: everything that is stopped goes
+    commands:
+      - openstack server delete archive old-report
+      - sleep 5
+      - openstack server create --image ubuntu-24.04 --flavor m1.large --network private report
+      - sleep 10
+    open: [missing, stopped, archive]
+  - name: a smaller report
+    commands:
+      - openstack server delete test-1
+      - sleep 5
+      - openstack server create --image ubuntu-24.04 --flavor m1.small --network private report
+      - sleep 10
+    open: [missing, stopped, report]
+
+learn_more:
+  - { title: "Quotas, for the users of a cloud", url: "https://docs.openstack.org/nova/2026.1/user/quotas.html" }

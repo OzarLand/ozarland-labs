@@ -162,6 +162,15 @@ function arrive(state: CloudState, target: Port, protocol: Protocol, port: numbe
   return received(protocol, port, LISTENING);
 }
 
+/** Doors that the labs talk about: `ssh`, two for a website, and one for a database. */
+const DOORS: [string, Protocol, number?][] = [['icmp', 'icmp'], ['tcp/22', 'tcp', 22], ['tcp/80', 'tcp', 80], ['tcp/443', 'tcp', 443], ['tcp/3306', 'tcp', 3306]];
+
+/** What the security groups of a port let in from an address, or from another VM. */
+export const doors = (state: CloudState, own: Port, from: string | Port): string[] => {
+  const peer = typeof from === 'string' ? { address: from } : { address: from.fixed_ips[0]?.ip_address ?? '', port: from };
+  return DOORS.filter(([, protocol, port]) => allows(state, own, 'ingress', protocol, port, peer)).map(([name]) => name);
+};
+
 /** One rule that agrees is enough. */
 function allows(
   state: CloudState,
