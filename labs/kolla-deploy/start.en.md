@@ -15,10 +15,17 @@ kolla-ansible deploy -i multinode > deploy.txt
 **It takes about a minute here**, and nothing shows while it works. On real servers it is much longer. For each
 service, Ansible does the same four things:
 
-1. It writes the settings of the service on the servers, in `/etc/kolla`.
-2. It makes its database and its password.
-3. It starts its containers.
-4. It tells **Keystone**, the service of the accounts, that the new one exists.
+```diagram
+alt: "For one service, four steps: its settings go to the servers, its database is made, its containers start, and Keystone learns that it exists."
+rows:
+  - { box: Its settings, note: "files in `/etc/kolla`, on the servers", kind: file }
+  - { arrow: "" }
+  - { box: Its database, note: and its password, kind: network }
+  - { arrow: "" }
+  - { box: Its containers, note: "started from the images", kind: service }
+  - { arrow: "" }
+  - { box: Its name in Keystone, note: "the service of the accounts, where the others look for it", kind: person }
+```
 
 Then read the end, and see in which order the services came:
 

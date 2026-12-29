@@ -16,7 +16,7 @@ import { healthOf } from '../engine/health.ts';
 import { interfacesOf } from '../engine/network.ts';
 import { countsRight } from '../engine/placement.ts';
 import { servesNewPorts } from '../engine/dhcp.ts';
-import { downloads, reach } from '../engine/path.ts';
+import { HOME_ADDRESS, doors, downloads, reach } from '../engine/path.ts';
 
 export interface CloudView {
   keypair: { name: string }[];
@@ -35,6 +35,10 @@ export interface CloudView {
     has_floating_ip: boolean;
     /** What answers from the learner's computer, through a floating IP: `icmp`, `tcp/22`. */
     reachable: string[];
+    /** What its security groups let in: from anyone, from the learner's computer, from another VM of the project (`shop tcp/22`). */
+    lets_in_world: string[];
+    lets_in_home: string[];
+    lets_in_vm: string[];
     /** It fetches a file from the Internet, by the name of the machine that holds it. */
     downloads: boolean;
     security_groups: string[];
@@ -54,6 +58,8 @@ export interface CloudView {
   volume: { name: string; status: string; size: number; server: string; in_vm: string }[];
   floating_ip: { name: string; network: string; server: string }[];
   security_group: { name: string }[];
+  /** What the project holds, by names in one line: the check of a lab where something must go away. */
+  project: { name: string; servers: string; volumes: string; floating_ips: string; networks: string; routers: string; security_groups: string }[];
   /** Compute hosts, which only the administrator sees. `counted_right`: Placement counts there the VMs that are there. `restarted`: containers, besides the main one. */
   host: {
     name: string;
@@ -156,6 +162,11 @@ function backedUpFirst(state: CloudState, host: string): boolean {
   return Number.isFinite(first) && changes.every((at) => at >= first);
 }
 
+/** An address of the Internet that no lab gives. */
+const STRANGER = '192.0.2.200';
+
+const names = (items: { name: string }[]) => items.map((i) => i.name).sort().join(' ');
+
 export type Resource = keyof CloudView;
 
 /** `files`: those of the learner's computer, which count when it is the deploy host. */
@@ -189,6 +200,14 @@ export function viewOf(state: CloudState, files: Files = {}, now = Date.now() + 
             ...(answers((ip) => reach(state, ip, 'icmp', undefined, now)) ? ['icmp'] : []),
             ...(answers((ip) => reach(state, ip, 'tcp', 22, now)) ? ['tcp/22'] : []),
           ],
+          lets_in_world: ports.flatMap((p) => doors(state, p, STRANGER)),
+          lets_in_home: ports.flatMap((p) => doors(state, p, HOME_ADDRESS)),
+          lets_in_vm: ports.flatMap((p) =>
+            own(state.ports).flatMap((other) => {
+              const neighbour = state.servers.find((v) => v.id === other.device_id && v.id !== s.id);
+              return neighbour ? doors(state, p, other).map((door) => `${neighbour.name} ${door}`) : [];
+            }),
+          ),
           downloads: downloads(state, s, now),
           security_groups: s.security_groups,
           fault: s.fault?.message ?? '',
@@ -240,6 +259,17 @@ export function viewOf(state: CloudState, files: Files = {}, now = Date.now() + 
       };
     }),
     security_group: own(state.security_groups).map((g) => ({ name: g.name })),
+    project: [
+      {
+        name: state.projects[0]!.name,
+        servers: names(own(state.servers)),
+        volumes: names(own(state.volumes)),
+        floating_ips: own(state.floating_ips).map((f) => f.address).sort().join(' '),
+        networks: names(own(state.networks)),
+        routers: names(own(state.routers)),
+        security_groups: names(own(state.security_groups)),
+      },
+    ],
     deploy: state.deployment ? [deployView(state, files)] : [],
     host: state.hosts.map((h) => ({
       name: h.name,

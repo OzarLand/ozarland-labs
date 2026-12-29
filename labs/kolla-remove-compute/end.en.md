@@ -1,5 +1,15 @@
 **`compute-2` can leave, and the shop never lost its database.** Each step made the next one safe:
 
+```diagram
+alt: "The order: empty the server, stop its containers, then take it out of the inventory and of the lists."
+rows:
+  - - { box: Empty it, note: "disable, then move the VMs", kind: vm }
+    - { arrow: "" }
+    - { box: Stop it, note: "`stop --limit`", kind: service }
+    - { arrow: "" }
+    - { box: Forget it, note: "the inventory, the lists", kind: file }
+```
+
 | If you skip or swap | What happens |
 | --- | --- |
 | The disabling | A new VM can arrive while you empty the server |

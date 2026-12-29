@@ -1,0 +1,94 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 48
+title: A door for each role
+summary: One security group lets everyone in everywhere. Replace it by two, one for the website and one for its database, and cut nobody.
+level: beginner
+minutes: 20
+releases: ["2026.1"]
+cloud: small-cloud
+changes:
+  title: The shop's cloud
+  security_groups:
+    - name: everything
+      description: Made in a hurry
+      rules:
+        - { protocol: icmp }
+        - { protocol: tcp, ports: [1, 65535] }
+  servers:
+    - { name: web, image: ubuntu-24.04, flavor: m1.small, network: private, address: 10.0.0.11, host: compute-1, status: ACTIVE, security_groups: [everything] }
+    - { name: db, image: ubuntu-24.04, flavor: m1.small, network: private, address: 10.0.0.12, host: compute-2, status: ACTIVE, security_groups: [everything] }
+    - { name: test, image: ubuntu-24.04, flavor: m1.small, network: private, address: 10.0.0.13, host: compute-2, status: ACTIVE, security_groups: [everything] }
+  floating_ips:
+    - { address: 203.0.113.50, network: public, server: web }
+
+objectives:
+  - id: web
+    text: "`web` lets anyone in on the port 80, and only your computer (`198.51.100.10`) on the port 22."
+    check: { resource: server, name: web, where: { lets_in_world: tcp/80, lets_in_home: tcp/22 }, not: { lets_in_world: tcp/22 } }
+    hints:
+      - "Make a group for this role: `openstack security group create web`. Then two rules. The first: `openstack security group rule create --protocol tcp --dst-port 80 web`."
+      - "The second one has a `--remote-ip`: `openstack security group rule create --protocol tcp --dst-port 22 --remote-ip 198.51.100.10/32 web`."
+      - "A group does nothing until a VM has it: `openstack server add security group web web`. The first `web` is the VM, the second one is the group."
+      - "The groups of a VM add up. As long as `web` keeps `everything`, everyone still enters: `openstack server remove security group web everything`."
+
+  - id: db
+    text: "`db` no longer lets in the outside, nor `test`."
+    check: { resource: server, name: db, not: { lets_in_world: tcp/3306, lets_in_vm: test tcp/3306 } }
+    hints:
+      - "`db` needs its own group too: `openstack security group create db`."
+      - "Its only rule names a group, and not an address: `openstack security group rule create --protocol tcp --dst-port 3306 --remote-group web db`. Whoever has the group `web` may enter."
+      - "Give it to `db`, then take `everything` away, in this order."
+
+  - id: link
+    text: "`web` can still speak to `db` on the port 3306, the one of the database."
+    keep: true
+    check: { resource: server, name: db, where: { lets_in_vm: web tcp/3306 } }
+    hints:
+      - "`--remote-group web` lets in the VMs that have the group `web`. Does the VM `web` have it? `openstack server show web -c security_groups`."
+
+solution:
+  - openstack security group rule list everything
+  - openstack security group create web
+  - openstack security group rule create --protocol tcp --dst-port 80 web
+  - openstack security group rule create --protocol tcp --dst-port 22 --remote-ip 198.51.100.10/32 web
+  - openstack security group create db
+  - openstack security group rule create --protocol tcp --dst-port 3306 --remote-group web db
+  - openstack server add security group web web
+  - openstack server add security group db db
+  - openstack server remove security group web everything
+  - openstack server remove security group db everything
+  - ssh -o ConnectTimeout=5 ubuntu@203.0.113.50 || true
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: the new groups are added and the old one stays
+    commands:
+      - openstack security group create web
+      - openstack security group rule create --protocol tcp --dst-port 80 web
+      - openstack security group rule create --protocol tcp --dst-port 22 --remote-ip 198.51.100.10/32 web
+      - openstack server add security group web web
+      - openstack security group create db
+      - openstack security group rule create --protocol tcp --dst-port 3306 --remote-group web db
+      - openstack server add security group db db
+    open: [web, db]
+  - name: the database opens to the whole network
+    commands:
+      - openstack security group create db
+      - openstack security group rule create --protocol tcp --dst-port 3306 --remote-ip 10.0.0.0/24 db
+      - openstack server add security group db db
+      - openstack server remove security group db everything
+    open: [web, db]
+  - name: the database only knows a group that nobody has
+    commands:
+      - openstack security group create web
+      - openstack security group create db
+      - openstack security group rule create --protocol tcp --dst-port 3306 --remote-group web db
+      - openstack server add security group db db
+      - openstack server remove security group db everything
+    open: [web, link]
+
+learn_more:
+  - { title: "Security group rules that are not applied", url: "https://academy.ozarland.com/runbooks/networking/security-group-rules-not-applied/" }
+  - { title: "Manage the security groups of a VM", url: "https://docs.openstack.org/nova/2026.1/user/security-groups.html" }

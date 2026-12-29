@@ -154,3 +154,17 @@ it('evacuates a VM with its volume, only when Cinder answers', () => {
   expect(one().mappings[0]!.attachment_id).not.toBe(before);
   expect(data()).toMatchObject({ status: 'in-use', server: 'one', in_vm: 'one' });
 });
+
+it('makes a volume bigger when nobody uses it', () => {
+  start();
+  const extend = (size: number) => call('POST', `/volume/v3/volumes/${volume().id}/action`, { 'os-extend': { new_size: size } });
+  expect(reason(extend(20))).toContain("status must be '{'status': 'available'}' to extend, currently in-use");
+  detach('one');
+  cloud.advance(5);
+  expect(reason(extend(10))).toContain('New size for extend must be greater than current size. (current: 10, extended: 10)');
+  expect(extend(20).status).toBe(202);
+  expect(data()).toMatchObject({ status: 'extending', size: 10 });
+  expect(attach('two').status).toBe(400);
+  cloud.advance(5);
+  expect(data()).toMatchObject({ status: 'available', size: 20 });
+});

@@ -19,6 +19,15 @@ openstack --os-compute-api-version 2.87 hypervisor list --long
 | Nova, on each host | The VMs that are there | `openstack hypervisor list --long` |
 | Placement | The **allocations**: who holds how much, and on which host | `openstack resource provider …` |
 
+```diagram
+alt: "Two books. Each host counts the VMs that it has. Placement counts the allocations. To place a new VM, only the book of Placement is read."
+rows:
+  - { box: "`report`", note: a new VM of 8 GB, kind: vm }
+  - { arrow: "is there room?" }
+  - { box: Placement, note: "the allocations: **this book decides**", kind: file }
+  - { box: The host, note: "counts its VMs, in its own book", kind: server }
+```
+
 To choose a host, Nova asks Placement, and only Placement. For Placement a host is a *resource provider*, and it is named by
 its ID. These two commands give you the IDs, then what is counted on one of them:
 

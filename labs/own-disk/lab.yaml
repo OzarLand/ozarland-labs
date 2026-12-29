@@ -1,0 +1,103 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 47
+title: Give a VM a disk of its own
+summary: The disk of a VM dies with it. Put the photos of the shop on a volume, make another one bigger, and move it to a new VM.
+level: beginner
+minutes: 15
+releases: ["2026.1"]
+cloud: small-cloud
+changes:
+  title: The shop's cloud
+  storage_hosts:
+    - { name: storage-1 }
+  servers:
+    - { name: old-shop, image: ubuntu-24.04, flavor: m1.small, network: private, address: 10.0.0.11, host: compute-1, status: ACTIVE }
+    - { name: shop, image: ubuntu-24.04, flavor: m1.small, network: private, address: 10.0.0.12, host: compute-2, status: ACTIVE }
+  volumes:
+    - { name: orders, size: 5, server: old-shop }
+
+objectives:
+  - id: photos
+    text: "A new volume `photos`, of 5 GB, is attached to `shop`."
+    check: { resource: volume, name: photos, where: { status: in-use, size: 5, server: shop } }
+    hints:
+      - "First make it: `openstack volume create --size 5 photos`. It needs a few seconds: `openstack volume list` must say `available`."
+      - "Then plug it: `openstack server add volume shop photos`."
+
+  - id: refused
+    text: "`orders` is attached to `old-shop`. What does the cloud do if you try to delete `orders` now?"
+    question:
+      choices:
+        - text: "It refuses"
+          correct: true
+          why: "A volume that a VM uses cannot be deleted. The message is long, and the word to find in it is `attached`. You may try it: nothing is lost."
+        - text: "It deletes the volume, and the VM loses its disk"
+          why: "Cinder protects a volume in use. Try the command, and read the answer."
+        - text: "It waits until the VM is stopped, then deletes it"
+          why: "A stopped VM still holds its volumes, and nothing waits here. Try the command."
+      shown_by: "openstack volume delete orders 2>&1 || true"
+      shows: "Volume status must be available or error"
+    hints:
+      - "The safest way to know is to ask: `openstack volume delete orders`. Read the message."
+
+  - id: orders
+    text: "`orders` has 10 GB, and it is attached to `shop`."
+    check: { resource: volume, name: orders, where: { status: in-use, size: 10, server: shop } }
+    hints:
+      - "One VM at a time: unplug it first, with `openstack server remove volume old-shop orders`. Wait until it is `available`."
+      - "Now it can grow: `openstack volume set --size 10 orders`. A few seconds again."
+      - "Then plug it into the new VM: `openstack server add volume shop orders`."
+
+  - id: old
+    text: "`old-shop` is deleted, and the orders are still there."
+    check:
+      - { resource: project, name: island, where: { servers: shop } }
+      - { resource: volume, name: orders, not: { status: deleting } }
+    hints:
+      - "`openstack server delete old-shop`. Then look: `openstack volume list`."
+
+solution:
+  - openstack volume create --size 5 photos
+  - sleep 5
+  - openstack volume list
+  - openstack server add volume shop photos
+  - openstack server remove volume old-shop orders
+  - sleep 5
+  - openstack volume set --size 10 orders
+  - sleep 5
+  - openstack server add volume shop orders
+  - sleep 5
+  - openstack server delete old-shop
+  - sleep 5
+  - openstack volume list
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: the volume grows before it is unplugged
+    commands:
+      - openstack volume create --size 5 photos
+      - sleep 5
+      - openstack server add volume shop photos
+      - openstack volume set --size 10 orders || true
+      - openstack server delete old-shop
+      - sleep 5
+      - openstack server add volume shop orders
+      - sleep 5
+    open: [refused, orders]
+  - name: the new volume is made and never plugged
+    commands:
+      - openstack volume create --size 5 photos
+      - sleep 5
+    open: [photos, refused, orders, old]
+  - name: the orders are deleted with the old VM
+    commands:
+      - openstack server delete old-shop
+      - sleep 5
+      - openstack volume delete orders
+      - sleep 5
+    open: [photos, refused, orders, old]
+
+learn_more:
+  - { title: "Manage volumes", url: "https://docs.openstack.org/cinder/2026.1/cli/cli-manage-volumes.html" }

@@ -42,8 +42,11 @@ const tab = async (which: string) => phone && (await page.click(`[data-show="${w
 const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 const shifted = () => page.evaluate(() => document.documentElement.scrollTop + document.body.scrollTop);
 
-/** Goes from the home page, or from the page of a path, to a lab and starts its terminal. */
-async function openLab(id: string, from = ''): Promise<void> {
+const beginners = 'paths/use-openstack/';
+const kolla = 'paths/kolla-ansible/';
+
+/** Goes from the page of a path, or from the home page, to a lab and starts its terminal. */
+async function openLab(id: string, from = kolla): Promise<void> {
   await page.goto(url + from);
   await page.click(`[data-lab="${id}"]`);
   // Until its script is there, the page does not hear the tabs.
@@ -62,7 +65,12 @@ async function type(command: string): Promise<void> {
 try {
   await page.goto(url);
   await shot('0-home');
-  assert.equal(await page.locator('.card').count(), 20);
+  assert.equal(await page.locator('.way').count(), 2);
+  assert.equal(await overflow(), 0);
+  await page.click(`a[href="${beginners}"]`);
+  await page.waitForSelector('[data-lab="first-vm"]');
+  await shot('0-path');
+  assert.equal(await overflow(), 0);
   await page.click('[data-lab="first-vm"]');
   await shot('1-lab');
   assert.equal(await met(), 0);
@@ -113,6 +121,8 @@ try {
 
   // Questions: a wrong answer says why and leaves the others open.
   await page.goto(url);
+  assert.match(await page.innerText(`a[href="${beginners}"]`), /1 of \d+ done/);
+  await page.goto(url + beginners);
   assert.match(await page.innerText('[data-lab="first-vm"]'), /Done/);
   await page.click('[data-lab="look-around"]');
   assert.match(await page.innerText('.bench'), /appears when you have finished/i);
@@ -126,7 +136,7 @@ try {
   assert.ok(await page.isVisible('#end'));
 
   // A hidden fault: its solution repairs it, then the page asks which one it was.
-  await openLab('unreachable-vm');
+  await openLab('unreachable-vm', beginners);
   assert.equal(await met(), 1);
   const cause = () => page.locator('#solution [data-cause]:not([hidden])').getAttribute('data-cause');
   const before = await cause();
@@ -199,13 +209,12 @@ try {
   assert.equal(await overflow(), 0);
 
   // The path about Kolla-Ansible. First lab: three empty servers, and questions.
-  const kolla = 'paths/kolla-ansible/';
   await page.goto(url);
-  await page.click('a[href="paths/kolla-ansible/"]');
+  await page.click(`a[href="${kolla}"]`);
   await page.waitForSelector('[data-lab="kolla-open"]');
   await shot('8-path');
   assert.equal(await overflow(), 0);
-  await openLab('kolla-servers', kolla);
+  await openLab('kolla-servers');
   await type('ssh control-1 ip a');
   await type('ssh compute-2 free -h');
   await page.waitForTimeout(1500);
@@ -213,7 +222,7 @@ try {
   assert.equal(await overflow(), 0);
 
   // The installation, which the solution plays.
-  await openLab('kolla-install', kolla);
+  await openLab('kolla-install');
   await shot('8-install-text');
   for (const command of await page.locator('#solution .command code').allTextContents()) await type(command);
   await page.waitForFunction(() => document.querySelectorAll('#objectives li:not(.met)').length === 0, null, { timeout: 60_000 });
@@ -222,7 +231,7 @@ try {
   assert.equal(await overflow(), 0);
 
   // The inventory, changed in the editor of the page.
-  await openLab('kolla-inventory', kolla);
+  await openLab('kolla-inventory');
   await type('nano multinode');
   await page.waitForSelector('#editor-text');
   const inventory = await page.inputValue('#editor-text');
@@ -238,7 +247,7 @@ try {
   await shot('8-inventory');
 
   // The settings, and the passwords.
-  await openLab('kolla-configuration', kolla);
+  await openLab('kolla-configuration');
   await shot('8-configuration-text');
   for (const command of await page.locator('#solution .command code').allTextContents()) await type(command);
   await page.waitForFunction(() => document.querySelectorAll('#objectives li:not(.met)').length === 0, null, { timeout: 60_000 });
@@ -247,7 +256,7 @@ try {
   assert.equal(await overflow(), 0);
 
   // Docker on three servers.
-  await openLab('kolla-bootstrap', kolla);
+  await openLab('kolla-bootstrap');
   await type('kolla-ansible bootstrap-servers -i multinode');
   await page.waitForFunction(() => document.querySelectorAll('#objectives li.met').length === 1, null, { timeout: 180_000 });
   await type('ssh compute-1 docker ps');
@@ -256,7 +265,7 @@ try {
   assert.equal(await overflow(), 0);
 
   // A new cloud: the account, the script of Kolla-Ansible, and a first VM.
-  await openLab('kolla-open', kolla);
+  await openLab('kolla-open');
   await shot('8-open-text');
   for (const command of await page.locator('#solution .command code').allTextContents()) await type(command);
   await page.waitForFunction(() => document.querySelectorAll('#objectives li.met').length === 2, null, { timeout: 60_000 });
@@ -266,7 +275,7 @@ try {
   assert.equal(await overflow(), 0);
 
   // The deploy host: the real kolla-ansible brings a setting to the hosts.
-  await openLab('kolla-setting', kolla);
+  await openLab('kolla-setting');
   assert.equal(await met(), 2);
   await type('mkdir -p /etc/kolla/config/nova');
   await type('echo "[DEFAULT]" > /etc/kolla/config/nova/nova-compute.conf');
@@ -329,7 +338,7 @@ try {
   assert.equal(await overflow(), 0);
 
   // Two accounts in the playground.
-  await openLab('playground');
+  await openLab('playground', '');
   await type('source admin-openrc');
   await type('openstack compute service list -c Host -c Status');
   await page.waitForTimeout(1500);

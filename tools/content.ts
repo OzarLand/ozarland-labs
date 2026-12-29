@@ -7,6 +7,8 @@ import { parse } from 'yaml';
 import type { Objective } from '../src/checker/check.ts';
 import { changeCloud } from '../src/engine/build.ts';
 import type { CloudChanges, CloudDescription } from '../src/engine/build.ts';
+import { drawDiagram } from './diagram.ts';
+import type { Diagram } from './diagram.ts';
 
 export const ROOT = path.resolve(import.meta.dirname, '..');
 
@@ -45,10 +47,15 @@ export interface Lab {
 /** One lab after the other, from the first command to daily work. */
 export interface LabPath {
   id: string;
+  order: number;
   title: string;
+  /** Who it is for. */
+  for: string;
   summary: string;
   /** In HTML. */
   intro: string;
+  /** What is real in its labs, and what is not. In HTML. */
+  real: string;
   /** Without `lab`, it is not written yet. */
   parts: { title: string; summary: string; labs: { number: number; title: string; lab?: string }[] }[];
 }
@@ -69,6 +76,15 @@ function check(file: string, data: unknown, schema: string): void {
   const validate = ajv.getSchema(schema) ?? ajv.compile({ ...JSON.parse(read(`schemas/${schema}`)), $id: schema });
   if (!validate(data)) throw new Error(`${file}: ${ajv.errorsText(validate.errors, { separator: '\n  ' })}`);
 }
+
+const fence = markdown.renderer.rules.fence!;
+markdown.renderer.rules.fence = (tokens, at, options, env, self) => {
+  const { info, content } = tokens[at]!;
+  if (info.trim() !== 'diagram') return fence(tokens, at, options, env, self);
+  const diagram = parse(content) as Diagram;
+  check(`a diagram (${content.trim().split('\n')[0]})`, diagram, 'diagram.schema.json');
+  return drawDiagram(diagram, (text) => markdown.renderInline(text), markdown.utils.escapeHtml);
+};
 
 function readLab(id: string): Lab {
   const file = `labs/${id}/lab.yaml`;
@@ -137,7 +153,7 @@ function checkNames(cloud: CloudDescription, wrong: (reason: string) => Error): 
   }
 }
 
-/** All the labs, in the order of the home page. */
+/** All the labs, by their `order`. */
 export function readLabs(): Lab[] {
   return readdirSync(path.join(ROOT, 'labs'), { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
@@ -147,7 +163,7 @@ export function readLabs(): Lab[] {
 
 /** The paths, each with labs that exist. */
 export function readPaths(labs: Lab[]): LabPath[] {
-  return readdirSync(path.join(ROOT, 'paths')).map((name) => {
+  const paths = readdirSync(path.join(ROOT, 'paths')).map((name) => {
     const file = `paths/${name}`;
     const text = parse(read(file)) as Omit<LabPath, 'id'>;
     check(file, text, 'path.schema.json');
@@ -159,6 +175,13 @@ export function readPaths(labs: Lab[]): LabPath[] {
         return { ...step, title: lab?.title ?? step.title };
       }),
     }));
-    return { ...text, id: name.replace(/\.yaml$/, ''), intro: markdown.render(text.intro), parts };
+    return { ...text, id: name.replace(/\.yaml$/, ''), intro: markdown.render(text.intro), real: markdown.render(text.real), parts };
   });
+  // Nobody would find a lab that is neither in a path nor on the home page.
+  for (const lab of labs) {
+    if (lab.level !== 'playground' && !paths.some((p) => p.parts.some((part) => part.labs.some((s) => s.lab === lab.id)))) {
+      throw new Error(`labs/${lab.id}: no file of paths/ names it`);
+    }
+  }
+  return paths.sort((a, b) => a.order - b.order);
 }

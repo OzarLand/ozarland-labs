@@ -1,0 +1,76 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 51
+title: The cloud refuses your VM
+summary: One command, four mistakes. Correct them one by one, with the help of the messages, until the VM runs.
+level: beginner
+minutes: 15
+releases: ["2026.1"]
+cloud: small-cloud
+changes:
+  title: The library's cloud
+  keypairs:
+    - { name: team, public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f team" }
+  networks:
+    - name: books
+      subnet: { name: books-subnet, cidr: 10.7.0.0/24, dns: [192.0.2.53] }
+
+objectives:
+  - id: wiki
+    text: "The VM `wiki` runs: Ubuntu 24.04, on the network `private`, with the key pair `team`."
+    check: { resource: server, name: wiki, where: { status: ACTIVE, image: ubuntu-24.04, networks: private, key: team } }
+    hints:
+      - "Change one thing at a time, and type the command again. Each message is about one mistake."
+      - "`No Image found`: the name must be exact. `openstack image list` gives it."
+      - "`Flavor's memory is too small`: Ubuntu needs more than `m1.tiny` has. `openstack flavor list`."
+      - "`Invalid key_name provided`: `openstack keypair list` gives the right name."
+      - "`Multiple possible networks found`: you have two networks, so the cloud does not choose for you. Add `--network private`."
+
+  - id: later
+    text: "Someone creates a VM with `--network public`. The command ends without an error. Does the VM run?"
+    question:
+      choices:
+        - text: "No: a few seconds later, it is in `ERROR`"
+          correct: true
+          why: "The command only says that the cloud has accepted the order. The refusal came later, when Nova asked Neutron for an address of `public`. A user may not plug a VM there. Always look at the status after a creation."
+        - text: "Yes, since there was no error"
+          why: "Try it with another name, wait a few seconds, and look at the list."
+        - text: "The command would not end without an error"
+          why: "Try it: `openstack server create --image cirros --flavor m1.tiny --network public try`."
+      shown_by: "openstack server create --image cirros --flavor m1.tiny --network public try > /dev/null; sleep 15; openstack server list -f value -c Name -c Status"
+      shows: "try ERROR"
+    hints:
+      - "Try it: `openstack server create --image cirros --flavor m1.tiny --network public try`. Wait ten seconds, then `openstack server list`."
+
+solution:
+  - openstack server create --image ubuntu --flavor m1.tiny --key-name teem wiki || echo "refused"
+  - openstack image list
+  - openstack server create --image ubuntu-24.04 --flavor m1.tiny --key-name teem wiki || echo "refused"
+  - openstack flavor list
+  - openstack keypair list
+  - openstack server create --image ubuntu-24.04 --flavor m1.small --key-name team wiki || echo "refused"
+  - openstack network list
+  - openstack server create --image ubuntu-24.04 --flavor m1.small --key-name team --network private wiki
+  - sleep 10
+  - openstack server list
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: the command as it came
+    commands:
+      - openstack server create --image ubuntu --flavor m1.tiny --key-name teem wiki || true
+    open: [wiki, later]
+  - name: the key is left out
+    commands:
+      - openstack server create --image ubuntu-24.04 --flavor m1.small --network private wiki
+      - sleep 10
+    open: [wiki, later]
+  - name: the network of the outside
+    commands:
+      - openstack server create --image ubuntu-24.04 --flavor m1.small --key-name team --network public wiki
+      - sleep 10
+    open: [wiki, later]
+
+learn_more:
+  - { title: "The command openstack server create", url: "https://docs.openstack.org/python-openstackclient/2026.1/cli/command-objects/server.html" }

@@ -1,0 +1,125 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 50
+title: Leave nothing behind
+summary: The festival is over. Remove its VMs, its disk, its address and its network, in an order that the cloud accepts, and touch nothing else.
+level: beginner
+minutes: 20
+releases: ["2026.1"]
+cloud: small-cloud
+changes:
+  title: The shop's cloud
+  storage_hosts:
+    - { name: storage-1 }
+  networks:
+    - name: festival-net
+      subnet: { name: festival-subnet, cidr: 10.9.0.0/24, dns: [192.0.2.53] }
+  routers:
+    - { name: festival-router, external: public, address: 203.0.113.11, networks: [festival-net] }
+  security_groups:
+    - name: festival
+      description: The website of the festival
+      rules:
+        - { protocol: icmp }
+        - { protocol: tcp, ports: [80] }
+    - name: shop
+      description: The shop
+      rules:
+        - { protocol: icmp }
+  servers:
+    - { name: shop, image: ubuntu-24.04, flavor: m1.small, network: private, address: 10.0.0.11, host: compute-1, status: ACTIVE, security_groups: [shop] }
+    - { name: festival-web, image: ubuntu-24.04, flavor: m1.small, network: festival-net, address: 10.9.0.11, host: compute-1, status: ACTIVE, security_groups: [festival] }
+    - { name: festival-db, image: ubuntu-24.04, flavor: m1.small, network: festival-net, address: 10.9.0.12, host: compute-2, status: SHUTOFF, security_groups: [festival] }
+  volumes:
+    - { name: orders, size: 5, server: shop }
+    - { name: festival-data, size: 20, server: festival-db }
+  floating_ips:
+    - { address: 203.0.113.50, network: public, server: shop }
+    - { address: 203.0.113.60, network: public, server: festival-web }
+
+objectives:
+  - id: servers
+    text: "The two VMs of the festival are deleted."
+    check: { resource: project, name: island, where: { servers: shop } }
+    hints:
+      - "`openstack server delete festival-web festival-db`. Then `openstack server list`."
+
+  - id: after
+    text: "After the VMs are gone, what is left of the volume and of the floating IP?"
+    question:
+      choices:
+        - text: "Both are still there, and nobody uses them"
+          correct: true
+          why: "A volume and a floating IP live beside the VMs. They stay, they count in your quota, and on many clouds you pay for them."
+        - text: "Both went away with their VM"
+          why: "This is what most people think. Look: `openstack volume list` and `openstack floating ip list`."
+        - text: "The volume stays, and the address goes away"
+          why: "Look at the list of the floating IPs: an address without a VM is still in it."
+      shown_by: "openstack server delete festival-web festival-db; sleep 10; openstack floating ip list -f value -c 'Floating IP Address'; openstack volume list -f value -c Name -c Status"
+      shows: "festival-data available"
+    hints:
+      - "Delete the VMs first, wait a few seconds, then list the volumes and the floating IPs."
+
+  - id: storage
+    text: "The volume `festival-data` and the address `203.0.113.60` are gone. Those of the shop are not."
+    check: { resource: project, name: island, where: { volumes: orders, floating_ips: 203.0.113.50 } }
+    hints:
+      - "`openstack volume delete festival-data`, then `openstack floating ip delete 203.0.113.60`."
+      - "`Volume status must be available`? The VM that holds it is still there."
+
+  - id: network
+    text: "The router, the network and the security group of the festival are gone."
+    check: { resource: project, name: island, where: { networks: private, routers: router1, security_groups: default shop } }
+    hints:
+      - "The network refuses to go while something is plugged into it. After the VMs, one thing is left: the router."
+      - "Unplug the router from the network: `openstack router remove subnet festival-router festival-subnet`. Then `openstack router delete festival-router`."
+      - "Then `openstack network delete festival-net`, which takes its subnet with it, and `openstack security group delete festival`."
+
+  - id: shop
+    text: "`shop` never stops, and it still answers."
+    keep: true
+    check: { resource: server, name: shop, where: { interrupted: false, reachable: icmp } }
+    hints: []
+
+solution:
+  - openstack server list
+  - openstack network delete festival-net || echo "refused"
+  - openstack server delete festival-web festival-db
+  - sleep 10
+  - openstack volume list
+  - openstack volume delete festival-data
+  - openstack floating ip list
+  - openstack floating ip delete 203.0.113.60
+  - openstack router remove subnet festival-router festival-subnet
+  - openstack router delete festival-router
+  - openstack network delete festival-net
+  - openstack security group delete festival
+  - sleep 5
+  - ping -c 2 203.0.113.50
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: only the VMs go
+    commands:
+      - openstack server delete festival-web festival-db
+      - sleep 10
+    open: [after, storage, network]
+  - name: the network goes first
+    commands:
+      - openstack network delete festival-net || true
+      - openstack router delete festival-router || true
+      - openstack security group delete festival || true
+    open: [servers, after, storage, network]
+  - name: the volume of the shop goes too
+    commands:
+      - openstack server delete festival-web festival-db
+      - openstack server remove volume shop orders
+      - sleep 10
+      - openstack volume delete orders festival-data
+      - openstack floating ip delete 203.0.113.60
+      - sleep 5
+    open: [after, storage, network]
+
+learn_more:
+  - { title: "Create and delete networks", url: "https://docs.openstack.org/python-openstackclient/2026.1/cli/command-objects/network.html" }

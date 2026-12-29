@@ -23,6 +23,19 @@ A backup counts when three things are true:
 | Is it elsewhere? | A copy is on another machine than the database |
 | Can you use it? | Someone has restored it, at least once |
 
+```diagram
+alt: "Kolla-Ansible copies the database into a volume of control-1. You copy it from there to another machine."
+rows:
+  - box: "`control-1`"
+    kind: server
+    in:
+      - - { box: MariaDB, kind: service }
+        - { arrow: "" }
+        - { box: The backup, note: "`mariadb_backup`", kind: file }
+  - { arrow: "`scp`" }
+  - { box: The deploy host, note: "a copy on another machine", kind: server }
+```
+
 You do the first two here. To bring files from a server to this computer: `scp server:/path/of/the/file place`, with `-r` for a
 folder.
 

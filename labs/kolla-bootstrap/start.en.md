@@ -6,6 +6,14 @@ Or give one command, on the deploy host:
 kolla-ansible bootstrap-servers -i multinode
 ```
 
+```diagram
+alt: "Before, the server has Ubuntu only. After, it has Ubuntu, Docker and the addresses of the other servers, and no container yet."
+rows:
+  - - { box: Before, kind: server, in: [{ box: Ubuntu }] }
+    - { arrow: "" }
+    - { box: After, kind: server, in: [{ box: Docker, note: no container yet, kind: service }, { box: The names of the two others, kind: file }, { box: Ubuntu }] }
+```
+
 While it runs, look at what it writes. Every command of Kolla-Ansible speaks like this, so you learn to read it once:
 
 | You see | It means |

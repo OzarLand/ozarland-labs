@@ -3,6 +3,18 @@ A VM has a disk, and this disk dies with the VM. The shop now keeps its orders t
 **Cinder** is the service that gives *volumes*: disks that live beside the VMs. You plug one into a VM, you unplug it, you give it to
 another one. Your cloud does not have Cinder yet. Jo has plugged a second disk, `sdb`, into `compute-2`: the volumes will live there.
 
+```diagram
+alt: "The volume is in the disk sdb of compute-2. A VM on compute-1 reaches it through the network, and keeps it if you move the plug to another VM."
+rows:
+  - - box: "`compute-1`"
+      kind: server
+      in: [{ box: A VM, note: "sees a disk", kind: vm }]
+    - { arrow: "network", way: both }
+    - box: "`compute-2`"
+      kind: server
+      in: [{ box: "`sdb`", note: "group `cinder-volumes`", kind: file, in: [{ box: A volume, kind: network }] }]
+```
+
 | Step | Where |
 | --- | --- |
 | 1. Give the disk to LVM, in a volume group named `cinder-volumes` | On `compute-2`, with `ssh` |

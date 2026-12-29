@@ -1,6 +1,8 @@
 # A path is data. Its shape is described in schemas/path.schema.json.
-title: Kolla Ansible, step by step
-summary: From three empty servers to a cloud that you run every day. You learn by doing, one lab after the other.
+order: 2
+title: Deploy and run OpenStack
+for: You look after the servers
+summary: With Kolla-Ansible, from three empty servers to a cloud that you run every day. Deploy it, change it, repair it.
 intro: |
   Jo has bought three servers and wants a cloud for the island. You have never deployed one. That is fine: you start with
   empty machines, and each lab adds one thing.
@@ -8,7 +10,14 @@ intro: |
   **Kolla-Ansible** is the tool that installs OpenStack on servers, and changes it later. You type its commands on one
   computer, the *deploy host*. It does the work on all the servers.
 
-  Take the labs in order the first time. Each one starts by itself, so you can also come back to any of them.
+  Take the labs in order the first time. Each one starts by itself, so you can also come back to any of them. If you have
+  never created a VM, [start with the other path](../use-openstack/).
+real: |
+  - **Kolla-Ansible is real.** Its commands, its playbooks and its files are those of the release 22.2.0, for
+    OpenStack 2026.1. The `openstack` client is real too.
+  - **The servers and the cloud are simulated.** What they answer is written from the code of OpenStack and of
+    Kolla-Ansible, or by hand for commands such as `ip` and `free`. It has not been compared with real servers yet.
+  - **Nothing is installed or downloaded for real.** What `pip` says here is a copy of its manners.
 parts:
   - title: Deploy
     summary: From three empty servers to the first VM.
@@ -48,3 +57,18 @@ parts:
       - { number: 24, lab: kolla-go-back }
       - { number: 25, lab: kolla-remove-service }
       - { number: 26, lab: kolla-vault }
+  - title: On call
+    summary: The phone rings. You have the hosts, their logs and the openstack client. Most of these labs hide one fault among several.
+    labs:
+      - { number: 27, lab: compute-down }
+      - { number: 28, lab: silent-host }
+      - { number: 29, lab: restart-services }
+      - { number: 30, lab: drain-host }
+      - { number: 31, lab: failed-builds }
+      - { number: 32, lab: stuck-delete }
+      - { number: 33, lab: no-address }
+      - { number: 34, lab: refused-key }
+      - { number: 35, lab: no-internet }
+      - { number: 36, lab: stuck-volume }
+      - { number: 37, lab: ghost-allocations }
+      - { number: 38, lab: island-down }

@@ -7,9 +7,20 @@ One word in `globals.yml`, `enable_heat: "no"`, and a `reconfigure`? The run wou
 
 A service leaves traces in several places:
 
-- its **containers**
-- its **ports**, which HAProxy opens for it
-- its **name** in Keystone, where the clients look for services
-- the **settings** on the deploy host, which can bring it back
+```diagram
+alt: "Heat is in four places: its setting on the deploy host, and on control-1 its ports in HAProxy, its containers and its name in Keystone."
+rows:
+  - box: The deploy host
+    kind: server
+    in:
+      - { box: A setting, note: it can bring Heat back, kind: file }
+  - { arrow: "" }
+  - box: "`control-1`"
+    kind: server
+    in:
+      - - { box: HAProxy, note: opens its ports, kind: network }
+        - { box: Heat, note: its containers, kind: service }
+        - { box: Keystone, note: keeps its name, kind: person }
+```
 
 Go through them. The order matters: think of [One compute less](../kolla-remove-compute/).

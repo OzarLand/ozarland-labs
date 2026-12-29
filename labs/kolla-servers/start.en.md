@@ -13,6 +13,16 @@ ip a
 exit
 ```
 
+```diagram
+alt: "You type on the deploy host. From there, ssh opens a session on control-1, compute-1 or compute-2. Each server has two network cards."
+rows:
+  - { box: The deploy host, note: you are here, kind: person }
+  - { arrow: "`ssh`" }
+  - - { box: "`control-1`", note: two network cards, kind: server }
+    - { box: "`compute-1`", note: two network cards, kind: server }
+    - { box: "`compute-2`", note: two network cards, kind: server }
+```
+
 Nothing is installed on the servers except Ubuntu, a Linux system. Today you change nothing. You look, and you answer five
 questions. Good operators start this way: a wrong idea about a server is cheap today, and expensive in lab 7.
 

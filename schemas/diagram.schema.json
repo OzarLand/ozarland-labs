@@ -1,0 +1,50 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "A diagram: rows of boxes and arrows, from top to bottom",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["alt", "rows"],
+  "properties": {
+    "alt": { "type": "string", "minLength": 20, "description": "The same thing in words, for people who do not see the drawing." },
+    "caption": { "type": "string", "minLength": 1, "description": "Shown under the drawing. Markdown, on one line." },
+    "rows": { "$ref": "#/definitions/rows" }
+  },
+  "definitions": {
+    "rows": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "oneOf": [
+          { "$ref": "#/definitions/box" },
+          { "$ref": "#/definitions/arrow" },
+          {
+            "type": "array",
+            "minItems": 2,
+            "description": "Side by side. With an arrow between them, they go one under the other on a phone.",
+            "items": { "oneOf": [{ "$ref": "#/definitions/box" }, { "$ref": "#/definitions/arrow" }] }
+          }
+        ]
+      }
+    },
+    "box": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["box"],
+      "properties": {
+        "box": { "type": "string", "minLength": 1, "description": "Its name. Markdown, on one line." },
+        "note": { "type": "string", "minLength": 1, "description": "A few words under the name." },
+        "kind": { "enum": ["server", "vm", "network", "service", "file", "person", "fault", "group"], "description": "Its colour. A group is only a frame around others." },
+        "in": { "$ref": "#/definitions/rows" }
+      }
+    },
+    "arrow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["arrow"],
+      "properties": {
+        "arrow": { "type": "string", "description": "What goes along it. Empty for a plain arrow." },
+        "way": { "enum": ["on", "both", "back", "cut"], "description": "`on` when it is absent. `cut`: nothing passes." }
+      }
+    }
+  }
+}

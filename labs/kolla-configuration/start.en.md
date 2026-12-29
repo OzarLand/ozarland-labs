@@ -18,6 +18,18 @@ write your value after the colon. Most defaults are good. Four are not, because 
 The last one is a **virtual address**. It belongs to the cloud, not to a server: with several control hosts, it moves to
 another one when the first dies.
 
+```diagram
+alt: "A server has two cards. One leads to the other servers, the other takes the VMs outside. The internal address is above the servers and belongs to none of them."
+rows:
+  - { box: "`kolla_internal_vip_address`", note: "one address for the whole cloud, on no machine", kind: network }
+  - { arrow: "" }
+  - box: A server
+    kind: server
+    in:
+      - { box: "`network_interface`", note: "the card with an address, to the other servers", kind: file }
+      - { box: "`neutron_external_interface`", note: "the free card, to the outside of the VMs", kind: file }
+```
+
 Look at a server and at `request.txt` to find the values. Then edit. The settings are far from each other in the file: `grep -n`
 gives their lines, and `nano` opens the file at the line that you name after `+`.
 

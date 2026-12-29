@@ -24,5 +24,16 @@ The work has six steps, always in this order:
 5. **Check** that the host is back.
 6. **Enable** it.
 
+```diagram
+alt: "The VMs of compute-1 go to the other hosts. compute-1 restarts while it is empty."
+rows:
+  - - box: "`compute-1`"
+      note: disabled
+      kind: server
+      in: [{ box: "`shop` `db`", kind: vm }, { box: "`archive`", note: off }]
+    - { arrow: "live, or cold" }
+    - { box: The other hosts, note: "with enough room", kind: server }
+```
+
 The VMs belong to another project than the administrator's: name them by their `ID`. Their disks are in shared storage that
 all hosts can read, so only the memory travels. **This lab has several possible situations, and the page picks one.**
