@@ -1,0 +1,135 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 64
+title: Install a server again
+summary: Its system disk is worn out. A new disk, a new system, the same name. What does the cloud remember?
+level: advanced
+minutes: 30
+releases: ["2026.1"]
+cloud: island
+changes:
+  hardware:
+    - { name: control-1, model: Harbour R220, serial: HR22-C014, bought_days_ago: 730, warranty_days_left: 1095, memory: [{ slot: DIMM_A1, size_gb: 8 }, { slot: DIMM_B1, size_gb: 8 }] }
+    - { name: compute-1, model: Harbour R220, serial: HR21-K307, bought_days_ago: 1700, warranty_days_left: 125, memory: [{ slot: DIMM_A1, size_gb: 8 }, { slot: DIMM_B1, size_gb: 8 }] }
+    - name: compute-2
+      model: Harbour R340
+      serial: HR24-K112
+      bought_days_ago: 600
+      warranty_days_left: 1225
+      memory: [{ slot: DIMM_A1, size_gb: 8 }, { slot: DIMM_A2, size_gb: 8 }, { slot: DIMM_B1, size_gb: 8 }, { slot: DIMM_B2, size_gb: 8 }]
+      faults: [{ part: disk }]
+
+objectives:
+  - id: db
+    text: "`db` runs on `compute-1`, and it never stopped."
+    check: { resource: server, name: db, where: { status: ACTIVE, host: compute-1, interrupted: false } }
+    hints:
+      - "Everything on this disk will go. Empty the server first, as for any maintenance: disable its service, then `openstack server migrate --live-migration` with the ID of each VM."
+
+  - id: system
+    text: "`compute-2` has a new disk and a new system, and your computer accepts its new key."
+    check: { resource: host, name: compute-2, where: { work: disk and system, healthy: true, known: true } }
+    hints:
+      - "Turn it off: `ssh compute-2 poweroff`. Then `remote-hands reinstall compute-2`."
+      - "`REMOTE HOST IDENTIFICATION HAS CHANGED`: a new system makes new keys, and your computer remembers the old ones. You know why they changed, so you can forget them: `ssh-keygen -R compute-2`. Then log in once, to accept the new one: `ssh compute-2 uptime`"
+
+  - id: joined
+    text: "`compute-2` is a compute again: its 9 containers are healthy, and its service is `up`."
+    check:
+      - { resource: host, name: compute-2, where: { work: disk and system, complete: true, sick: "", service: up, in_lists: nova } }
+      - { resource: host, name: compute-2, where: { in_lists: neutron, network_agent: up } }
+    hints:
+      - "For Kolla-Ansible, it is an empty server. The steps are those of a new compute, each with `--limit compute-2`: `bootstrap-servers`, `prechecks` with `--use-test-images`, `pull`, `deploy`. Its line is still in `multinode`."
+      - "`UNREACHABLE` and `Host key verification failed`: Ansible uses `ssh`, and has the same problem as you. Repair the key first."
+
+  - id: back
+    text: "`compute-2` is `enabled` again."
+    check: { resource: host, name: compute-2, where: { work: disk and system, complete: true, enabled: true, service: up } }
+    hints:
+      - "`openstack compute service list --long` shows the status and the reason. You wrote it before the work, and nobody else will remove it."
+
+  - id: memory
+    text: "You disabled `compute-2`, then installed it again from nothing. After `deploy`, what does Nova say of its service?"
+    question:
+      choices:
+        - text: "`disabled`, and `up`"
+          correct: true
+          why: "The status is in the database of Nova, on `control-1`. The disk of `compute-2` never had it. This helps you: the server is ready, and it gets no VM until you have looked at it."
+        - text: "`enabled`, and `up`: it is a new server"
+          why: "Its system is new. Its line in Nova is the old one: same name, same ID, same status."
+        - text: "Nothing: Nova has forgotten it"
+          why: "Nova forgets a server only when you delete its service. You did not."
+      shown_by: "openstack compute service set --disable compute-2 nova-compute; openstack server migrate --live-migration $(openstack server list --all-projects --host compute-2 -f value -c ID); sleep 20; ipmitool -H compute-2-bmc power off > /dev/null; remote-hands reinstall compute-2 > /dev/null; ssh-keygen -R compute-2 > /dev/null; ssh compute-2 uptime > /dev/null 2>&1; kolla-ansible bootstrap-servers -i multinode --limit compute-2 > b.txt 2>/dev/null; kolla-ansible deploy -i multinode --limit compute-2 > d.txt 2>/dev/null; sleep 30; openstack compute service list --host compute-2 -f value -c Status -c State"
+      shows: disabled up
+    hints:
+      - "Look before you enable it: `openstack compute service list --long`. Too late? Think of where Nova keeps this word: on `compute-2`, or in the database?"
+
+  - id: quiet
+    text: "No container restarts on `compute-1` and `control-1`."
+    keep: true
+    check:
+      - { resource: host, name: control-1, where: { touched: "" } }
+      - { resource: host, name: compute-1, where: { touched: "" } }
+    hints: []
+
+  - id: shop
+    text: "`shop` answers all the time."
+    keep: true
+    check: { resource: server, name: shop, where: { status: ACTIVE, interrupted: false, reachable: icmp } }
+    hints: []
+
+solution:
+  - ipmitool -H compute-2-bmc sel list
+  - openstack compute service set --disable --disable-reason "New system disk" compute-2 nova-compute
+  - for id in $(openstack server list --all-projects --host compute-2 -f value -c ID); do openstack server migrate --live-migration $id; done
+  - sleep 20
+  - openstack server list --all-projects --host compute-2
+  - ssh compute-2 poweroff || true
+  - remote-hands reinstall compute-2
+  - ssh compute-2 uptime || true
+  - ssh-keygen -R compute-2
+  - ssh compute-2 uptime
+  - kolla-ansible bootstrap-servers -i multinode --limit compute-2 > boot.txt
+  - kolla-ansible prechecks -i multinode --limit compute-2 --use-test-images > checks.txt
+  - kolla-ansible pull -i multinode --limit compute-2 > pull.txt
+  - kolla-ansible deploy -i multinode --limit compute-2 > deploy.txt
+  - tail -4 deploy.txt
+  - sleep 30
+  - openstack compute service list --long
+  - openstack network agent list
+  - openstack compute service set --enable compute-2 nova-compute
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: the disk is changed while Nova has a VM there
+    commands:
+      - ipmitool -H compute-2-bmc power off
+      - remote-hands reinstall compute-2 || true
+    open: [db, system, joined, back, memory]
+  - name: nobody looks at the new key
+    commands:
+      - for id in $(openstack server list --all-projects --host compute-2 -f value -c ID); do openstack server migrate --live-migration $id; done
+      - sleep 20
+      - ipmitool -H compute-2-bmc power off
+      - remote-hands reinstall compute-2
+      - kolla-ansible bootstrap-servers -i multinode --limit compute-2 || true
+      - kolla-ansible deploy -i multinode --limit compute-2 || true
+    open: [system, joined, back, memory]
+  - name: the server stays closed
+    commands:
+      - openstack compute service set --disable compute-2 nova-compute
+      - for id in $(openstack server list --all-projects --host compute-2 -f value -c ID); do openstack server migrate --live-migration $id; done
+      - sleep 20
+      - ipmitool -H compute-2-bmc power off
+      - remote-hands reinstall compute-2
+      - ssh-keygen -R compute-2
+      - ssh compute-2 uptime
+      - kolla-ansible bootstrap-servers -i multinode --limit compute-2
+      - kolla-ansible deploy -i multinode --limit compute-2
+      - sleep 30
+    open: [back, memory]
+
+learn_more:
+  - { title: "Removing or replacing a compute node in a Kolla-Ansible deployment", url: "https://academy.ozarland.com/deploy/operations/removing-or-replacing-a-compute-node/" }
+  - { title: "Adding and removing hosts, in Kolla-Ansible", url: "https://docs.openstack.org/kolla-ansible/2026.1/user/adding-and-removing-hosts.html" }

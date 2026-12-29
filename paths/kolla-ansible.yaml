@@ -84,3 +84,11 @@ parts:
       - { number: 45, lab: stuck-volume }
       - { number: 46, lab: ghost-allocations }
       - { number: 47, lab: island-down }
+  - title: The life of the servers
+    summary: Machines wear out, get repaired and leave. The cloud stays. Follow them for years.
+    labs:
+      - { number: 48, lab: servers-register }
+      - { number: 49, lab: servers-memory }
+      - { number: 50, lab: servers-reinstall }
+      - { number: 51, lab: servers-replace }
+      - { number: 52, lab: servers-years }

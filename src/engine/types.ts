@@ -1,4 +1,5 @@
 /** The state of a fictional cloud. Plain data: it can be copied, saved and restored as JSON. */
+import type { Fault, Spare } from './hardware.ts';
 
 export interface Image {
   id: string;
@@ -328,6 +329,44 @@ export interface Host {
   journal: JournalLine[];
   /** Lines of the log of its agent. */
   log: LogLine[];
+  /** The machine itself. Only in the labs that look at it. */
+  hardware?: Hardware;
+  /** It is not in the server room: it has not come yet, or it has left. */
+  away?: 'not-there-yet' | 'retired';
+  /** How many times its system was installed again since the start of the lab. */
+  installs?: number;
+  /** For the SSH of the deploy host: `changed` when it remembers the keys of the system before, `unknown` when it has none. */
+  ssh_key?: 'changed' | 'unknown';
+}
+
+export interface Hardware {
+  model: string;
+  serial: string;
+  bought_at: number;
+  warranty_until: number;
+  memory: { slot: string; size_gb: number; failing_since?: number }[];
+  /** Its system disk gives warnings. */
+  disk_failing_since?: number;
+  /** It no longer starts, because of this part. */
+  dead?: 'board' | 'disk';
+  /** The log of its BMC, which survives a new system. */
+  events: { at: number; sensor: string; text: string }[];
+  /** What was changed in it since the start of the lab. */
+  work: string[];
+}
+
+/** Something that happens one day, in a lab that lasts for years. */
+export interface TimelineEvent {
+  /** Days since the event before. */
+  after_days: number;
+  title: string;
+  text: string;
+  host?: string;
+  fault?: Fault;
+  /** The server is delivered on that day. */
+  arrives?: boolean;
+  /** When it happened. */
+  at?: number;
 }
 
 /** The main agent of a host, in its container, managed by its systemd unit. */
@@ -437,6 +476,10 @@ export interface CloudState {
   outside?: { cidr: string; gateway: string };
   /** The other networks that reach the servers. */
   cables?: Cable[];
+  /** What happens in the years to come, and how many of these events are past. */
+  timeline?: { events: TimelineEvent[]; done: number };
+  /** The servers on the shelf, that can take the place of another one. */
+  spares?: Spare[];
   /** The biggest packet that the switch between the servers lets pass. 1500 when it is not said. */
   road_mtu?: number;
 }

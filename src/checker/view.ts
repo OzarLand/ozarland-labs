@@ -15,6 +15,7 @@ import { CONTAINERS } from '../engine/containers.ts';
 import { healthOf } from '../engine/health.ts';
 import { cablesOfNetwork } from '../engine/switches.ts';
 import { ROUTER_GATEWAY, interfacesOf } from '../engine/network.ts';
+import { isHealthy } from '../engine/hardware.ts';
 import { countsRight } from '../engine/placement.ts';
 import { servesNewPorts } from '../engine/dhcp.ts';
 import { believes, networkMtu } from '../engine/mtu.ts';
@@ -141,6 +142,16 @@ export interface CloudView {
     clock: string;
     role: string;
     ram_mb: number;
+    /** The machine itself, in the labs that look at it: its number, no part that fails, what was changed in it. */
+    serial: string;
+    healthy: boolean;
+    work: string[];
+    /** Lines in the log of its BMC that speak of a part. */
+    warnings: number;
+    /** It has left the server room. */
+    retired: boolean;
+    /** The deploy host may log in: it knows the keys of its system. */
+    known: boolean;
   }[];
   /** The computer of the learner, in a lab with Kolla-Ansible. */
   deploy: DeployView[];
@@ -324,6 +335,12 @@ export function viewOf(state: CloudState, files: Files = {}, now = Date.now() + 
       network_agent: agentAlive(state, h, now) ? 'up' : 'down',
       role: h.role,
       ram_mb: h.ram,
+      serial: h.hardware?.serial ?? '',
+      healthy: isHealthy(h),
+      work: h.hardware?.work ?? [],
+      warnings: h.hardware?.events.filter((e) => e.at <= now && !e.sensor.startsWith('Event Logging')).length ?? 0,
+      retired: h.away === 'retired',
+      known: !h.ssh_key,
       in_lists: [...(computes(state).includes(h) ? ['nova'] : []), ...(kindsOf(h, now).length ? ['neutron'] : [])],
       heat: Object.keys(state.deployment?.hosts[h.name]?.containers ?? {}).filter((n) => n.startsWith('heat_')).sort().concat(h.role === 'control' ? ['heat_api_front', 'heat_api_cfn_front'].filter((f) => portOf(state, f)) : []).join(' '),
       dashboard_port: h.role === 'control' && 'horizon' in (state.deployment?.hosts[h.name]?.containers ?? {}) ? (portOf(state, 'horizon_front') ?? 0) : 0,

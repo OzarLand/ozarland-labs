@@ -12,7 +12,7 @@ import { shortName, usualImage } from './containers.ts';
 import type { Service } from './http.ts';
 import type { Answer, Args, Call } from './kolla.ts';
 import type { CloudState, DeployedContainer } from './types.ts';
-import { absent, failed, once, printed } from './kolla.ts';
+import { absent, failed, once, printed, systemOf } from './kolla.ts';
 
 const place = ({ deployment, host }: Call) => deployment.hosts[host.name]!;
 const running = (containers: Record<string, DeployedContainer>) => Object.keys(containers).filter((name) => !containers[name]!.stopped_at);
@@ -207,7 +207,7 @@ export function askServices(call: Call, module: string, a: Args): Answer | undef
       return 'error' in plugged ? { ...failed(plugged.error), rc: 1, stderr: `${plugged.error}\n`, stdout: '' } : plugged;
     }
     // What must go away was never there.
-    return a.state === 'absent' ? { changed: false } : once(call, [module, call.host.name, a]);
+    return a.state === 'absent' ? { changed: false } : once(call, [module, systemOf(call.host), a]);
   }
   return undefined;
 }

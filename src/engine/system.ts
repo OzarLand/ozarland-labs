@@ -6,7 +6,7 @@ import { cardsOf, textOf, writeFile } from './deployed.ts';
 import { hostAddress } from './hosts.ts';
 import { groupOf } from './lvm.ts';
 import type { Answer, Call } from './kolla.ts';
-import { absent, failed, once, printed } from './kolla.ts';
+import { absent, failed, once, printed, systemOf } from './kolla.ts';
 
 /** What the simulation installs. The check of Kolla-Ansible asks for 18.09 or later. */
 export const DOCKER_VERSION = 'Docker version 29.1.3, build f52814d';
@@ -97,7 +97,7 @@ export const SYSTEM: Record<string, (call: Call) => Answer> = {
   },
   package_facts: (call) => ({ changed: false, ansible_facts: { packages: Object.fromEntries(hostOf(call).packages.map((name) => [name, [{ name, source: 'apt' }]])) } }),
   // Ubuntu has a firewall, which is stopped. The run also changes its default answer.
-  ufw: (call) => once(call, ['ufw', call.host.name]),
+  ufw: (call) => once(call, ['ufw', systemOf(call.host)]),
   service: unit,
 };
 

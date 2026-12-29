@@ -49,7 +49,13 @@ const base64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
 const part = (bytes: Uint8Array) => [0, 0, bytes.length >> 8, bytes.length & 255, ...bytes];
 
 /** A real pair of keys, which opens nothing but the simulation. */
-export async function sshKeygen(args: string[], { fs, cwd }: CommandContext) {
+export async function sshKeygen(args: string[], { fs, cwd }: CommandContext, forget: (host: string) => Promise<boolean>) {
+  const file = '/home/learner/.ssh/known_hosts';
+  if (args.length === 4 && args[0] === '-f' && args[1] === file) args = args.slice(2);
+  if (args[0] === '-R' && args.length === 2) {
+    if (!(await forget(args[1]!))) return fail(`Host ${args[1]} not found in ${file}`, 1);
+    return out(`# Host ${args[1]} found\n${file} updated.\nOriginal contents retained as ${file}.old\n`);
+  }
   const [type, a] = take(args, '-t');
   const [phrase, b] = take(a, '-N');
   const [name, rest] = take(b, '-f');

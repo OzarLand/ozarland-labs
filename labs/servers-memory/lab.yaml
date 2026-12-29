@@ -1,0 +1,109 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 63
+title: Change a memory module
+summary: A part gives warnings. Empty the server, turn it off, have the part changed, and put it back to work.
+level: intermediate
+minutes: 20
+releases: ["2026.1"]
+cloud: island
+changes:
+  hardware:
+    - { name: control-1, model: Harbour R220, serial: HR22-C014, bought_days_ago: 730, warranty_days_left: 1095, memory: [{ slot: DIMM_A1, size_gb: 8 }, { slot: DIMM_B1, size_gb: 8 }] }
+    - { name: compute-1, model: Harbour R220, serial: HR21-K307, bought_days_ago: 1700, warranty_days_left: 125, memory: [{ slot: DIMM_A1, size_gb: 8 }, { slot: DIMM_B1, size_gb: 8 }] }
+    - name: compute-2
+      model: Harbour R340
+      serial: HR24-K112
+      bought_days_ago: 600
+      warranty_days_left: 1225
+      memory: [{ slot: DIMM_A1, size_gb: 8 }, { slot: DIMM_A2, size_gb: 8 }, { slot: DIMM_B1, size_gb: 8 }, { slot: DIMM_B2, size_gb: 8 }]
+      faults: [{ part: memory, slot: DIMM_B1 }]
+
+objectives:
+  - id: db
+    text: "`db` runs on `compute-1`, and it never stopped."
+    check: { resource: server, name: db, where: { status: ACTIVE, host: compute-1, interrupted: false } }
+    hints:
+      - "First close the door: `openstack compute service set --disable --disable-reason \"Memory DIMM_B1\" compute-2 nova-compute`. Then move the VM while it runs: `openstack server migrate --live-migration` and its ID, from `openstack server list --all-projects --host compute-2`."
+      - "`db` stopped? The server was turned off with the VM on it. Here, use \"Start over\"."
+
+  - id: module
+    text: "`compute-2` has a new module in the slot that gave the warnings."
+    check: { resource: host, name: compute-2, where: { work: memory DIMM_B1, healthy: true } }
+    hints:
+      - "Which slot? `ipmitool -H compute-2-bmc sel list`"
+      - "Turn it off: `ssh compute-2 poweroff`. Check: `ipmitool -H compute-2-bmc power status`. Then call the server room: `remote-hands memory compute-2 DIMM_B1`"
+
+  - id: log
+    text: "The log of its BMC holds no old warning."
+    check: { resource: host, name: compute-2, where: { work: memory DIMM_B1, warnings: 0 } }
+    hints:
+      - "The log does not know that the module is new. Clear it, so that the next warning is really a new one: `ipmitool -H compute-2-bmc sel clear`"
+
+  - id: back
+    text: "`compute-2` is back to work: `enabled` and `up`."
+    check: { resource: host, name: compute-2, where: { work: memory DIMM_B1, enabled: true, service: up, sick: "" } }
+    hints:
+      - "The server is still off: `ipmitool -H compute-2-bmc power on`. It takes a minute. `openstack compute service list` says when its service is `up`."
+      - "Is all its memory there? `ssh compute-2 free -h`. Then `openstack compute service set --enable compute-2 nova-compute`."
+
+  - id: shop
+    text: "`shop` answers all the time."
+    keep: true
+    check: { resource: server, name: shop, where: { status: ACTIVE, interrupted: false, reachable: icmp } }
+    hints: []
+
+solution:
+  - ipmitool -H compute-2-bmc sel list
+  - openstack compute service set --disable --disable-reason "Memory DIMM_B1" compute-2 nova-compute
+  - for id in $(openstack server list --all-projects --host compute-2 -f value -c ID); do openstack server migrate --live-migration $id; done
+  - sleep 20
+  - openstack server list --all-projects --host compute-2
+  - ssh compute-2 poweroff || true
+  - ipmitool -H compute-2-bmc power status
+  - remote-hands memory compute-2 DIMM_B1
+  - ipmitool -H compute-2-bmc power on
+  - sleep 60
+  - ssh compute-2 free -h
+  - ipmitool -H compute-2-bmc sel clear
+  - openstack compute service list
+  - openstack compute service set --enable compute-2 nova-compute
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: the server is turned off with its VM
+    commands:
+      - ipmitool -H compute-2-bmc power off
+      - remote-hands memory compute-2 DIMM_B1
+      - ipmitool -H compute-2-bmc power on
+      - sleep 60
+      - ipmitool -H compute-2-bmc sel clear
+    open: [db]
+  - name: the wrong module is changed
+    commands:
+      - for id in $(openstack server list --all-projects --host compute-2 -f value -c ID); do openstack server migrate --live-migration $id; done
+      - sleep 20
+      - ipmitool -H compute-2-bmc power off
+      - remote-hands memory compute-2 DIMM_A1
+      - ipmitool -H compute-2-bmc power on
+      - sleep 60
+    open: [module, log, back]
+  - name: nobody puts the server back to work
+    commands:
+      - openstack compute service set --disable compute-2 nova-compute
+      - for id in $(openstack server list --all-projects --host compute-2 -f value -c ID); do openstack server migrate --live-migration $id; done
+      - sleep 20
+      - ipmitool -H compute-2-bmc power off
+      - remote-hands memory compute-2 DIMM_B1
+      - ipmitool -H compute-2-bmc sel clear
+      - ipmitool -H compute-2-bmc power on
+      - sleep 60
+    open: [back]
+  - name: the server runs when the person comes
+    commands:
+      - remote-hands memory compute-2 DIMM_B1 || true
+    open: [db, module, log, back]
+
+learn_more:
+  - { title: "Moving instances off a host for maintenance", url: "https://academy.ozarland.com/runbooks/migration/moving-instances-off-a-host-for-maintenance/" }

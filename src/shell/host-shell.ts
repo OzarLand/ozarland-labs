@@ -7,6 +7,7 @@ import { DATABASE, DATABASE_LOG, databaseLog } from '../engine/database.ts';
 import { bareFiles, bareCommands } from './bare-host.ts';
 import { docker, extraFiles, ip, journalctl, logText, otherLogs, restart, systemctl, uptime } from './host-tools.ts';
 import type { Machine } from './host-tools.ts';
+import { dmidecode } from './hardware-tools.ts';
 import { AGENT, agentErrors } from '../engine/switches.ts';
 import { stableId } from '../engine/ids.ts';
 import { ETC, hasAgents } from '../engine/deployed.ts';
@@ -50,6 +51,7 @@ export class HostShell extends RemoteShell {
             const known = machine().state.hosts.some((h) => h.name === address || hostAddress(machine().state, h) === address);
             return known ? ping(args, network) : fail('ping: from a server, only the other servers are simulated, such as: ping -c 2 compute-1', 1);
           }),
+          ...(machine().host.hardware ? [defineCommand('dmidecode', async (args) => dmidecode(args, machine()))] : []),
           defineCommand('uptime', async (args) => uptime(args, machine())),
           defineCommand('reboot', (args) => restart('reboot', args, machine())),
           defineCommand('shutdown', (args) => restart('shutdown', args, machine())),

@@ -1,0 +1,124 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 65
+title: The server that does not come back
+summary: A server died in the night. Bring its VM back elsewhere, then put another machine in its place.
+level: advanced
+minutes: 35
+releases: ["2026.1"]
+cloud: island
+changes:
+  hosts:
+    - { name: compute-2, fault: no-power }
+  hardware:
+    - { name: control-1, model: Harbour R220, serial: HR22-C014, bought_days_ago: 730, warranty_days_left: 1095, memory: [{ slot: DIMM_A1, size_gb: 8 }, { slot: DIMM_B1, size_gb: 8 }] }
+    - { name: compute-1, model: Harbour R220, serial: HR21-K307, bought_days_ago: 1700, warranty_days_left: 125, memory: [{ slot: DIMM_A1, size_gb: 8 }, { slot: DIMM_B1, size_gb: 8 }] }
+    - name: compute-2
+      model: Harbour R340
+      serial: HR24-K112
+      bought_days_ago: 600
+      warranty_days_left: 1225
+      memory: [{ slot: DIMM_A1, size_gb: 8 }, { slot: DIMM_A2, size_gb: 8 }, { slot: DIMM_B1, size_gb: 8 }, { slot: DIMM_B2, size_gb: 8 }]
+      faults: [{ part: board, hours_ago: 0 }]
+  spares:
+    - { model: Harbour R360, serial: HR26-K201, warranty_days_left: 1825, vcpus: 16, ram_mb: 65536, disk_gb: 2000, memory: [{ slot: DIMM_A1, size_gb: 32 }, { slot: DIMM_B1, size_gb: 32 }] }
+  deploy_host:
+    files:
+      servers.csv: |
+        name,model,serial,warranty (months left)
+        control-1,Harbour R220,HR22-C014,36
+        compute-1,Harbour R220,HR21-K307,4
+        compute-2,Harbour R340,HR24-K112,40
+
+objectives:
+  - id: db
+    text: "`db` runs again, on `compute-1`."
+    check: { resource: server, name: db, where: { status: ACTIVE, host: compute-1 } }
+    hints:
+      - "Is the server really off? `ipmitool -H compute-2-bmc power status`. Does it start? `ipmitool -H compute-2-bmc power on`, then look again. Its log says why it does not: `sel list`."
+      - "A live migration needs a server that runs. This one is dead, so the VM is built again elsewhere: `openstack server evacuate` and its ID. Do not add `--wait`."
+      - "After an evacuation, the VM is `SHUTOFF`, and waits for you: `openstack server start` and its ID."
+
+  - id: machine
+    text: "The server of the shelf is in the place of `compute-2`, and your computer accepts its key."
+    check: { resource: host, name: compute-2, where: { serial: HR26-K201, healthy: true, known: true } }
+    hints:
+      - "`remote-hands shelf` shows what you have. `remote-hands replace compute-2` puts it in the rack."
+      - "Another machine, other SSH keys: `ssh-keygen -R compute-2`, then `ssh compute-2 uptime`."
+
+  - id: joined
+    text: "The new `compute-2` works: 9 healthy containers, a service `up` and `enabled`, an agent of Neutron that is alive."
+    check:
+      - { resource: host, name: compute-2, where: { serial: HR26-K201, complete: true, sick: "", service: up, enabled: true, in_lists: nova } }
+      - { resource: host, name: compute-2, where: { network_agent: up, in_lists: neutron } }
+    hints:
+      - "The steps of a new compute, with `--limit compute-2`: `bootstrap-servers`, `prechecks` with `--use-test-images`, `pull`, `deploy`."
+
+  - id: proof
+    text: "A new VM, `proof`, runs on `compute-2`."
+    check: { resource: server, name: proof, where: { status: ACTIVE, host: compute-2 } }
+    hints:
+      - "`openstack server create --image cirros --flavor m1.tiny --network demo-net proof`. Nova prefers the server with the most free memory: now, this is `compute-2`."
+
+  - id: register
+    text: "The file `servers.csv` describes the machine that is in the rack."
+    check:
+      - { resource: deploy, name: deploy, where: { register_right: true } }
+      - { resource: host, name: compute-2, where: { serial: HR26-K201 } }
+    hints:
+      - "The name is the same, the machine is not. Read its number: `ssh compute-2 dmidecode -s system-serial-number`. Then change the line of `compute-2`: `nano servers.csv`"
+
+  - id: shop
+    text: "`shop` answers all the time."
+    keep: true
+    check: { resource: server, name: shop, where: { status: ACTIVE, interrupted: false, reachable: icmp } }
+    hints: []
+
+solution:
+  - openstack compute service list
+  - ipmitool -H compute-2-bmc power status
+  - ipmitool -H compute-2-bmc sel list
+  - openstack server evacuate $(openstack server list --all-projects --host compute-2 -f value -c ID)
+  - sleep 20
+  - openstack server start db
+  - sleep 10
+  - openstack server list --long -c Name -c Status -c Host
+  - remote-hands shelf
+  - remote-hands replace compute-2
+  - ssh-keygen -R compute-2
+  - ssh compute-2 uptime
+  - kolla-ansible bootstrap-servers -i multinode --limit compute-2 > boot.txt
+  - kolla-ansible prechecks -i multinode --limit compute-2 --use-test-images > checks.txt
+  - kolla-ansible pull -i multinode --limit compute-2 > pull.txt
+  - kolla-ansible deploy -i multinode --limit compute-2 > deploy.txt
+  - sleep 40
+  - openstack compute service list
+  - openstack server create --image cirros --flavor m1.tiny --network demo-net proof
+  - sleep 15
+  - openstack server list --long -c Name -c Status -c Host
+  - ssh compute-2 dmidecode -s system-serial-number
+  - sed -i 's/^compute-2,.*/compute-2,Harbour R360,HR26-K201,60/' servers.csv
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: the machine is replaced before the VM is saved
+    commands:
+      - remote-hands replace compute-2 || true
+    open: [db, machine, joined, proof, register]
+  - name: the VM is not started after the evacuation
+    commands:
+      - openstack server evacuate $(openstack server list --all-projects --host compute-2 -f value -c ID)
+      - sleep 20
+    open: [db, machine, joined, proof, register]
+  - name: another disk is put in a dead server
+    commands:
+      - openstack server evacuate $(openstack server list --all-projects --host compute-2 -f value -c ID)
+      - sleep 20
+      - openstack server start db
+      - sleep 10
+      - remote-hands reinstall compute-2 || true
+    open: [machine, joined, proof, register]
+
+learn_more:
+  - { title: "Removing or replacing a compute node in a Kolla-Ansible deployment", url: "https://academy.ozarland.com/deploy/operations/removing-or-replacing-a-compute-node/" }
