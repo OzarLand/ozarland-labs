@@ -1,0 +1,106 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 71
+title: The first disk of a VM, in Ceph
+summary: Give the VMs a root disk that no server owns. Change one empty server first, because the VMs that run would not start again.
+level: advanced
+minutes: 35
+releases: ["2026.1"]
+cloud: island-ceph
+changes:
+  deploy_host:
+    # The past of the cloud, without Nova in Ceph.
+    past:
+      - replace:
+          - { file: /home/learner/multinode, from: "[storage]\n", to: "[storage]\ncontrol-1\n" }
+        append:
+          /etc/kolla/globals.yml: |
+
+            # The storage is in Ceph.
+            glance_backend_ceph: "yes"
+            enable_cinder: "yes"
+            cinder_backend_ceph: "yes"
+            enable_cinder_backup: "no"
+        write:
+          /etc/kolla/config/glance.conf: |
+            [DEFAULT]
+            show_image_direct_url = True
+          /etc/kolla/config/glance/ceph.conf: &conf |
+            [global]
+            fsid = 74b36b68-a0fa-4068-ab0a-b33c2fbaae94
+            mon_host = [v2:192.0.2.31:3300/0,v1:192.0.2.31:6789/0] [v2:192.0.2.32:3300/0,v1:192.0.2.32:6789/0] [v2:192.0.2.33:3300/0,v1:192.0.2.33:6789/0]
+          /etc/kolla/config/glance/ceph.client.glance.keyring: |
+            [client.glance]
+            key = AQBcGitpAAAAABAAt+NXEqH+pIMSEVbgct2Ltw==
+          /etc/kolla/config/cinder/ceph.conf: *conf
+          /etc/kolla/config/cinder/cinder-volume/ceph.client.cinder.keyring: &cinder |
+            [client.cinder]
+            key = AQBcGitpAAAAABAAjAWcmLoBaJNo/BO1Vk/jww==
+          /etc/kolla/config/nova/ceph.client.cinder.keyring: *cinder
+        run: kolla-ansible deploy -i multinode
+
+objectives:
+  - id: empty
+    text: "`compute-2` is empty: `db` runs on `compute-1`, and did not stop."
+    check: { resource: server, name: db, where: { status: ACTIVE, host: compute-1, interrupted: false } }
+    hints:
+      - "First, no new VM there: `openstack compute service set --disable --disable-reason \"disks to Ceph\" compute-2 nova-compute`."
+      - "The disk of `db` is a file of `compute-2`, so it moves with the VM: `openstack server migrate --live-migration --block-migration db`. Give it a minute."
+
+  - id: switch
+    text: "Nova puts the disks of new VMs in Ceph on `compute-2`, and only there. The service accepts VMs again."
+    check:
+      - { resource: host, name: compute-2, where: { vm_disks: ceph, service: up, enabled: true } }
+      - { resource: host, name: compute-1, where: { vm_disks: local, service: up } }
+    hints:
+      - "Nova has the key of `client.cinder` since the volumes. It also needs the address of Ceph this time: copy the file of Cinder, `cp /etc/kolla/config/cinder/ceph.conf /etc/kolla/config/nova/`."
+      - "The setting is `nova_backend_ceph`. In `globals.yml`, it is for all the servers. For one server, write it in `multinode`, on the line of this server in the group `[compute]`: `compute-2 nova_backend_ceph=yes`."
+      - "`kolla-ansible reconfigure -i multinode -t nova --limit compute-2`, then `openstack compute service set --enable compute-2 nova-compute`."
+
+  - id: proof
+    text: "A new VM, `proof`, runs on `compute-2` with its disk in the pool `vms`."
+    check: { resource: server, name: proof, where: { status: ACTIVE, host: compute-2, disk: ceph } }
+    hints:
+      - "`openstack server create --image cirros --flavor m1.tiny --network demo-net proof`. `compute-2` is empty, so Nova prefers it."
+      - "Look at Ceph: `ssh ceph-1 rbd ls -l vms`. The name of the disk is the ID of the VM."
+      - "The VM is in `ERROR`? `openstack server show proof -c fault`. Nova may lack the address of Ceph."
+
+  - id: shop
+    text: "`shop` never stopped, and it could start again: its disk is where its server looks for it."
+    keep: true
+    check:
+      - { resource: server, name: shop, where: { status: ACTIVE, interrupted: false, disk: local } }
+      - { resource: host, name: compute-1, where: { vm_disks: local } }
+    hints: []
+
+solution:
+  - openstack compute service set --disable --disable-reason "disks to Ceph" compute-2 nova-compute
+  - openstack server migrate --live-migration --block-migration db
+  - sleep 90
+  - openstack server list --long -c Name -c Status -c Host
+  - cp /etc/kolla/config/cinder/ceph.conf /etc/kolla/config/nova/
+  - sed -i '/^.compute.$/,/^.monitoring.$/ s/^compute-2$/compute-2 nova_backend_ceph=yes/' multinode
+  - grep -n compute-2 multinode
+  - kolla-ansible reconfigure -i multinode -t nova --limit compute-2 > run.txt
+  - tail -6 run.txt
+  - openstack compute service set --enable compute-2 nova-compute
+  - sleep 20
+  - openstack server create --image cirros --flavor m1.tiny --network demo-net proof
+  - sleep 20
+  - openstack server list --long -c Name -c Status -c Host
+  - ssh ceph-1 rbd ls -l vms
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: all the servers change at once
+    commands:
+      - cp /etc/kolla/config/cinder/ceph.conf /etc/kolla/config/nova/
+      - "echo 'nova_backend_ceph: \"yes\"' >> /etc/kolla/globals.yml"
+      - kolla-ansible reconfigure -i multinode -t nova > run.txt
+      - sleep 20
+    open: [empty, switch, proof, shop]
+
+learn_more:
+  - { title: "External Ceph, in Kolla-Ansible", url: "https://docs.openstack.org/kolla-ansible/2026.1/reference/storage/external-ceph-guide.html" }
+  - { title: "Block devices and OpenStack, in the documentation of Ceph", url: "https://docs.ceph.com/en/tentacle/rbd/rbd-openstack/" }

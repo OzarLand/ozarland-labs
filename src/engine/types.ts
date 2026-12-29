@@ -1,4 +1,6 @@
 /** The state of a fictional cloud. Plain data: it can be copied, saved and restored as JSON. */
+import type { StorageArray } from './array.ts';
+import type { Ceph } from './ceph.ts';
 import type { Fault, Spare } from './hardware.ts';
 
 export interface Image {
@@ -21,6 +23,8 @@ export interface Image {
   visibility?: string;
   owner?: string;
   created_at?: string;
+  /** Where Glance keeps its file, when the lab has Ceph. */
+  store?: 'file' | 'rbd';
   /** What its maker wrote on it. */
   properties?: Record<string, string>;
 }
@@ -241,7 +245,13 @@ export interface Server {
   /** The volumes that Nova believes it plugged. */
   mappings: { id: string; volume_id: string; device: string; attachment_id: string }[];
   /** The volumes that the hypervisor gave to the VM. */
-  disks: { volume_id: string; device: string }[];
+  disks: { volume_id: string; device: string; paths?: string[]; opened_at?: number }[];
+  /** A disk gave it errors, and its system made it read-only until the next start. */
+  disk_errors?: true;
+  /** Where its own disk is, when the lab has Ceph. */
+  disk?: 'local' | 'ceph';
+  /** Its disk was lost with its host, and made again from the image. */
+  disk_lost?: true;
   /** The learner has an account inside, and may log in. */
   open: boolean;
   actions: Action[];
@@ -259,6 +269,9 @@ export interface Volume {
   user_id: string;
   created_at: number;
   updated_at: number;
+  /** Its type, when it is not the usual one, and the backend that holds it, when there are several. */
+  type?: string;
+  backend?: string;
   task: VolumeTask | null;
 }
 
@@ -273,6 +286,14 @@ export interface VolumeTask {
   server_id?: string;
   attachment_id?: string;
   request_id?: string;
+}
+
+export interface VolumeType {
+  id: string;
+  name: string;
+  description: string | null;
+  is_public: boolean;
+  extra_specs: Record<string, string>;
 }
 
 /** What Cinder knows of a volume plugged into a VM. */
@@ -476,6 +497,10 @@ export interface CloudState {
   outside?: { cidr: string; gateway: string };
   /** The other networks that reach the servers. */
   cables?: Cable[];
+  /** The storage beside the cloud: a Ceph cluster, and an array. */
+  ceph?: Ceph;
+  array?: StorageArray;
+  volume_types?: VolumeType[];
   /** What happens in the years to come, and how many of these events are past. */
   timeline?: { events: TimelineEvent[]; done: number };
   /** The servers on the shelf, that can take the place of another one. */
@@ -603,6 +628,8 @@ export interface DeployedContainer {
   started_at: number | null;
   /** Kolla-Ansible stopped it, or someone else, or it cannot start. */
   stopped_at?: number;
+  /** `cinder_volume`, `glance_api`: the storage that it could open at its last start, by the name of the backend. */
+  opened?: string[];
   /** It stops at each start, and its unit starts it again: since when. */
   failing_since?: number;
   /** What it wrote in its log since the start of the lab. Only for the database and the Open vSwitch agent. */

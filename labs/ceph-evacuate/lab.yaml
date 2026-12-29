@@ -1,0 +1,78 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 72
+title: A server dies, the disk stays
+summary: The server of the database is dead. Its disk and its volume are in Ceph, so start it elsewhere with all its data.
+level: advanced
+minutes: 20
+releases: ["2026.1"]
+cloud: island-ceph
+changes:
+  hosts:
+    - { name: compute-2, fault: no-power }
+  volumes:
+    - { name: orders, size: 100, used: 24, server: db }
+
+objectives:
+  - id: alone
+    text: "Two VMs must never write to the same disk. What does Ceph say about the disk of `db` now?"
+    question:
+      choices:
+        - text: "compute-2 still has it open: do not touch it"
+          why: "A server that lives shows its address under Watchers. Look again at the disk of db, whose name starts with its ID."
+        - text: "Nobody has it open"
+          correct: true
+          why: "Watchers: none. A client that dies disappears from this list after 30 seconds. It is a second proof, beside the power of the server."
+        - text: "Ceph does not know who opens a disk"
+          why: "It does. Each client that opens a disk leaves its address there, for as long as it lives: rbd status shows it."
+      shown_by: "ssh ceph-1 rbd status vms/$(openstack server show db -f value -c id)_disk"
+      shows: "Watchers: none"
+    hints:
+      - "`openstack server show db -f value -c id` gives the ID of the VM. Its disk is `vms/ID_disk`."
+      - "`ssh ceph-1 rbd status vms/ID_disk`, with this ID. Compare with the disk of `shop`, which runs."
+
+  - id: db
+    text: "`db` runs on `compute-1`, with the disk that it had."
+    check: { resource: server, name: db, where: { status: ACTIVE, host: compute-1, disk: ceph, disk_lost: false } }
+    hints:
+      - "Is the server really off? `ipmitool -H compute-2-bmc power status`."
+      - "`openstack server evacuate` and the ID of `db`. A minute later, the VM is on `compute-1`, and stopped: `openstack server start db`."
+
+  - id: volume
+    text: "Its volume `orders` followed it."
+    check:
+      - { resource: volume, name: orders, where: { status: in-use, server: db, in_vm: db } }
+      - { resource: server, name: db, where: { status: ACTIVE, host: compute-1 } }
+    hints:
+      - "Nothing more to do: Nova closes the volume on the old server, and opens it on the new one. `openstack volume list` shows it."
+
+solution:
+  - openstack compute service list
+  - ipmitool -H compute-2-bmc power status
+  - openstack server list --all-projects --host compute-2
+  - ssh ceph-1 rbd ls -l vms
+  - ssh ceph-1 rbd status vms/$(openstack server show db -f value -c id)_disk
+  - openstack server evacuate $(openstack server show db -f value -c id)
+  - sleep 30
+  - openstack server start db
+  - sleep 15
+  - openstack server list --long -c Name -c Status -c Host
+  - openstack volume list
+  - ssh ceph-1 rbd status vms/$(openstack server show db -f value -c id)_disk
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: the VM is not started after the evacuation
+    commands:
+      - openstack server evacuate $(openstack server show db -f value -c id)
+      - sleep 30
+    open: [alone, db, volume]
+  - name: a live migration from a dead server
+    commands:
+      - openstack server migrate --live-migration db || true
+      - sleep 30
+    open: [alone, db, volume]
+
+learn_more:
+  - { title: "Evacuate instances, in the documentation of Nova", url: "https://docs.openstack.org/nova/2026.1/admin/evacuate.html" }

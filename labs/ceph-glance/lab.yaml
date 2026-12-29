@@ -1,0 +1,89 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 69
+title: Put the images in Ceph
+summary: The images sit in one container, on one server. Send the new ones to Ceph, and do not lose the old ones on the way.
+level: advanced
+minutes: 30
+releases: ["2026.1"]
+cloud: island
+changes:
+  ceph: { prepared: true }
+
+objectives:
+  - id: store
+    text: "Glance writes new images in Ceph."
+    check: { resource: ceph, name: ceph, where: { glance_store: rbd } }
+    hints:
+      - "Two files first, in `/etc/kolla/config/glance/`: `ceph.conf` says where Ceph is, and `ceph.client.glance.keyring` holds the key. `ceph-1` writes both for you: `ceph config generate-minimal-conf` and `ceph auth get-or-create client.glance`."
+      - "`ssh ceph-1 ceph auth get-or-create client.glance > /etc/kolla/config/glance/ceph.client.glance.keyring`. The user exists, so this only shows its key. Make the folder before: `mkdir -p`."
+      - "In `globals.yml`: `glance_backend_ceph: \"yes\"`. Then `kolla-ansible reconfigure -i multinode -t glance`."
+      - "The run stops on `ceph.conf`? Ceph starts its lines with a tab, and Kolla-Ansible cannot read them. Remove the tabs: `sed -i 's/^\\t//' /etc/kolla/config/glance/ceph.conf`"
+
+  - id: old
+    text: "The old image `ubuntu-24.04` can still be read, with the new store."
+    check:
+      - { resource: image, name: ubuntu-24.04, where: { store: file, readable: true } }
+      - { resource: ceph, name: ceph, where: { glance_store: rbd } }
+    hints:
+      - "The old images did not move: they are files, in the container of Glance. Does Glance still know this store? Look at `enabled_backends` in `ssh control-1 cat /etc/kolla/glance-api/glance-api.conf`."
+      - "Kolla-Ansible turns the store of files off as soon as another one is on. Ask for both, with one more line in `globals.yml`: `glance_backend_file: \"yes\"`. Then run `reconfigure` again."
+
+  - id: raw
+    text: "The image `cirros-ceph` is in Ceph, as a raw disk."
+    check: { resource: image, name: cirros-ceph, where: { store: rbd, format: raw, status: active } }
+    hints:
+      - "Bring CirrOS here: `curl -LO https://github.com/cirros-dev/cirros/releases/download/0.6.3/cirros-0.6.3-x86_64-disk.img`. What is in it? `qemu-img info` and the name of the file."
+      - "`qemu-img convert -f qcow2 -O raw cirros-0.6.3-x86_64-disk.img cirros.raw`"
+      - "`openstack image create --disk-format raw --container-format bare --file cirros.raw cirros-ceph`. An image does not change its format: if you sent the other one, delete it, and create it again."
+
+  - id: vms
+    text: "`shop` and `db` never stopped."
+    keep: true
+    check:
+      - { resource: server, name: shop, where: { status: ACTIVE, interrupted: false } }
+      - { resource: server, name: db, where: { status: ACTIVE, interrupted: false } }
+    hints: []
+
+solution:
+  - mkdir -p /etc/kolla/config/glance
+  - ssh ceph-1 ceph config generate-minimal-conf > /etc/kolla/config/glance/ceph.conf
+  - "sed -i 's/^\\t//' /etc/kolla/config/glance/ceph.conf"
+  - ssh ceph-1 ceph auth get-or-create client.glance > /etc/kolla/config/glance/ceph.client.glance.keyring
+  - "echo 'glance_backend_ceph: \"yes\"' >> /etc/kolla/globals.yml"
+  - "echo 'glance_backend_file: \"yes\"' >> /etc/kolla/globals.yml"
+  - kolla-ansible reconfigure -i multinode -t glance > run.txt
+  - tail -6 run.txt
+  - ssh control-1 cat /etc/kolla/glance-api/glance-api.conf | grep -A1 'backend'
+  - sleep 10
+  - openstack image list
+  - curl -LO https://github.com/cirros-dev/cirros/releases/download/0.6.3/cirros-0.6.3-x86_64-disk.img
+  - qemu-img info cirros-0.6.3-x86_64-disk.img
+  - qemu-img convert -f qcow2 -O raw cirros-0.6.3-x86_64-disk.img cirros.raw
+  - openstack image create --disk-format raw --container-format bare --file cirros.raw cirros-ceph
+  - ssh ceph-1 rbd ls -l images
+  - openstack image show cirros-ceph -c properties
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: the store of files is forgotten
+    commands:
+      - mkdir -p /etc/kolla/config/glance
+      - ssh ceph-1 ceph config generate-minimal-conf | tr -d '\t' > /etc/kolla/config/glance/ceph.conf
+      - ssh ceph-1 ceph auth get-or-create client.glance > /etc/kolla/config/glance/ceph.client.glance.keyring
+      - "echo 'glance_backend_ceph: \"yes\"' >> /etc/kolla/globals.yml"
+      - kolla-ansible reconfigure -i multinode -t glance > run.txt
+    open: [old, raw]
+  - name: the tabs stay in ceph.conf
+    commands:
+      - mkdir -p /etc/kolla/config/glance
+      - ssh ceph-1 ceph config generate-minimal-conf > /etc/kolla/config/glance/ceph.conf
+      - ssh ceph-1 ceph auth get-or-create client.glance > /etc/kolla/config/glance/ceph.client.glance.keyring
+      - "printf 'glance_backend_ceph: \"yes\"\\nglance_backend_file: \"yes\"\\n' >> /etc/kolla/globals.yml"
+      - kolla-ansible reconfigure -i multinode -t glance > run.txt || true
+    open: [store, old, raw]
+
+learn_more:
+  - { title: "External Ceph, in Kolla-Ansible", url: "https://docs.openstack.org/kolla-ansible/2026.1/reference/storage/external-ceph-guide.html" }
+  - { title: "Where Cinder and Glance keep their data: LVM, Ceph or NFS", url: "https://academy.ozarland.com/deploy/storage/cinder-and-glance-backends-compared-lvm-ceph-nfs/" }

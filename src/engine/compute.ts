@@ -1,11 +1,13 @@
 /** Nova: flavors, key pairs, and the life of the VMs. */
 import { md5 } from 'js-md5';
+import { computeDisks, computeRefusal, imageReadable, isStranded, makeVmDisk, removeRbd, vmDisk } from './ceph.ts';
+import { hasStorage, ioOf, waitingDisk, reopen, startRefusal } from './backends.ts';
 import { noAnswer, rebuildDisks, serverVolumes, unplugVolumes } from './volumes.ts';
 import { ApiError, CLOUD_URL, json, notSimulated } from './http.ts';
 import type { ApiRequest, ApiResponse } from './http.ts';
 import type { Caller, Cloud } from './cloud.ts';
 import { carries, noteRefusal } from './switches.ts';
-import { agentReady, bindsPorts, dueAt, plugsNow, writeBindingFailure, hostAddress, instanceName, isUp, lastReport, leaveBehind, serviceUp } from './hosts.ts';
+import { agentReady, bindsPorts, dueAt, plugsNow, writeBindingFailure, hostAddress, instanceName, isUp, lastReport, leaveBehind, serviceUp, writeLog } from './hosts.ts';
 import { askAddress } from './dhcp.ts';
 import { newId, stableId } from './ids.ts';
 import { page } from './lists.ts';
@@ -44,7 +46,7 @@ export function settleServers(cloud: Cloud): void {
   for (;;) {
     const now = cloud.now();
     const due = cloud.state.servers
-      .map((server) => ({ server, at: dueAt(cloud.state, server) }))
+      .map((server) => ({ server, at: dueAt(cloud.state, server, now) }))
       .filter(({ at }) => at <= now)
       .sort((a, b) => a.at - b.at)[0];
     if (!due) return;
@@ -91,11 +93,15 @@ function applyStep(cloud: Cloud, server: Server, task: Task, at: number): void {
         plugServer(cloud, server, at);
         const host = cloud.state.hosts.find((h) => h.name === server.host)!;
         const away = server.network_ids.map((id) => cloud.state.networks.find((n) => n.id === id)!).find((n) => !bindsPorts(host, at) || !carries(cloud.state, host.name, n));
-        if (away) {
-          // Neutron refuses the port. The host gives the VM back, and Nova tries the next one.
-          const port = cloud.state.ports.find((p) => p.device_id === server.id && p.network_id === away.id)!.id;
-          writeBindingFailure(host, server.id, port, at);
-          noteRefusal(cloud.state, port, host.name, away, at);
+        const why = away ? undefined : diskRefusal(cloud.state, server, host, at);
+        if (away || why) {
+          // Neutron refuses the port, or the disk cannot be made. The host gives the VM back, and Nova tries the next one.
+          if (why) writeBuildFailure(host, server.id, why, at);
+          else if (away) {
+            const port = cloud.state.ports.find((p) => p.device_id === server.id && p.network_id === away.id)!.id;
+            writeBindingFailure(host, server.id, port, at);
+            noteRefusal(cloud.state, port, host.name, away, at);
+          }
           unplugServer(cloud, server);
           const tried = [...(task.tried ?? []), host.name];
           server.host = null;
@@ -111,6 +117,10 @@ function applyStep(cloud: Cloud, server: Server, task: Task, at: number): void {
         server.host = null;
         return fail(NETWORK_REFUSED(server.id));
       } else {
+        if (hasStorage(cloud.state)) {
+          server.disk = computeDisks(cloud.state, server.host!);
+          if (server.disk === 'ceph') makeVmDisk(cloud.state, server, cloud.state.images.find((i) => i.id === server.image_id), flavorOf(cloud.state, server).disk, at);
+        }
         server.launched_at = at;
         portsTo('ACTIVE');
         askAddress(cloud.state, server, at);
@@ -120,6 +130,7 @@ function applyStep(cloud: Cloud, server: Server, task: Task, at: number): void {
     case 'delete':
       unplugServer(cloud, server);
       unplugVolumes(cloud.state, server);
+      removeRbd(cloud.state, 'vms', vmDisk(server.id));
       cloud.state.servers = cloud.state.servers.filter((s) => s.id !== server.id);
       return;
     case 'stop':
@@ -127,18 +138,43 @@ function applyStep(cloud: Cloud, server: Server, task: Task, at: number): void {
       portsTo('DOWN');
       return finish('stopped');
     case 'reboot':
-      server.interrupted = true;
+    case 'start': {
+      if (task.name === 'reboot') server.interrupted = true;
+      const builds = task.hard || task.name === 'start';
+      const why = builds && hasStorage(cloud.state) ? bootRefusal(cloud.state, server, at) : undefined;
+      if (why) {
+        writeStartFailure(cloud.state.hosts.find((h) => h.name === server.host)!, server.id, why, at);
+        portsTo('DOWN');
+        server.actions.at(-1)!.message = 'Error';
+        return finish(task.hard ? 'error' : 'stopped');
+      }
       if (task.hard) rebuildDisks(cloud.state, server);
+      else if (builds) server.disks = server.mappings.map(({ volume_id, device }) => ({ volume_id, device }));
+      if (builds) reopen(cloud.state, server, server.host!, at);
       askAddress(cloud.state, server, at);
       portsTo('ACTIVE');
       return finish('active');
-    case 'start':
-      server.disks = server.mappings.map(({ volume_id, device }) => ({ volume_id, device }));
-      askAddress(cloud.state, server, at);
-      portsTo('ACTIVE');
-      return finish('active');
+    }
   }
 }
+
+/** What stops a host from making the disk of a new VM. */
+function diskRefusal(state: CloudState, server: Server, host: Host, at: number): string | undefined {
+  if (!hasStorage(state)) return undefined;
+  const image = state.images.find((i) => i.id === server.image_id);
+  if (image && !imageReadable(state, image, host.name, at)) return `glanceclient.exc.HTTPInternalServerError: HTTP 500 Internal Server Error: The server has either erred or is incapable of performing the requested operation.`;
+  return computeDisks(state, host.name) === 'ceph' ? computeRefusal(state, host.name, at) : undefined;
+}
+
+/** What stops a host from starting a VM that it has. */
+function bootRefusal(state: CloudState, server: Server, at: number): string | undefined {
+  return (server.disk === 'ceph' ? computeRefusal(state, server.host!, at) : undefined) ?? startRefusal(state, server, server.host!, at);
+}
+
+const writeBuildFailure = (host: Host, id: string, why: string, at: number) =>
+  writeLog(host, at, 'ERROR', 'nova.compute.manager', `[instance: ${id}] Failed to build and run instance: ${why}`, `None req-${stableId(`${id} ${host.name} build`)}`);
+const writeStartFailure = (host: Host, id: string, why: string, at: number) =>
+  writeLog(host, at, 'ERROR', 'nova.virt.libvirt.driver', `[instance: ${id}] Failed to start libvirt guest: ${why}`, `None req-${stableId(`${id} ${at}`)}`);
 
 export function serverStatus(server: Server): string {
   if (server.task?.name === 'reboot') return 'REBOOT';
@@ -317,6 +353,9 @@ function serverView(c: Context, server: Server, version: number) {
   };
 }
 
+/** The kernel of Linux, when a disk does not answer for two minutes. */
+const hung = (disk: string) => [`INFO: task jbd2/${disk}-8:187 blocked for more than 120 seconds.`, '"echo 0 > /proc/sys/kernel/hung_task_timeout_secs" disables this message.'];
+
 /** What a VM has written on its console so far. A few lines, not a real boot. */
 function consoleText(cloud: Cloud, server: Server, image: Image | undefined): string {
   if (!server.launched_at) return '';
@@ -324,6 +363,9 @@ function consoleText(cloud: Cloud, server: Server, image: Image | undefined): st
   if (server.online && server.metadata_answer === 'missed') lines.push('Metadata: 20 requests to http://169.254.169.254 failed, no public key received');
   else if (server.online) lines.push(server.key_name ? `Public key "${server.key_name}" received from the metadata service` : 'Metadata: received, without a public key');
   lines.push('', image?.login ?? '', `${server.name} login: `);
+  const io = ioOf(cloud.state, server, cloud.now());
+  if (io !== 'ok') lines.push('', ...hung(waitingDisk(cloud.state, server, cloud.now()) ?? 'vdb'));
+  if (io === 'errors') lines.push('Buffer I/O error on dev vdb, logical block 0, async page read', 'EXT4-fs (vdb): Remounting filesystem read-only');
   return lines.join('\n');
 }
 
@@ -515,13 +557,18 @@ function act(c: Context, server: Server, body: Record<string, any>, req: ApiRequ
     startTask(cloud, server, task, duration);
     return json(202, null);
   };
+  const stranded = () => {
+    if (hasStorage(state) && isStranded(state, server)) throw unknown(`The disk of ${server.name} is a file of ${server.host}, and Nova there now looks for the disks in Ceph. What becomes of this VM when it starts again is not simulated. Move the VMs away before you change where Nova puts the disks.`);
+  };
   switch (name) {
     case 'os-start':
+      stranded();
       return begin('start', 'start', ['stopped'], PACE.start);
     case 'os-stop':
       return begin('stop', 'stop', ['active', 'error'], PACE.stop);
     case 'reboot': {
       const hard = body.reboot?.type === 'HARD';
+      if (hard) stranded();
       const answer = begin('reboot', 'reboot', ['active', ...(hard ? (['stopped', 'error'] as const) : [])], PACE.reboot);
       server.task!.hard = hard;
       return answer;

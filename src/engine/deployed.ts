@@ -1,5 +1,6 @@
 /** The files that Kolla-Ansible puts under `/etc/kolla` on a host, and the copies that the containers make of them. */
 import { md5 } from 'js-md5';
+import { noteOpened } from './backends.ts';
 import type { CloudState, DeployedContainer, Deployment, Host } from './types.ts';
 
 export const HOME = '/home/learner';
@@ -120,11 +121,13 @@ export function filesToLoad(d: Deployment, host: string, container: string): Rec
 }
 
 /** A container starts, and reads its files again. False when it cannot. Without `kolla-ansible` in the lab, all is well. */
-export function loadFiles({ deployment }: CloudState, host: Host, container: string): boolean {
+export function loadFiles(state: CloudState, host: Host, container: string, now = 0): boolean {
+  const { deployment } = state;
   const kept = deployment?.hosts[host.name]?.containers[container];
   if (!kept) return true;
   const loaded = filesToLoad(deployment!, host.name, container);
   if (loaded) kept.loaded = loaded;
+  if (loaded) noteOpened(state, container, kept, now);
   return loaded !== undefined;
 }
 

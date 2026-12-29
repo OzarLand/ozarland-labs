@@ -1,4 +1,9 @@
 /** Turns the short description of a cloud (`clouds/*.yaml`) into the full state the engine plays. */
+import { buildArray } from './array.ts';
+import type { ArrayDescription } from './array.ts';
+import { backendNamed, backendsOf, hasStorage, makeVolume, openedStorage, plugVolume } from './backends.ts';
+import { breakCeph, buildCeph, fillCeph } from './ceph.ts';
+import type { CephDescription } from './ceph.ts';
 import { certificatesOf, renewedCertificate } from './certificates.ts';
 import { fingerprint } from './compute.ts';
 import { believes } from './mtu.ts';
@@ -29,6 +34,8 @@ export interface PastStep {
   write?: Record<string, string>;
   /** Another `passwords.yml` takes the place of the first one, which stays beside it as `passwords.yml.old`. */
   new_passwords?: boolean;
+  /** In a file that exists, a text that is there once, and what is in its place. */
+  replace?: { file: string; from: string; to: string }[];
   /** Text added at the end of files that exist. */
   append?: Record<string, string>;
   run?: string;
@@ -122,11 +129,17 @@ export interface CloudDescription {
   timeline?: TimelineEvent[];
   /** What is already done there. By default, all of it: Kolla-Ansible has deployed the cloud. */
   deploy_host?: DeployHost;
+  /** The storage beside the cloud: a Ceph cluster, and an array. Only with a cloud in service. */
+  ceph?: CephDescription;
+  array?: ArrayDescription;
+  volume_types?: { name: string; backend_name?: string }[];
   flavors: { name: string; id: string; vcpus: number; ram_mb: number; disk_gb: number }[];
   images: {
     name: string;
     size_mb: number;
     disk_mb: number;
+    /** `qcow2` when it says nothing. */
+    format?: 'qcow2' | 'raw';
     min_disk_gb?: number;
     min_ram_mb?: number;
     os_distro?: string;
@@ -173,6 +186,11 @@ export interface CloudDescription {
     size: number;
     /** The VM that has it. */
     server?: string;
+    /** In a cloud with several backends. */
+    type?: string;
+    backend?: string;
+    /** In GiB. */
+    used?: number;
     /**
      * Someone asked to detach it, and it never ended. `waiting`: for the agent of the host. `lost`: that agent was
      * restarted meanwhile. `refused`: the VM gave it back, and `cinder-volume` was not there to hear it.
@@ -289,6 +307,9 @@ export function buildCloud(d: CloudDescription, now = Date.now(), kolla?: KollaS
     ...(d.outside ? { outside: d.outside } : {}),
     ...(d.cables ? { cables: d.cables } : {}),
     ...(d.road_mtu ? { road_mtu: d.road_mtu } : {}),
+    ...(d.ceph ? { ceph: buildCeph(d.ceph, now) } : {}),
+    ...(d.array ? { array: buildArray(d.array, now) } : {}),
+    ...(d.volume_types ? { volume_types: d.volume_types.map(({ name, backend_name }) => ({ id: stableId(`volume type ${name}`), name, description: null, is_public: true, extra_specs: (backend_name ? { volume_backend_name: backend_name } : {}) as Record<string, string> })) } : {}),
     ...(d.spares ? { spares: structuredClone(d.spares) } : {}),
     ...(d.timeline ? { timeline: { events: structuredClone(d.timeline), done: 0 } } : {}),
     projects: fresh ? [admins, { id: stableHex('project service'), name: 'service' }] : [project, admins],
@@ -303,7 +324,7 @@ export function buildCloud(d: CloudDescription, now = Date.now(), kolla?: KollaS
       virtual_size: i.disk_mb * MIB,
       min_disk: i.min_disk_gb ?? 0,
       min_ram: i.min_ram_mb ?? 0,
-      disk_format: 'qcow2',
+      disk_format: i.format ?? 'qcow2',
       ...(i.os_distro ? { os_distro: i.os_distro } : {}),
       ...(i.login ? { login: i.login } : {}),
     })),
@@ -536,9 +557,22 @@ export function buildCloud(d: CloudDescription, now = Date.now(), kolla?: KollaS
       noteRefusal(state, stableId(`port ${s.name} ${name}`), name, state.networks.find((n) => n.name === s.network)!, at + 5000 + i * 10_000);
     });
   }
+  if (hasStorage(state)) fillStorage(state, now);
   for (const v of d.volumes ?? []) addVolume(state, v, now);
+  if (state.ceph) breakCeph(state.ceph, d.ceph!.faults ?? [], now);
   for (const a of d.leftover_allocations ?? []) addLeftover(state, a, now);
   return state;
+}
+
+/** The containers have opened their storage long ago, before anything went wrong. */
+function fillStorage(state: CloudState, now: number): void {
+  fillCeph(state, now);
+  for (const { containers } of Object.values(state.deployment!.hosts)) {
+    for (const [name, container] of Object.entries(containers)) {
+      const opened = openedStorage(state, name, now);
+      if (opened) container.opened = opened;
+    }
+  }
 }
 
 type VolumeDescription = NonNullable<CloudDescription['volumes']>[number];
@@ -558,15 +592,19 @@ function addVolume(state: CloudState, v: VolumeDescription, now: number): void {
     user_id: state.users[0]!.id,
     created_at: created,
     updated_at: created,
+    ...(v.type ? { type: v.type } : {}),
+    ...(hasStorage(state) ? { backend: v.backend ?? backendsOf(state)[0]!.name } : {}),
     task: null,
   };
   state.volumes.push(volume);
+  if (backendNamed(state, volume.backend)) makeVolume(state, volume, created, (v.used ?? v.size * 0.4) * 1024 ** 3);
   if (!server) return;
   const device = `/dev/vd${'bcdefgh'[server.mappings.length]}`;
   const attachment_id = stableId(`attachment ${v.name}`);
   state.attachments.push({ id: attachment_id, volume_id: id, server_id: server.id, device, status: 'attached', attached_at: created + 600_000 });
   server.mappings.push({ id: stableId(`mapping ${v.name}`), volume_id: id, device, attachment_id });
-  if (v.detach !== 'refused') server.disks.push({ volume_id: id, device });
+  const { paths } = hasStorage(state) ? plugVolume(state, server, volume, server.host!, now) : {};
+  if (v.detach !== 'refused') server.disks.push({ volume_id: id, device, ...(paths ? { paths, opened_at: now } : {}) });
   if (!v.detach) return;
 
   // The fault of the host is a little older, or a little younger, than the request.

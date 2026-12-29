@@ -1,0 +1,116 @@
+# The island once its storage is in Ceph: images, volumes, and the disks of the VMs. Kolla-Ansible knows it since yesterday.
+title: The island, with Ceph
+release: "2026.1"
+project: island
+user: learner
+admin: true
+
+quota:
+  instances: 10
+  cores: 20
+  ram: 51200
+  key_pairs: 100
+  networks: 100
+  subnets: 100
+  routers: 10
+  floating_ips: 50
+  security_groups: 10
+  security_group_rules: 100
+  ports: 500
+
+control_hosts:
+  - { name: control-1, vcpus: 8, ram_mb: 16384, disk_gb: 500 }
+hosts:
+  - { name: compute-1, vcpus: 8, ram_mb: 16384, disk_gb: 500 }
+  - { name: compute-2, vcpus: 16, ram_mb: 32768, disk_gb: 1000 }
+
+ceph:
+  prepared: true
+  used_gb: { images: 30, volumes: 260, backups: 20, vms: 90 }
+
+deploy_host:
+  servers: empty
+  kolla_ansible: active
+  interfaces: [ens3, ens4]
+  inventory: ready
+  configuration: ready
+  prepared: true
+  deployed: true
+  in_service: true
+  past:
+    - replace:
+        - { file: /home/learner/multinode, from: "[storage]\n", to: "[storage]\ncontrol-1\n" }
+      append:
+        /etc/kolla/globals.yml: |
+
+          # The storage is in Ceph.
+          glance_backend_ceph: "yes"
+          nova_backend_ceph: "yes"
+          enable_cinder: "yes"
+          cinder_backend_ceph: "yes"
+          enable_cinder_backup: "no"
+      write:
+        /etc/kolla/config/glance.conf: |
+          [DEFAULT]
+          show_image_direct_url = True
+        /etc/kolla/config/glance/ceph.conf: &conf |
+          [global]
+          fsid = 74b36b68-a0fa-4068-ab0a-b33c2fbaae94
+          mon_host = [v2:192.0.2.31:3300/0,v1:192.0.2.31:6789/0] [v2:192.0.2.32:3300/0,v1:192.0.2.32:6789/0] [v2:192.0.2.33:3300/0,v1:192.0.2.33:6789/0]
+        /etc/kolla/config/glance/ceph.client.glance.keyring: |
+          [client.glance]
+          key = AQBcGitpAAAAABAAt+NXEqH+pIMSEVbgct2Ltw==
+        /etc/kolla/config/cinder/ceph.conf: *conf
+        /etc/kolla/config/cinder/cinder-volume/ceph.client.cinder.keyring: &cinder |
+          [client.cinder]
+          key = AQBcGitpAAAAABAAjAWcmLoBaJNo/BO1Vk/jww==
+        /etc/kolla/config/nova/ceph.conf: *conf
+        /etc/kolla/config/nova/ceph.client.cinder.keyring: *cinder
+      run: kolla-ansible deploy -i multinode
+
+flavors:
+  - { id: "1", name: m1.tiny, vcpus: 1, ram_mb: 512, disk_gb: 1 }
+  - { id: "2", name: m1.small, vcpus: 1, ram_mb: 2048, disk_gb: 20 }
+  - { id: "3", name: m1.medium, vcpus: 2, ram_mb: 4096, disk_gb: 40 }
+
+images:
+  - name: cirros
+    size_mb: 112
+    disk_mb: 112
+    format: raw
+    os_distro: cirros
+    login: "login as 'cirros' user. default password: 'gocubsgo'. use 'sudo' for root."
+  - name: ubuntu-24.04
+    size_mb: 3584
+    disk_mb: 3584
+    format: raw
+    min_disk_gb: 10
+    min_ram_mb: 1024
+    os_distro: ubuntu
+
+outside: { cidr: 203.0.113.0/24, gateway: 203.0.113.1 }
+
+networks:
+  - name: demo-net
+    subnet: { name: demo-subnet, cidr: 10.0.0.0/24, dns: [192.0.2.53] }
+  - name: public1
+    external: true
+    subnet: { name: public1-subnet, cidr: 203.0.113.0/24 }
+
+routers:
+  - { name: demo-router, external: public1, address: 203.0.113.110, networks: [demo-net] }
+
+security_groups:
+  - name: web
+    description: Web servers
+    rules:
+      - { protocol: icmp }
+      - { protocol: tcp, ports: [22] }
+
+servers:
+  - { name: shop, image: ubuntu-24.04, flavor: m1.small, network: demo-net, address: 10.0.0.11, host: compute-1, status: ACTIVE, security_groups: [web] }
+  - { name: db, image: ubuntu-24.04, flavor: m1.medium, network: demo-net, address: 10.0.0.20, host: compute-2, status: ACTIVE }
+floating_ips:
+  - { address: 203.0.113.150, network: public1, server: shop }
+volumes:
+  - { name: orders, size: 100, used: 24, server: shop }

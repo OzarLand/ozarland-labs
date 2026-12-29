@@ -80,6 +80,12 @@ the servers lets pass (`src/engine/mtu.ts`).
 (`src/engine/hardware.ts`). The learner calls `remote-hands` to change a part, install a system again or replace a server by one of the `spares`.
 `timeline` lists events, days apart: `calendar next` goes to the next one. A part that gave a warning and that nobody changed fails 60 days later.
 
+`ceph` puts a Ceph cluster beside the cloud, on three servers of its own or more (`src/engine/ceph.ts`): with `prepared`, the pools and the users
+of OpenStack are there, and `faults` says what went wrong before the learner came. `array` puts a storage array there (`src/engine/array.ts`).
+The array and its program `array` are invented, because each maker has its own. Glance, Cinder and Nova use them only as far as the files that
+Kolla-Ansible wrote say so (`src/engine/backends.ts`). `clouds/island-ceph.yaml` is the island with its storage in Ceph, and
+`clouds/island-storage.yaml` adds the array.
+
 A file of `paths/` puts labs in an order. The home page shows the paths, and each has its own page. Every lab belongs to one,
 the playground excepted. A step without `lab` is one to come.
 

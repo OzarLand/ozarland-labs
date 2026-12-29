@@ -10,6 +10,12 @@ import type { DeployView, Files } from './deploy-files.ts';
 import type { CloudState, DeployedContainer, Host, Port } from '../engine/types.ts';
 import { serverStatus } from '../engine/compute.ts';
 import { agentAlive, kindsOf } from '../engine/agents.ts';
+import { arrayVolumeName, controllerUp } from '../engine/array.ts';
+import { backendNamed, backendsOf, hasStorage, ioOf } from '../engine/backends.ts';
+import { MIN_SIZE, computeDisks, glanceStores, groups, imageReadable, mayUse, osdDown, quorum, stored } from '../engine/ceph.ts';
+import { health } from '../engine/ceph-commands.ts';
+import { DEFAULT_TYPE } from '../engine/volume-types.ts';
+import { storageReadyAt } from '../engine/hosts.ts';
 import { computes } from '../engine/placement.ts';
 import { CONTAINERS } from '../engine/containers.ts';
 import { healthOf } from '../engine/health.ts';
@@ -53,7 +59,44 @@ export interface CloudView {
     host: string;
     /** It stopped running, or lost its network because of its host, at least once since the start. */
     interrupted: boolean;
+    /** Where its own disk is: `local`, `ceph`. Empty when the lab has no Ceph and no array. */
+    disk: string;
+    /** Its own disk was lost with its host, and made again from the image. */
+    disk_lost: boolean;
+    /** `waiting`: a disk does not answer it for now. `errors`: it waited too long. */
+    io: string;
+    /** Each of its volumes in the array has a way through both controllers. */
+    two_ways: boolean;
   }[];
+  /** `readable`: Glance can give it. */
+  image: { name: string; store: string; format: string; status: string; readable: boolean }[];
+  /** What each type of volume asks for. */
+  volume_type: { name: string; backend_name: string }[];
+  ceph: {
+    name: 'ceph';
+    health: string;
+    /** Every group has its three copies in their places. */
+    clean: boolean;
+    flags: string;
+    osds: number;
+    osds_up: number;
+    /** Pools ready for OpenStack, in one line. */
+    pools: string;
+    /** The three users of OpenStack that may use their pools and nothing more. */
+    users: string[];
+    /** The least number of copies that a group had since the start of the lab. */
+    worst_copies: number;
+    stopped_writes: boolean;
+    /** The servers that stayed off for twenty minutes, and came back. */
+    long_off: string;
+    moved: boolean;
+    /** The pools that hold something. */
+    used_pools: string[];
+    /** What someone put there by hand, object by object. */
+    objects: string[];
+    glance_store: string;
+  }[];
+  array: { name: string; software: string; ready: number; cinder_token: boolean; volumes: number }[];
   /** `dhcp`: a VM created now would get its address. `cable`: the networks of the real world where its packets arrive, on a cloud with Kolla-Ansible. */
   network: { name: string; external: boolean; subnets: string[]; dhcp: boolean; cable: string; mtu: number }[];
   subnet: { name: string; network: string; cidr: string; dhcp: boolean }[];
@@ -61,7 +104,8 @@ export interface CloudView {
   /** `answers`: its address outside answers to ping. */
   router: { name: string; external: string; networks: string[]; subnets: string[]; answers: boolean }[];
   /** `server` has it for Cinder, `in_vm` for the hypervisor. */
-  volume: { name: string; status: string; size: number; server: string; in_vm: string }[];
+  /** `backend`: `rbd-1` for Ceph, `Pure-FlashArray-iscsi` for the array. */
+  volume: { name: string; status: string; size: number; server: string; in_vm: string; backend: string; type: string }[];
   floating_ip: { name: string; network: string; server: string }[];
   security_group: { name: string }[];
   /** What the project holds, by names in one line: the check of a lab where something must go away. */
@@ -129,6 +173,10 @@ export interface CloudView {
     volume_group: string;
     /** Cinder answers, and a VM there can take a volume. */
     takes_volumes: boolean;
+    /** Where Nova puts the disks of new VMs: `local`, `ceph`. */
+    vm_disks: string;
+    /** The backends of Cinder that work there. */
+    backends: string;
     /** Containers that nobody stopped. */
     running: number;
     /** Full backups of the database on its disk. */
@@ -201,6 +249,49 @@ function restartedFirst({ deployment, hosts }: CloudState, host: Host): boolean 
   return Boolean(mine) && hosts.filter((h) => h !== host && h.role === 'compute').every((h) => (startOf(h) ?? Infinity) > mine! + SAME_RUN);
 }
 
+/** The users that Kolla-Ansible expects, and the pools where each one writes. */
+const WRITES: Record<string, string[]> = { 'client.glance': ['images'], 'client.cinder': ['vms', 'volumes'], 'client.cinder-backup': ['backups'] };
+
+function cephView({ ceph, ...rest }: CloudState, now: number): CloudView['ceph'] {
+  if (!ceph) return [];
+  const state = { ceph, ...rest };
+  const all = groups(ceph);
+  const names = ceph.pools.map((p) => p.name).filter((n) => n !== '.mgr');
+  const right = (name: string, pools: string[]) => {
+    const user = ceph.users.find((u) => u.name === name);
+    // Cinder also reads the images, to make a disk from them.
+    return Boolean(user) && /^(profile rbd|allow r)$/.test(user!.caps.mon ?? '') && names.every((p) => mayUse(user!, p, true) === pools.includes(p)) && (name !== 'client.cinder' || mayUse(user!, 'images', false));
+  };
+  return [{
+    name: 'ceph',
+    health: quorum(ceph, now).length ? health(ceph, now) : 'silent',
+    clean: all.every((g) => g.state === 'active+clean'),
+    flags: [...ceph.flags].sort().join(' '),
+    osds: ceph.osds.filter((o) => !o.destroyed).length,
+    osds_up: ceph.osds.filter((o) => !o.destroyed && !osdDown(o, now)).length,
+    pools: ceph.pools.filter((p) => p.application === 'rbd').map((p) => p.name).sort().join(' '),
+    users: Object.entries(WRITES).filter(([name, pools]) => right(name, pools)).map(([name]) => name.replace('client.', '')),
+    worst_copies: ceph.history.worst_copies,
+    stopped_writes: ceph.history.stopped_writes || ceph.history.worst_copies < MIN_SIZE,
+    long_off: ceph.history.long_off.join(' '),
+    moved: ceph.history.moved_bytes > 0,
+    used_pools: ceph.pools.filter((p) => stored(ceph, p) > 0 && p.name !== '.mgr').map((p) => p.name),
+    objects: ceph.objects.map((o) => o.name),
+    glance_store: glanceStores(state).default,
+  }];
+}
+
+function arrayView({ array: a, volumes }: CloudState, now: number): CloudView['array'] {
+  if (!a) return [];
+  return [{
+    name: a.name,
+    software: a.version,
+    ready: a.controllers.filter((c) => controllerUp(c, now)).length,
+    cinder_token: a.users.some((u) => u.name === 'cinder'),
+    volumes: volumes.filter((v) => a.volumes.some((x) => x.name === arrayVolumeName(v.id) && !x.destroyed_at)).length,
+  }];
+}
+
 /** An address of the Internet that no lab gives. */
 const STRANGER = '192.0.2.200';
 
@@ -256,6 +347,10 @@ export function viewOf(state: CloudState, files: Files = {}, now = Date.now() + 
           managed: state.hosts.some((h) => h.name === s.host && serviceUp(h, now)),
           host: s.host ?? '',
           interrupted: s.interrupted,
+          disk: s.disk ?? '',
+          disk_lost: s.disk_lost ?? false,
+          io: ioOf(state, s, now),
+          two_ways: s.disks.some((d) => d.paths) && s.disks.every((d) => !d.paths || (d.paths.length === 2 && d.paths.every((p) => state.array!.controllers.some((c) => c.name === p && controllerUp(c, now))))),
         };
       }),
     network: state.networks
@@ -301,8 +396,14 @@ export function viewOf(state: CloudState, files: Files = {}, now = Date.now() + 
         size: v.size,
         server: state.servers.find((s) => s.id === holder)?.name ?? '',
         in_vm: state.servers.filter((s) => s.disks.some((d) => d.volume_id === v.id)).map((s) => s.name).join(' '),
+        backend: backendNamed(state, v.backend)?.name ?? '',
+        type: v.type ?? DEFAULT_TYPE.name,
       };
     }),
+    image: state.images.map((i) => ({ name: i.name, store: i.store ?? '', format: i.disk_format, status: i.status ?? 'active', readable: imageReadable(state, i, undefined, now) })),
+    volume_type: (state.volume_types ?? []).map((t) => ({ name: t.name, backend_name: t.extra_specs.volume_backend_name ?? '' })),
+    ceph: cephView(state, now),
+    array: arrayView(state, now),
     security_group: own(state.security_groups).map((g) => ({ name: g.name })),
     project: [
       {
@@ -346,7 +447,9 @@ export function viewOf(state: CloudState, files: Files = {}, now = Date.now() + 
       dashboard_port: h.role === 'control' && 'horizon' in (state.deployment?.hosts[h.name]?.containers ?? {}) ? (portOf(state, 'horizon_front') ?? 0) : 0,
       certificate: h.role !== 'control' || !state.deployment ? '' : ({ [CURRENT]: 'current', [RENEWED]: 'renewed' } as const)[served(state) ?? ''] ?? '',
       volume_group: state.deployment?.hosts[h.name]?.disks?.find((d) => d.group)?.group ?? '',
-      takes_volumes: h.role === 'compute' && Boolean(state.deployment?.in_service && 'volume' in (endpoints(state) ?? {}) && isServed(state, 'volume')) && !lacksForVolumes(state, h.name).length,
+      takes_volumes: h.role === 'compute' && Boolean(state.deployment?.in_service && (!hasStorage(state) || storageReadyAt(state, now) <= now) && 'volume' in (endpoints(state) ?? {}) && isServed(state, 'volume')) && !lacksForVolumes(state, h.name).length,
+      vm_disks: h.role === 'compute' && hasStorage(state) ? computeDisks(state, h.name) : '',
+      backends: hasStorage(state) && 'cinder_volume' in (state.deployment!.hosts[h.name]?.containers ?? {}) ? backendsOf(state).filter((b) => storageReadyAt(state, now, [b.name]) <= now).map((b) => b.name).sort().join(' ') : '',
       running: Object.values(state.deployment?.hosts[h.name]?.containers ?? {}).filter((c) => !c.stopped_at).length,
       backups: backupsOf(state, h.name).length,
       backed_up_first: backedUpFirst(state, h.name),

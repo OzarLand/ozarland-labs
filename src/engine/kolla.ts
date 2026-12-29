@@ -129,9 +129,9 @@ const within = (path: string, { _original_basename: name }: Args): string => (pa
 
 function file({ deployment, host, args, dry }: Call): Answer {
   const place = deployment.hosts[host.name]!;
-  const { state = 'file' } = args;
   const path = within(args.path ?? args.dest ?? args.name, args);
   const known = path in place.files || place.folders.includes(path);
+  const { state = args.recurse && !known ? 'directory' : 'file' } = args;
   // With `--diff`, Ansible looks at what is there before it reads it.
   if (args._diff_peek) return { changed: false, path, state: path in place.files ? 'file' : known ? 'directory' : 'absent', appears_binary: false };
   if (state === 'absent') {
@@ -236,7 +236,7 @@ function startAgain(call: Call): Answer {
   }
   const folder = (args.volumes ?? []).map((v: string) => /^(\/etc\/kolla\/[^:]+?)\/?:\/var\/lib\/kolla\/config_files/.exec(v)?.[1]).find(Boolean);
   if (folder && folder !== folderOf(args.name)) kept.folder = folder;
-  if (!loadFiles(cloud.state, host, args.name)) {
+  if (!loadFiles(cloud.state, host, args.name, cloud.now())) {
     return failed(`Not simulated: a file that ${args.name} needs is missing in ${folderOf(args.name)}.`);
   }
   if (args.name === DATABASE) {

@@ -1,0 +1,91 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 75
+title: The storage is full
+summary: The VMs are running, and nothing answers. Nova sees no problem. Find what stops them, make room, and wake them up.
+level: advanced
+minutes: 25
+releases: ["2026.1"]
+cloud: island-ceph
+changes:
+  ceph:
+    used_gb: { images: 30, volumes: 260, vms: 90 }
+    objects:
+      - { pool: backups, name: dump-2026-09, size: 279172874240 }
+      - { pool: backups, name: dump-2026-10, size: 279172874240 }
+      - { pool: backups, name: dump-2026-11, size: 279172874240 }
+      - { pool: backups, name: dump-2026-12, size: 236223201280 }
+
+objectives:
+  - id: frozen
+    text: "Nova says that `shop` is `ACTIVE`. What does `shop` do?"
+    question:
+      choices:
+        - text: "It works. The problem is in the network"
+          why: "Its console says the opposite. The system inside talks about a task that is blocked."
+        - text: "It waits for its disk"
+          correct: true
+          why: "The system inside has waited for more than 120 seconds for a write. Nova only knows that the process of the VM exists. This is why the lists of OpenStack show no problem."
+        - text: "It stopped, and Nova has not seen it yet"
+          why: "The process of the VM runs, and it still writes on its console. It cannot write on its disk."
+      shown_by: "openstack console log show shop"
+      shows: "blocked for more than 120 seconds"
+    hints:
+      - "Look at the screen of the VM: `openstack console log show shop`, at the end."
+
+  - id: room
+    text: "No disk of Ceph is full any more, and Ceph says `HEALTH_OK`."
+    check: { resource: ceph, name: ceph, where: { health: HEALTH_OK } }
+    hints:
+      - "`ssh ceph-1 ceph health detail` says why nobody can write. `ssh ceph-1 ceph df` says which pool grew."
+      - "Which objects are in this pool? `ssh ceph-1 rados -p backups ls`. The island keeps the backups of the last two months, and forgot to remove the older ones."
+      - "Ceph holds all the changes when it is full, and a removal is a change. `ssh ceph-1 rados -p backups rm dump-2026-09 --force-full` passes."
+
+  - id: kept
+    text: "The backups of November and December are still there."
+    keep: true
+    check:
+      - { resource: ceph, name: ceph, where: { objects: dump-2026-11 } }
+      - { resource: ceph, name: ceph, where: { objects: dump-2026-12 } }
+    hints: []
+
+  - id: awake
+    text: "`shop` and `db` write again, and nobody restarted them."
+    check:
+      - { resource: server, name: shop, where: { status: ACTIVE, interrupted: false, io: ok } }
+      - { resource: server, name: db, where: { status: ACTIVE, interrupted: false, io: ok } }
+    hints:
+      - "Nothing to do on the VMs. As soon as Ceph has room, the writes that wait go through."
+
+solution:
+  - openstack server list
+  - openstack console log show shop --lines 4
+  - ssh ceph-1 ceph -s
+  - ssh ceph-1 ceph health detail
+  - ssh ceph-1 ceph df
+  - ssh ceph-1 rados -p backups ls
+  - ssh ceph-1 rados -p backups rm dump-2026-09 --force-full
+  - ssh ceph-1 rados -p backups rm dump-2026-10 --force-full
+  - ssh ceph-1 ceph -s
+  - openstack console log show shop --lines 4
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: the VMs are restarted
+    commands:
+      - openstack server reboot --hard shop || true
+      - openstack server reboot --hard db || true
+      - sleep 60
+    open: [frozen, room, awake]
+  - name: the removal waits like the rest
+    commands:
+      - ssh ceph-1 rados -p backups rm dump-2026-09 || true
+    open: [frozen, room, awake]
+  - name: all the backups go
+    commands:
+      - for m in 09 10 11 12; do ssh ceph-1 rados -p backups rm dump-2026-$m --force-full; done
+    open: [frozen, kept]
+
+learn_more:
+  - { title: "Health checks: OSD_FULL, in the documentation of Ceph", url: "https://docs.ceph.com/en/tentacle/rados/operations/health-checks/" }

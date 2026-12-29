@@ -18,6 +18,8 @@ import { newId } from './ids.ts';
 import { page } from './lists.ts';
 import { chooseHost, computes, flavorOf, noValidHost } from './placement.ts';
 import type { Host, Migration, Server, Task, VmState } from './types.ts';
+import { hasStorage, reopen } from './backends.ts';
+import { computeDisks, computeRefusal, imageReadable } from './ceph.ts';
 import { INSIST, moveVolumes } from './volumes.ts';
 
 export type Move = 'evacuate' | 'live-migrate' | 'migrate' | 'confirm' | 'revert';
@@ -31,6 +33,8 @@ export const MOVES: Record<Move, { action: string; status?: string; task_state: 
   revert: { action: 'revertResize', status: 'REVERT_RESIZE', task_state: 'resize_reverting', duration: 8_000 },
 };
 const SCHEDULE = 1_000;
+/** A disk that is a file of its host is copied whole through the network. */
+const COPY_DISK = 40_000;
 
 const RUNNING = { evacuate: 'pre-migrating', 'live-migrate': 'running', migrate: 'migrating' };
 const TYPES = { evacuate: 'evacuation', 'live-migrate': 'live-migration', migrate: 'migration' } as const;
@@ -73,9 +77,11 @@ export function applyMove(
     writeChoice(state, server, usable, at);
     const host = chooseHost(state, flavorOf(state, server), usable);
     if (!host) return giveUp(noValidHost(state, flavorOf(state, server)));
-    if (task.block) return giveUp(`${source.name} is not on local storage: Block migration can not be used with shared storage.`);
+    const local = hasStorage(state) && server.disk === 'local';
+    if (task.block === false && local) return giveUp(`${source.name} is not on shared storage: Shared storage live-migration requires either shared storage or boot-from-volume with no local disks.`);
+    if (task.block && !local) return giveUp(`${source.name} is not on local storage: Block migration can not be used with shared storage.`);
     note(RUNNING[name], host.name);
-    const next_at = task.started_at + MOVES[name].duration;
+    const next_at = task.started_at + MOVES[name].duration + (local && name !== 'evacuate' ? COPY_DISK : 0);
     server.task = { ...task, step: 'finish', host: host.name, next_at };
     if (name === 'evacuate' && server.mappings.length) server.task.deadline = next_at + INSIST;
     return;
@@ -88,6 +94,13 @@ export function applyMove(
   switch (task.name) {
     case 'evacuate': {
       const failed = server.vm_state === 'error';
+      if (hasStorage(state)) {
+        const image = state.images.find((i) => i.id === server.image_id);
+        const why = server.disk === 'ceph' ? computeRefusal(state, task.host!, at) : image && !imageReadable(state, image, task.host!, at) ? 'The image cannot be read.' : undefined;
+        if (why) return giveUp(why, 'failed');
+        // Its host had the only copy: Nova makes a new disk from the image.
+        if (server.disk === 'local') server.disk_lost = true;
+      }
       // Nova shows the name of an error that is not its own.
       if (!moveVolumes(state, server, hostNamed(cloud, task.host!)!, at)) return giveUp('ClientException', 'failed');
       leaveBehind(state, source, server, 'evacuated');
@@ -106,6 +119,7 @@ export function applyMove(
       // The host lost its power on the way: there is nothing left to copy.
       if (!runsOn(state, source, server.id)) return giveUp('The host of the VM went away.');
       server.host = task.host!;
+      reopen(state, server, server.host, at);
       note('completed');
       return finish('active');
     case 'migrate': {
@@ -116,6 +130,7 @@ export function applyMove(
       server.resized_from = from;
       if (from === 'active') askAddress(state, server, at);
       server.host = task.host!;
+      reopen(state, server, server.host, at);
       server.launched_at = at;
       note('finished');
       return finish('resized');
@@ -126,6 +141,7 @@ export function applyMove(
       forget(record.source);
       if (task.name === 'revert') {
         server.host = record.source;
+        reopen(state, server, server.host, at);
         if (before === 'active') askAddress(state, server, at);
       }
       server.resized_from = null;
@@ -143,6 +159,15 @@ function refuseUnless(server: Server, label: string, allowed: VmState[]): void {
     conflict(`Cannot '${label}' instance ${server.id} while it is in ${attr} ${value}`);
   if (!allowed.includes(server.vm_state)) throw refuse('vm_state', server.vm_state);
   if (server.task) throw refuse('task_state', taskState(server));
+}
+
+/** Where the disks of the VMs are must be the same at both ends. */
+function sameDisks({ state, cloud }: Context, server: Server, host: string | undefined): void {
+  if (!hasStorage(state)) return;
+  const other = computes(state).find((h) => (host ? h.name === host : h.name !== server.host && h.enabled && serviceUp(h, cloud.now())) && computeDisks(state, h.name) !== server.disk);
+  if (!other) return;
+  const [mine, there] = server.disk === 'ceph' ? ['is in Ceph', 'puts its disks in files of its own'] : [`is a file of ${server.host}`, 'looks for its disks in Ceph'];
+  throw unknown(`The disk of ${server.name} ${mine}, and ${other.name} ${there}. What this move does to the disk is not simulated.${host ? '' : ' Name a server that keeps its disks in the same way.'}`);
 }
 
 function begin({ cloud, state, caller }: Context, server: Server, name: keyof typeof TYPES, more: Partial<Task>): void {
@@ -176,7 +201,9 @@ export function liveMigrate(c: Context, server: Server, asked: any, version: num
   refuseUnless(server, 'os-migrateLive', ['active']);
   if (host && !hostNamed(c.cloud, host)) throw bad(`Compute host ${host} could not be found.`);
   // The disks are in shared storage: `auto` copies none, and a block migration is refused by the host.
-  begin(c, server, 'live-migrate', { ...(host ? { host } : {}), block: /^(true|1)$/i.test(String(block_migration)) });
+  sameDisks(c, server, host);
+  const asks = /^(true|1)$/i.test(String(block_migration)) ? true : /^(false|0)$/i.test(String(block_migration)) ? false : undefined;
+  begin(c, server, 'live-migrate', { ...(host ? { host } : {}), ...(asks === undefined ? {} : { block: asks }) });
   if (version < 34) {
     // This version answers once the host is chosen.
     c.cloud.advance(SCHEDULE / 1000);
@@ -194,6 +221,7 @@ export function coldMigrate(c: Context, server: Server, asked: any, version: num
   if (!serviceUp(hostNamed(c.cloud, server.host)!, c.cloud.now())) throw conflict('Service is unavailable at this time.');
   if (host && host === server.host) throw bad('Cannot migrate to the host where the server exists.');
   if (host && !hostNamed(c.cloud, host)) throw bad(`Compute host ${host} could not be found.`);
+  sameDisks(c, server, host);
   begin(c, server, 'migrate', host ? { host } : {});
   return json(202, null);
 }
@@ -232,6 +260,7 @@ export function evacuate(c: Context, server: Server, asked: any, version: number
   if (server.mappings.some((m) => state.volumes.find((v) => v.id === m.volume_id)?.status !== 'in-use')) {
     throw unknown('This simulated cloud only evacuates a VM whose volumes are in-use.');
   }
+  sameDisks(c, server, host);
   begin(c, server, 'evacuate', host ? { host } : {});
   return json(200, null);
 }

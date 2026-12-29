@@ -24,7 +24,7 @@
         "required": ["title", "url"],
         "properties": {
           "title": { "type": "string", "minLength": 1 },
-          "url": { "type": "string", "pattern": "^https://(academy\\.ozarland\\.com|docs\\.openstack\\.org)/" }
+          "url": { "type": "string", "pattern": "^https://(academy\\.ozarland\\.com|docs\\.openstack\\.org|docs\\.ceph\\.com)/" }
         }
       }
     },
@@ -93,7 +93,7 @@
       "additionalProperties": false,
       "required": ["resource", "name"],
       "properties": {
-        "resource": { "enum": ["keypair", "server", "network", "subnet", "router", "floating_ip", "security_group", "project", "volume", "host", "deploy"] },
+        "resource": { "enum": ["keypair", "server", "network", "subnet", "router", "floating_ip", "security_group", "project", "volume", "host", "deploy", "image", "volume_type", "ceph", "array"] },
         "name": { "type": "string" },
         "where": {
           "type": "object",

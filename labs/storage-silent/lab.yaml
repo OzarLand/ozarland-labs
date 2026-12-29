@@ -1,0 +1,141 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 79
+title: No new VM, and nobody knows why
+summary: The old VMs work, and every new one fails. The storage has one of three faults. Find it, without help.
+level: advanced
+minutes: 30
+releases: ["2026.1"]
+cloud: island-ceph
+
+objectives:
+  - id: vm
+    text: "A new VM, `proof`, runs with its disk in Ceph."
+    check: { resource: server, name: proof, where: { status: ACTIVE, disk: ceph } }
+    hints:
+      - "Try: `openstack server create --image cirros --flavor m1.tiny --network demo-net proof`, then `openstack server show proof -c fault`. Delete a VM in `ERROR` before you try again."
+      - "Which service sees the problem? Its log says more: `ssh compute-2 tail -20 /var/log/kolla/nova/nova-compute.log`."
+      - "Is Ceph well? `ssh ceph-1 ceph health detail`. If it is, look at who knocks at its door: `ssh ceph-1 ceph auth get client.cinder`. Compare the key with the one of Nova, and the rights with the pools."
+
+  - id: volume
+    text: "`proof` has a volume, `proof-data`, of 5 GB."
+    check: { resource: volume, name: proof-data, where: { status: in-use, size: 5, server: proof, in_vm: proof, backend: rbd-1 } }
+    hints:
+      - "`openstack volume create --size 5 proof-data`, then `openstack server add volume proof proof-data`."
+      - "Cinder and Nova use the same user of Ceph. Did you give the correction to both?"
+
+  - id: old
+    text: "`shop` and `db` never stopped."
+    keep: true
+    check:
+      - { resource: server, name: shop, where: { status: ACTIVE, interrupted: false } }
+      - { resource: server, name: db, where: { status: ACTIVE, interrupted: false } }
+    hints: []
+
+causes:
+  - id: key
+    label: The key was changed in Ceph only
+    changes:
+      ceph:
+        faults:
+          - { kind: new-key, user: client.cinder }
+    explain: |
+      Someone made a new key for `client.cinder` in Ceph, and did not tell OpenStack. The old VMs had their disks open already, and went on.
+      Each new connection showed the old key, and Ceph refused it. A key is in two places: change it in both, and run Kolla-Ansible.
+    solution:
+      - openstack server create --image cirros --flavor m1.tiny --network demo-net proof
+      - sleep 20
+      - openstack server show proof -c status -c fault
+      - ssh ceph-1 ceph health detail
+      - ssh ceph-1 ceph auth get client.cinder
+      - cat /etc/kolla/config/nova/ceph.client.cinder.keyring
+      - ssh ceph-1 ceph auth get-or-create client.cinder > new.keyring
+      - cp new.keyring /etc/kolla/config/nova/ceph.client.cinder.keyring
+      - cp new.keyring /etc/kolla/config/cinder/cinder-volume/ceph.client.cinder.keyring
+      - kolla-ansible reconfigure -i multinode -t nova,cinder > run.txt
+      - tail -6 run.txt
+      - sleep 40
+      - openstack server delete --wait proof
+      - openstack server create --image cirros --flavor m1.tiny --network demo-net proof
+      - openstack volume create --size 5 proof-data
+      - sleep 20
+      - openstack server add volume proof proof-data
+      - sleep 5
+      - openstack volume list
+  - id: rights
+    label: The user lost a pool
+    changes:
+      ceph:
+        faults:
+          - { kind: caps, user: client.cinder, caps: { mon: profile rbd, osd: "profile rbd pool=volumes, profile rbd-read-only pool=images" } }
+    explain: |
+      Someone wrote the rights of `client.cinder` again, and forgot the pool `vms`. `ceph auth caps` does not add: it replaces everything. Cinder
+      still worked, in `volumes`, so the cloud looked healthy from there. Nova could not make a disk any more.
+    solution:
+      - openstack server create --image cirros --flavor m1.tiny --network demo-net proof
+      - sleep 20
+      - openstack server show proof -c status -c fault
+      - ssh ceph-1 ceph auth get client.cinder
+      - "ssh ceph-1 \"ceph auth caps client.cinder mon 'profile rbd' osd 'profile rbd pool=volumes, profile rbd pool=vms, profile rbd-read-only pool=images'\""
+      - openstack server delete --wait proof
+      - openstack server create --image cirros --flavor m1.tiny --network demo-net proof
+      - openstack volume create --size 5 proof-data
+      - sleep 20
+      - openstack server add volume proof proof-data
+      - sleep 5
+      - openstack volume list
+  - id: copies
+    label: Two servers of Ceph lost disks at the same time
+    changes:
+      ceph:
+        faults:
+          - { kind: server-off, server: ceph-2, minutes_ago: 5 }
+          - { kind: osd-stopped, osd: 6, minutes_ago: 5 }
+          - { kind: osd-stopped, osd: 7, minutes_ago: 5 }
+    explain: |
+      `ceph-2` was off, and two disks of `ceph-3` were stopped. Some data had only one copy left, and Ceph refuses to write with less than two.
+      Everything that touched this data waited, or failed. Give the copies back, and the writes start again alone.
+    solution:
+      - ssh ceph-1 ceph -s
+      - ssh ceph-1 ceph osd tree
+      - ipmitool -H ceph-2-bmc power status
+      - ipmitool -H ceph-2-bmc power on
+      - ssh ceph-1 ceph orch daemon start osd.6
+      - ssh ceph-1 ceph orch daemon start osd.7
+      - sleep 180
+      - ssh ceph-1 ceph -s
+      - openstack server create --image cirros --flavor m1.tiny --network demo-net proof
+      - openstack volume create --size 5 proof-data
+      - sleep 20
+      - openstack server add volume proof proof-data
+      - sleep 5
+      - openstack volume list
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: Nova has the new key, and Cinder does not
+    cause: key
+    commands:
+      - ssh ceph-1 ceph auth get-or-create client.cinder > /etc/kolla/config/nova/ceph.client.cinder.keyring
+      - kolla-ansible reconfigure -i multinode -t nova > run.txt
+      - sleep 40
+      - openstack volume create --size 5 proof-data
+      - sleep 20
+      - openstack server create --image cirros --flavor m1.tiny --network demo-net proof
+      - sleep 20
+      - openstack server add volume proof proof-data || true
+    open: [volume]
+  - name: only one half of the copies comes back
+    cause: copies
+    commands:
+      - ssh ceph-1 ceph orch daemon start osd.6
+      - sleep 60
+      - openstack server create --image cirros --flavor m1.tiny --network demo-net proof
+      - openstack volume create --size 5 proof-data || true
+      - sleep 20
+      - openstack server add volume proof proof-data || true
+    open: [vm, volume]
+
+learn_more:
+  - { title: "Block devices and OpenStack, in the documentation of Ceph", url: "https://docs.ceph.com/en/tentacle/rbd/rbd-openstack/" }

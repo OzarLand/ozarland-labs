@@ -1,0 +1,96 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 70
+title: Volumes that no server owns
+summary: Add Cinder to the cloud, with its volumes in Ceph. No compute server has to survive for them.
+level: advanced
+minutes: 35
+releases: ["2026.1"]
+cloud: island
+changes:
+  ceph: { prepared: true }
+
+objectives:
+  - id: ready
+    text: "Cinder is deployed, and it reaches its pool in Ceph."
+    check: { resource: host, name: control-1, where: { backends: rbd-1 } }
+    hints:
+      - "The table of the lab gives the three files. `ssh ceph-1 ceph auth get-or-create client.cinder` shows the key. Remove the tabs of `ceph.conf`: `sed -i 's/^\\t//'` and the file."
+      - "Somebody must run `cinder-volume`: write `control-1` under `[storage]` in `multinode`. It only sends orders to Ceph, and needs no disk."
+      - "In `globals.yml`: `enable_cinder: \"yes\"`, `cinder_backend_ceph: \"yes\"`, `enable_cinder_backup: \"no\"`. Then `kolla-ansible deploy -i multinode`, without a tag: a new service changes others too."
+
+  - id: volume
+    text: "`shop` has a volume named `orders`, of 10 GB, in Ceph."
+    check: { resource: volume, name: orders, where: { status: in-use, size: 10, server: shop, in_vm: shop, backend: rbd-1 } }
+    hints:
+      - "`openstack volume create --size 10 orders`, some seconds, then `openstack server add volume shop orders`."
+      - "The volume is in `error`? `openstack volume service list`, then the log: `ssh control-1 tail /var/log/kolla/cinder/cinder-volume.log`."
+
+  - id: writer
+    text: "The VM `shop` writes in `orders`. Which way does the data go?"
+    question:
+      choices:
+        - text: "From compute-1 to control-1, then to Ceph"
+          why: "cinder-volume on control-1 made the volume, and its work ends there. It could stop now, and shop would not feel it."
+        - text: "From compute-1 straight to the servers of Ceph"
+          correct: true
+          why: "rbd status shows who has the disk open: the address of compute-1. This is why Nova needs the key too."
+        - text: "From compute-1 to compute-2, which keeps the volume"
+          why: "This is how it goes with LVM, when the volumes sit in a disk of compute-2. Here, no compute server keeps anything."
+      shown_by: "mkdir -p /etc/kolla/config/cinder/cinder-volume /etc/kolla/config/nova; ssh ceph-1 ceph config generate-minimal-conf | tr -d '\\t' > /etc/kolla/config/cinder/ceph.conf; ssh ceph-1 ceph auth get-or-create client.cinder | tee /etc/kolla/config/nova/ceph.client.cinder.keyring > /etc/kolla/config/cinder/cinder-volume/ceph.client.cinder.keyring; sed -i '/^.storage.$/a control-1' multinode; printf 'enable_cinder: yes\\ncinder_backend_ceph: yes\\nenable_cinder_backup: no\\n' >> /etc/kolla/globals.yml; kolla-ansible deploy -i multinode > run.txt 2>&1; sleep 20; openstack volume create --size 10 orders > run.txt; sleep 5; openstack server add volume shop orders > run.txt; sleep 5; ssh ceph-1 rbd status volumes/$(ssh ceph-1 rbd ls volumes)"
+      shows: "192.0.2.11"
+    hints:
+      - "Ask Ceph who has the disk open. `ssh ceph-1 rbd ls volumes` gives its name, then `ssh ceph-1 rbd status volumes/` and this name."
+      - "`compute-1` is 192.0.2.11, and `control-1` is 192.0.2.13. The first lines of `multinode` and `openstack hypervisor list --long` also say it."
+
+  - id: vms
+    text: "`shop` and `db` never stopped."
+    keep: true
+    check:
+      - { resource: server, name: shop, where: { status: ACTIVE, interrupted: false } }
+      - { resource: server, name: db, where: { status: ACTIVE, interrupted: false } }
+    hints: []
+
+solution:
+  - mkdir -p /etc/kolla/config/cinder/cinder-volume /etc/kolla/config/nova
+  - ssh ceph-1 ceph config generate-minimal-conf > ceph.conf
+  - "sed -i 's/^\\t//' ceph.conf"
+  - ssh ceph-1 ceph auth get-or-create client.cinder > ceph.client.cinder.keyring
+  - cp ceph.conf /etc/kolla/config/cinder/
+  - cp ceph.client.cinder.keyring /etc/kolla/config/cinder/cinder-volume/
+  - cp ceph.client.cinder.keyring /etc/kolla/config/nova/
+  - "sed -i '/^.storage.$/a control-1' multinode"
+  - "printf 'enable_cinder: \"yes\"\\ncinder_backend_ceph: \"yes\"\\nenable_cinder_backup: \"no\"\\n' >> /etc/kolla/globals.yml"
+  - kolla-ansible prechecks -i multinode --use-test-images > checks.txt
+  - tail -6 checks.txt
+  - kolla-ansible deploy -i multinode > deploy.txt
+  - tail -6 deploy.txt
+  - sleep 20
+  - openstack volume service list
+  - openstack volume create --size 10 orders
+  - sleep 5
+  - openstack server add volume shop orders
+  - sleep 5
+  - openstack volume list
+  - ssh ceph-1 rbd ls -l volumes
+  - ssh ceph-1 rbd status volumes/$(ssh ceph-1 rbd ls volumes)
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: Nova does not have the key
+    commands:
+      - mkdir -p /etc/kolla/config/cinder/cinder-volume /etc/kolla/config/nova
+      - ssh ceph-1 ceph config generate-minimal-conf | tr -d '\t' > /etc/kolla/config/cinder/ceph.conf
+      - ssh ceph-1 ceph auth get-or-create client.cinder > /etc/kolla/config/cinder/cinder-volume/ceph.client.cinder.keyring
+      - "sed -i '/^.storage.$/a control-1' multinode"
+      - "printf 'enable_cinder: \"yes\"\\ncinder_backend_ceph: \"yes\"\\nenable_cinder_backup: \"no\"\\n' >> /etc/kolla/globals.yml"
+      - kolla-ansible deploy -i multinode > deploy.txt || true
+      - openstack volume create --size 10 orders || true
+      - sleep 5
+      - openstack server add volume shop orders || true
+    open: [volume, writer]
+
+learn_more:
+  - { title: "External Ceph, in Kolla-Ansible", url: "https://docs.openstack.org/kolla-ansible/2026.1/reference/storage/external-ceph-guide.html" }
+  - { title: "Where Cinder and Glance keep their data: LVM, Ceph or NFS", url: "https://academy.ozarland.com/deploy/storage/cinder-and-glance-backends-compared-lvm-ceph-nfs/" }

@@ -168,6 +168,11 @@
               "write": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Files, by their full path." },
               "new_passwords": { "type": "boolean", "description": "Another passwords.yml takes the place of the first one, which stays as passwords.yml.old." },
               "append": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Text added at the end of files." },
+              "replace": {
+                "type": "array",
+                "description": "Before that: a text that a file holds once, and what takes its place.",
+                "items": { "type": "object", "additionalProperties": false, "required": ["file", "from", "to"], "properties": { "file": { "type": "string" }, "from": { "type": "string", "minLength": 1 }, "to": { "type": "string" } } }
+              },
               "run": { "type": "string", "pattern": "^kolla-ansible " },
               "output": { "type": "string", "description": "The file of the home folder that keeps its output." },
               "lost": {
@@ -326,12 +331,65 @@
           "name": { "$ref": "#/definitions/name" },
           "size": { "$ref": "#/definitions/size" },
           "server": { "$ref": "#/definitions/name" },
+          "type": { "$ref": "#/definitions/name" },
+          "backend": { "type": "string", "description": "Which backend of Cinder holds it, by its section in cinder.conf. The first one when it says nothing." },
+          "used": { "type": "number", "description": "What is written in it, in GiB." },
           "detach": {
             "enum": ["waiting", "lost", "refused"],
             "description": "Someone asked to detach it 25 minutes ago, and it never ended. waiting: nova-compute was stopped before. lost: nova-compute was restarted meanwhile. refused: cinder-volume was stopped, and the VM no longer has it. Give the host the fault that goes with it."
           }
         }
       }
+    },
+    "ceph": {
+      "type": "object",
+      "description": "A Ceph cluster beside the cloud, on servers of its own (ceph-1, ceph-2, ceph-3 by default, 192.0.2.31 and up). Only with a cloud in service.",
+      "additionalProperties": false,
+      "properties": {
+        "servers": {
+          "type": "array",
+          "items": { "type": "object", "additionalProperties": false, "required": ["name"], "properties": { "name": { "$ref": "#/definitions/name" }, "disks": { "$ref": "#/definitions/size" } } }
+        },
+        "disk_gb": { "$ref": "#/definitions/size" },
+        "prepared": { "type": "boolean", "description": "The pools of OpenStack and their three users are there." },
+        "used_gb": { "type": "object", "description": "What others wrote in each pool, before the three copies.", "additionalProperties": { "type": "number" } },
+        "objects": {
+          "type": "array",
+          "items": { "type": "object", "additionalProperties": false, "required": ["pool", "name", "size"], "properties": { "pool": { "type": "string" }, "name": { "type": "string" }, "size": { "type": "number" } } }
+        },
+        "faults": {
+          "type": "array",
+          "description": "What went wrong before the learner came. disk-dead: a disk no longer answers. server-off: a server lost its power. new-key: someone gave a user another key. caps: someone changed what a user may do. flag: someone left a flag. osd-stopped: someone stopped the service of a disk.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind"],
+            "properties": {
+              "kind": { "enum": ["disk-dead", "server-off", "new-key", "caps", "flag", "osd-stopped"] },
+              "server": { "$ref": "#/definitions/name" },
+              "osd": { "type": "integer", "minimum": 0 },
+              "user": { "type": "string" },
+              "caps": { "type": "object", "additionalProperties": { "type": "string" } },
+              "flag": { "type": "string" },
+              "minutes_ago": { "type": "number", "description": "30 when it says nothing." }
+            }
+          }
+        }
+      }
+    },
+    "array": {
+      "type": "object",
+      "description": "A storage array beside the cloud: array-1, 192.0.2.40, with two controllers. Only with a cloud in service.",
+      "additionalProperties": false,
+      "properties": {
+        "size_gb": { "$ref": "#/definitions/size" },
+        "token": { "type": "string", "description": "The token of the account cinder, which someone made already." },
+        "update": { "type": "string", "description": "A new version of its software waits for a restart of each controller." }
+      }
+    },
+    "volume_types": {
+      "type": "array",
+      "items": { "type": "object", "additionalProperties": false, "required": ["name"], "properties": { "name": { "$ref": "#/definitions/name" }, "backend_name": { "type": "string" } } }
     },
     "flavors": {
       "type": "array",
@@ -358,6 +416,7 @@
           "name": { "$ref": "#/definitions/name" },
           "size_mb": { "$ref": "#/definitions/size" },
           "disk_mb": { "$ref": "#/definitions/size" },
+          "format": { "enum": ["qcow2", "raw"] },
           "min_disk_gb": { "type": "integer", "minimum": 0 },
           "min_ram_mb": { "type": "integer", "minimum": 0 },
           "os_distro": { "type": "string" },
