@@ -9,11 +9,12 @@ import { deployView } from './deploy-files.ts';
 import type { DeployView, Files } from './deploy-files.ts';
 import type { CloudState, DeployedContainer, Host, Port } from '../engine/types.ts';
 import { serverStatus } from '../engine/compute.ts';
-import { kindsOf } from '../engine/agents.ts';
+import { agentAlive, kindsOf } from '../engine/agents.ts';
 import { computes } from '../engine/placement.ts';
 import { CONTAINERS } from '../engine/containers.ts';
 import { healthOf } from '../engine/health.ts';
-import { interfacesOf } from '../engine/network.ts';
+import { cablesOfNetwork } from '../engine/switches.ts';
+import { ROUTER_GATEWAY, interfacesOf } from '../engine/network.ts';
 import { countsRight } from '../engine/placement.ts';
 import { servesNewPorts } from '../engine/dhcp.ts';
 import { HOME_ADDRESS, doors, downloads, reach } from '../engine/path.ts';
@@ -49,11 +50,12 @@ export interface CloudView {
     /** It stopped running, or lost its network because of its host, at least once since the start. */
     interrupted: boolean;
   }[];
-  /** `dhcp`: a VM created now would get its address. */
-  network: { name: string; external: boolean; subnets: string[]; dhcp: boolean }[];
+  /** `dhcp`: a VM created now would get its address. `cable`: the networks of the real world where its packets arrive, on a cloud with Kolla-Ansible. */
+  network: { name: string; external: boolean; subnets: string[]; dhcp: boolean; cable: string }[];
   subnet: { name: string; network: string; cidr: string; dhcp: boolean }[];
   /** `external` is the network of the gateway; `networks` are those plugged in on the inside. */
-  router: { name: string; external: string; networks: string[]; subnets: string[] }[];
+  /** `answers`: its address outside answers to ping. */
+  router: { name: string; external: string; networks: string[]; subnets: string[]; answers: boolean }[];
   /** `server` has it for Cinder, `in_vm` for the hypervisor. */
   volume: { name: string; status: string; size: number; server: string; in_vm: string }[];
   floating_ip: { name: string; network: string; server: string }[];
@@ -77,6 +79,14 @@ export interface CloudView {
     reserved_ram_mb: number;
     /** What the files of the deploy host give to it: the next run of Kolla-Ansible brings this value. `0` without `kolla-ansible`. */
     kolla_reserved_ram_mb: number;
+    /** Nova refused a value of its file there, at least once since the start. */
+    refused_value: boolean;
+    /** Its nova-compute restarted in a run of its own, before those of the other compute hosts. */
+    led: boolean;
+    /** The bridges that Kolla-Ansible made, with their cards: `br-ex:ens4`. */
+    bridges: string;
+    /** Its Open vSwitch agent speaks to Neutron. */
+    network_agent: 'up' | 'down';
     /** `kolla-ansible` restarted something else than nova-compute. */
     disturbed: boolean;
     /** A new server, where nothing is installed. */
@@ -162,6 +172,14 @@ function backedUpFirst(state: CloudState, host: string): boolean {
   return Number.isFinite(first) && changes.every((at) => at >= first);
 }
 
+/** One run restarts all its hosts in a second or two. */
+const SAME_RUN = 4000;
+function restartedFirst({ deployment, hosts }: CloudState, host: Host): boolean {
+  const startOf = (h: Host) => deployment?.hosts[h.name]?.containers.nova_compute?.started_at;
+  const mine = startOf(host);
+  return Boolean(mine) && hosts.filter((h) => h !== host && h.role === 'compute').every((h) => (startOf(h) ?? Infinity) > mine! + SAME_RUN);
+}
+
 /** An address of the Internet that no lab gives. */
 const STRANGER = '192.0.2.200';
 
@@ -223,6 +241,7 @@ export function viewOf(state: CloudState, files: Files = {}, now = Date.now() + 
         external: n.external,
         subnets: state.subnets.filter((s) => s.network_id === n.id).map((s) => s.cidr),
         dhcp: servesNewPorts(state, n.id, now),
+        cable: cablesOfNetwork(state, n).join(' '),
       })),
     subnet: own(state.subnets).map((s) => ({
       name: s.name,
@@ -238,6 +257,7 @@ export function viewOf(state: CloudState, files: Files = {}, now = Date.now() + 
         external: networkName(r.external_network_id),
         networks: inside.map((p) => networkName(p.network_id)),
         subnets: subnets.map((s) => s.name),
+        answers: state.ports.some((p) => p.device_id === r.id && p.device_owner === ROUTER_GATEWAY && p.fixed_ips.some((f) => reach(state, f.ip_address, 'icmp', undefined, now) === 'answer')),
       };
     }),
     floating_ip: own(state.floating_ips).map((f) => {
@@ -281,7 +301,11 @@ export function viewOf(state: CloudState, files: Files = {}, now = Date.now() + 
       guests: domains(state, h).map(({ id }) => [...state.servers, ...h.leftovers].find((s) => s.id === id)!.name),
       plugs: plugsNow(h, now),
       reserved_ram_mb: h.reserved_ram,
+      refused_value: h.log.some((l) => l.text.startsWith('Error updating resources for node')),
+      led: restartedFirst(state, h),
       kolla_reserved_ram_mb: state.deployment && h.role === 'compute' ? Number(wantedForCompute(files, h.name, RESERVED) ?? RESERVED_RAM) : 0,
+      bridges: Object.entries(state.deployment?.hosts[h.name]?.bridges ?? {}).map(([b, cards]) => `${b}:${cards.join('+')}`).sort().join(' '),
+      network_agent: agentAlive(state, h, now) ? 'up' : 'down',
       role: h.role,
       ram_mb: h.ram,
       in_lists: [...(computes(state).includes(h) ? ['nova'] : []), ...(kindsOf(h, now).length ? ['neutron'] : [])],

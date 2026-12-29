@@ -12,6 +12,7 @@ import { changeDisk, groupOf } from './lvm.ts';
 import type { LvmAction } from './lvm.ts';
 import { DATABASE, databaseStarted, databaseStopped } from './database.ts';
 import { RESERVED, TIME_SERVICE, loadFiles, runningNova, setting } from './deployed.ts';
+import { switchAgentStarted, unplugCard } from './switches.ts';
 import type { CloudState, Helper, Host, LogLine, Server } from './types.ts';
 
 /** What someone can do to a host without the API: on the host itself, or to its power. */
@@ -24,6 +25,7 @@ export type HostAction =
   | 'container-stop'
   | 'container-restart'
   | 'container-remove'
+  | 'card-unplug'
   | 'power-on'
   | 'power-off'
   | 'reboot';
@@ -81,7 +83,7 @@ export const RESERVED_RAM = 512;
 /** `service_down_time`, in Nova: silent for longer, a service is `down`. */
 const DOWN_AFTER = 60 * SECOND;
 /** From the start of the container to the first report. */
-const AGENT_START = 5 * SECOND;
+export const AGENT_START = 5 * SECOND;
 /** From the power button to a host that answers. */
 const BOOT = 45 * SECOND;
 /** `RestartSec` of the units of Kolla-Ansible: (client_timeout 120 // restart_retries 10) - 1. */
@@ -451,6 +453,7 @@ export function operate(cloud: Cloud, name: string, action: HostAction, containe
     state.deployment!.hosts[name]!.clock = action === 'unit-stop' ? 'stopped' : 'running';
     return;
   }
+  if (action === 'card-unplug') return unplugCard(state, name, container!);
   if (action === 'container-remove') {
     delete state.deployment!.hosts[name]!.containers[container!];
     return;
@@ -468,6 +471,7 @@ export function operate(cloud: Cloud, name: string, action: HostAction, containe
     if (container === OVS_SWITCH && action !== 'unit-start' && helperRuns(host.helpers[container]!, now)) cutNetwork(state, host);
     if (action !== 'unit-stop') loadFiles(state, host, container);
     if (action !== 'unit-stop' && container === DATABASE) databaseStarted(state.deployment!, kept!, now);
+    if (action !== 'unit-stop' && container === OVS_AGENT) switchAgentStarted(state, host, now);
     // The others are there or not: their work is not simulated.
     if (host.helpers[container]) operateHelper(host, container, action, now);
     return;

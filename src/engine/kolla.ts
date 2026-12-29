@@ -10,7 +10,8 @@ import { DATABASE, POSITION, databaseStarted, logTime, strangeSetting } from './
 import { haproxyStarts } from './certificates.ts';
 import type { Cloud } from './cloud.ts';
 import { imageId, shortName, usualImage } from './containers.ts';
-import { BACKUPS, BACKUP_TEXT, cardsOf, folderOf, hasAgents, hasRead, loadFiles, setting, textOf, tidy, writeFile } from './deployed.ts';
+import { AGENT, switchAgentStarted } from './switches.ts';
+import { BACKUPS, BACKUP_TEXT, allCards, folderOf, hasAgents, hasRead, loadFiles, setting, textOf, tidy, writeFile } from './deployed.ts';
 import { agentOf, agentRuns, helperRuns, hostAddress, isUp, operate, stopTime } from './hosts.ts';
 import { stableId } from './ids.ts';
 import { askContainers, askServices, firstSteps, inRegistry, keepImage, portAnswers, prepare } from './services.ts';
@@ -90,7 +91,7 @@ const factsOf = (known: object): Answer => ({ changed: false, ansible_facts: Obj
 function facts({ cloud, deployment, host }: Call): Answer {
   const address = hostAddress(cloud.state, host);
   const now = new Date(cloud.now());
-  const [first, second] = cardsOf(deployment, host.name);
+  const [first, ...others] = allCards(deployment, host.name) as [string, ...string[]];
   const main = { device: first, active: true, mtu: 1500, type: 'ether', ipv4: { address, netmask: '255.255.255.0', prefix: '24', network: '192.0.2.0', broadcast: '192.0.2.255' } };
   const known = {
     ...SYSTEM_FACTS,
@@ -98,10 +99,10 @@ function facts({ cloud, deployment, host }: Call): Answer {
     default_ipv4: { interface: first, address },
     env: {},
     [first]: main,
-    [second]: { device: second, active: true, mtu: 1500, type: 'ether' },
+    ...Object.fromEntries(others.map((device) => [device, { device, active: true, mtu: 1500, type: 'ether' }])),
     fqdn: host.name,
     hostname: host.name,
-    interfaces: ['lo', first, second],
+    interfaces: ['lo', first, ...others],
     memtotal_mb: host.ram,
     nodename: host.name,
     processor_vcpus: host.vcpus,
@@ -245,6 +246,7 @@ function startAgain(call: Call): Answer {
   kept.started_at = cloud.now();
   delete kept.stopped_at;
   if (args.name === DATABASE) databaseStarted(deployment, kept, cloud.now());
+  if (args.name === AGENT) switchAgentStarted(cloud.state, host, cloud.now());
   if (args.name === 'haproxy' && !haproxyStarts(deployment, kept.loaded)) kept.stopped_at = cloud.now();
   if (hasAgents(deployment, host.name) && (args.name === agentOf(host).container || host.helpers[args.name])) {
     operate(cloud, host.name, 'unit-restart', args.name);

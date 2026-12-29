@@ -48,7 +48,10 @@ export const TIME_SERVICE = 'systemd-timesyncd';
 export const BACKUPS = '/var/lib/docker/volumes/mariadb_backup/_data';
 export const BACKUP_TEXT = 'A real file holds the whole database here, compressed. This one is a stand-in: the lab has no database.\n';
 
-/** The two network interfaces of a host. */
+/** All the network interfaces of a host. The first one has its address. */
+export const allCards = (d: Deployment, host: string): string[] => [...cardsOf(d, host), ...(d.hosts[host]?.more_cards ?? [])];
+
+/** The two network interfaces that each host has. */
 export const cardsOf = (d: Deployment, host: string): [string, string] => d.hosts[host]?.interfaces ?? d.interfaces;
 
 export const textOf = (d: Deployment, sum: string | undefined): string | undefined => (sum === undefined ? undefined : d.texts[sum]);

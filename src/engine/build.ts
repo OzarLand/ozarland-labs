@@ -1,7 +1,8 @@
 /** Turns the short description of a cloud (`clouds/*.yaml`) into the full state the engine plays. */
 import { certificatesOf, renewedCertificate } from './certificates.ts';
 import { fingerprint } from './compute.ts';
-import { addDhcpPorts } from './dhcp.ts';
+import { settleSwitches } from './switches.ts';
+import { addDhcpPorts, dnsOf } from './dhcp.ts';
 import { DATABASE, databaseStarted, databaseStopped } from './database.ts';
 import { DAILY, ETC, HOME, emptyHost, filesToLoad, newDeployment, textOf, writeFile } from './deployed.ts';
 import { FAULT_AGE, neverDeployed, newMachine, prepareHost, settleHosts, writeBindingFailure, writeLog } from './hosts.ts';
@@ -9,7 +10,7 @@ import type { HostFault } from './hosts.ts';
 import { stableHex, stableId, stableMac } from './ids.ts';
 import { ROUTER_GATEWAY, ROUTER_INTERFACE } from './network.ts';
 import { allocate, allocations, resourcesOf } from './placement.ts';
-import type { CloudState, Deployment, KollaTools, Port, SecurityGroupRule, Server, Volume } from './types.ts';
+import type { Cable, CloudState, Deployment, KollaTools, Port, SecurityGroupRule, Server, Volume } from './types.ts';
 import { writeRefusal } from './volumes.ts';
 
 interface RuleDescription {
@@ -73,6 +74,8 @@ export interface DeployHost {
   strangers?: string[];
   /** Servers whose interfaces have other names. */
   other_interfaces?: Record<string, [string, string]>;
+  /** Cards that someone added. */
+  more_cards?: Record<string, string[]>;
   /** Someone removed the passwords. */
   empty_passwords?: boolean;
   /** Lines to put in place of those with the same name in `globals.yml`. */
@@ -122,7 +125,8 @@ export interface CloudDescription {
   }[];
   /** What the cable of the external network leads to. Without it, any external network works. */
   outside?: CloudState['outside'];
-  networks: { name: string; external?: boolean; subnet: { name: string; cidr: string; dns?: string[]; dhcp?: boolean } }[];
+  cables?: Cable[];
+  networks: { name: string; external?: boolean; physical_network?: string; vlan?: number; subnet: { name: string; cidr: string; dns?: string[]; dhcp?: boolean } }[];
   /** `address` is the one the router takes on the external network. */
   routers?: { name: string; external: string; address: string; networks: string[]; snat?: boolean }[];
   /** The group `default` always exists, as in any project. */
@@ -234,6 +238,7 @@ function deploymentOf({ deploy_host: d = {}, new_servers = [] }: CloudDescriptio
   }
   for (const name of d.clock_stopped ?? []) result.hosts[name]!.clock = 'stopped';
   for (const [name, cards] of Object.entries(d.other_interfaces ?? {})) result.hosts[name]!.interfaces = cards;
+  for (const [name, cards] of Object.entries(d.more_cards ?? {})) result.hosts[name]!.more_cards = cards;
   return result;
 }
 
@@ -272,6 +277,7 @@ export function buildCloud(d: CloudDescription, now = Date.now(), kolla?: KollaS
     ...(kolla ? { deployment: deploymentOf(d, kolla, now) } : {}),
     release: d.release,
     ...(d.outside ? { outside: d.outside } : {}),
+    ...(d.cables ? { cables: d.cables } : {}),
     projects: fresh ? [admins, { id: stableHex('project service'), name: 'service' }] : [project, admins],
     users: fresh ? [administrator] : d.admin ? [user, administrator] : [user],
     quota: { ...d.quota },
@@ -295,7 +301,7 @@ export function buildCloud(d: CloudDescription, now = Date.now(), kolla?: KollaS
       external: n.external ?? false,
       shared: false,
       mtu: n.external ? 1500 : fresh ? 1450 : 1442,
-      ...(fresh && n.external ? { physical_network: 'physnet1' } : {}),
+      ...(fresh && n.external ? { physical_network: n.physical_network ?? 'physnet1', ...(n.vlan ? { vlan: n.vlan } : {}) } : {}),
       project_id: owner(n.external),
       created_at,
       description: '',
@@ -490,9 +496,15 @@ export function buildCloud(d: CloudDescription, now = Date.now(), kolla?: KollaS
     });
   }
   addDhcpPorts(state, now);
+  // On a subnet without a DNS server, a VM has received the address of the DHCP service.
+  for (const server of state.servers) {
+    const port = state.ports.find((p) => p.device_id === server.id);
+    if (server.online && !server.dns.length && port) server.dns = dnsOf(state, port);
+  }
   for (const { name } of d.new_servers ?? []) neverDeployed(state.hosts.find((h) => h.name === name)!);
   state.hosts.forEach((host, i) => host.unknown_to_nova || prepareHost(state, host, now, hosts[i]!.fault));
   settleHosts({ state, now: () => now });
+  settleSwitches({ state, now: () => now });
   for (const s of d.servers ?? []) {
     const { id, created_at: at } = state.servers.find((v) => v.name === s.name)!;
     (s.tried ?? []).forEach((name, i) => {

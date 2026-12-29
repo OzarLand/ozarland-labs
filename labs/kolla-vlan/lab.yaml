@@ -1,0 +1,122 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 56
+title: One cable, two networks
+summary: The town hall wants its VMs on its own network. It arrives on the cable that you already have, with a VLAN number. Tell Neutron.
+level: advanced
+minutes: 30
+releases: ["2026.1"]
+cloud: island
+changes:
+  cables:
+    - { name: town, card: ens4, vlan: 120, cidr: 172.16.120.0/24, gateway: 172.16.120.1 }
+  deploy_host:
+    files:
+      /home/learner/town.txt: |
+        The network of the town hall, on the switch of the island
+
+        cable            the same as the outside: ens4 of control-1
+        VLAN             120
+        addresses        172.16.120.0/24
+        gateway          172.16.120.1
+        free for us      172.16.120.100 to 172.16.120.199
+        DHCP             no: the town hall has its own
+
+objectives:
+  - id: town
+    text: "The network `town` exists: external, on the VLAN 120 of the cable, with the addresses of `town.txt`."
+    check: { resource: network, name: town, where: { external: true, cable: town, subnets: 172.16.120.0/24, dhcp: false } }
+    hints:
+      - "`openstack network create --external --provider-network-type vlan --provider-physical-network physnet1 --provider-segment 120 town`. Neutron refuses? Read why: it does not know that `physnet1` carries VLANs."
+      - "The setting is `network_vlan_ranges`, in the section `[ml2_type_vlan]` of `ml2_conf.ini`. Your own file is `/etc/kolla/config/neutron/ml2_conf.ini`, and it holds only these two lines: `[ml2_type_vlan]`, then `network_vlan_ranges = physnet1:100:199`."
+      - "`kolla-ansible reconfigure -i multinode -t neutron > run.txt`, then create the network again."
+      - "The subnet: `openstack subnet create --network town --subnet-range 172.16.120.0/24 --gateway 172.16.120.1 --no-dhcp --allocation-pool start=172.16.120.100,end=172.16.120.199 town-subnet`."
+
+  - id: router
+    text: "The router `town-router` has its gateway on `town`, and it answers to `ping`."
+    check: { resource: router, name: town-router, where: { external: town, answers: true } }
+    hints:
+      - "`openstack router create --external-gateway town town-router`. Its address is in `external_gateway_info`: try `ping` with it."
+      - "It does not answer? Compare `openstack network show town` and `openstack subnet show town-subnet` with `town.txt`: the number of the VLAN, the gateway."
+
+  - id: count
+    text: "You wrote `physnet1:100:199`. How many VLANs may Neutron choose from, when nobody gives a number?"
+    question:
+      choices:
+        - text: "100"
+          correct: true
+          why: "From 100 to 199, both included. An administrator may still ask for the number 250: the range is for the numbers that Neutron chooses alone."
+        - text: "99"
+          why: "199 less 100 is 99, but both ends count. From 1 to 3, there are three numbers."
+        - text: "199"
+          why: "The first number is where the range starts, not how many there are."
+      shown_by: "seq 100 199 | wc -l"
+      shows: "100"
+    hints:
+      - "Count the numbers from 100 to 199, with both ends. `seq 100 199 | wc -l` does it for you."
+
+  - id: switch
+    text: "Another day, you create a network on the VLAN 130, and nobody has told the switch of the island about it. What does OpenStack say?"
+    question:
+      choices:
+        - text: "Nothing: the commands succeed, and no packet passes"
+          correct: true
+          why: "Neutron marks the packets with the number 130, and sends them on the cable. It never knows what the switch does with them. Ask the network team before you create, and try `ping` after."
+        - text: "The network is created with the status `DOWN`"
+          why: "The status speaks of what Neutron did, and Neutron did its part. Try it: `openstack network create` with `--provider-segment 130`, then look at its status."
+        - text: "`network create` refuses the number 130"
+          why: "130 is in the range that you gave. Neutron looks at its own list, and not at the switch."
+      shown_by: "mkdir -p /etc/kolla/config/neutron; printf '[ml2_type_vlan]\\nnetwork_vlan_ranges = physnet1:100:199\\n' > /etc/kolla/config/neutron/ml2_conf.ini; kolla-ansible reconfigure -i multinode -t neutron > run.txt 2>/dev/null; openstack network create --external --provider-network-type vlan --provider-physical-network physnet1 --provider-segment 130 other -f value -c status"
+      shows: "ACTIVE"
+    hints:
+      - "Try it, once your range is in place. Create a network on the VLAN 130, look at its status, and delete it."
+
+  - id: only
+    text: "The agents of the network never restart: only the three containers of the API of Neutron do."
+    keep: true
+    check:
+      - { resource: host, name: control-1, where: { network_agent: up, kept: neutron_openvswitch_agent } }
+      - { resource: host, name: compute-1, where: { touched: "" } }
+      - { resource: host, name: compute-2, where: { touched: "" } }
+    hints:
+      - "Only `ml2_conf.ini` needs to change. A restart cannot be undone: use \"Start over\"."
+
+  - id: shop
+    text: "`shop` answers all the time."
+    keep: true
+    check: { resource: server, name: shop, where: { status: ACTIVE, interrupted: false, reachable: icmp } }
+    hints: []
+
+solution:
+  - cat town.txt
+  - ssh control-1 grep -A1 vlan /etc/kolla/neutron-server/ml2_conf.ini
+  - mkdir -p /etc/kolla/config/neutron
+  - echo "[ml2_type_vlan]" > /etc/kolla/config/neutron/ml2_conf.ini
+  - echo "network_vlan_ranges = physnet1:100:199" >> /etc/kolla/config/neutron/ml2_conf.ini
+  - kolla-ansible reconfigure -i multinode -t neutron > run.txt
+  - tail -6 run.txt
+  - grep -A1 HANDLER run.txt
+  - openstack network create --external --provider-network-type vlan --provider-physical-network physnet1 --provider-segment 120 town
+  - openstack subnet create --network town --subnet-range 172.16.120.0/24 --gateway 172.16.120.1 --no-dhcp --allocation-pool start=172.16.120.100,end=172.16.120.199 town-subnet
+  - openstack router create --external-gateway town town-router
+  - ping -c 2 $(openstack router show town-router -c external_gateway_info -f json | grep -o '172[0-9.]*' | tail -1)
+
+wrong_attempts:
+  - name: the wrong number
+    commands:
+      - mkdir -p /etc/kolla/config/neutron
+      - printf '[ml2_type_vlan]\nnetwork_vlan_ranges = physnet1:100:199\n' > /etc/kolla/config/neutron/ml2_conf.ini
+      - kolla-ansible reconfigure -i multinode -t neutron
+      - openstack network create --external --provider-network-type vlan --provider-physical-network physnet1 --provider-segment 102 town
+      - openstack subnet create --network town --subnet-range 172.16.120.0/24 --gateway 172.16.120.1 --no-dhcp town-subnet
+      - openstack router create --external-gateway town town-router
+    open: [town, router, count, switch]
+  - name: Neutron does not know the range
+    commands:
+      - openstack network create --external --provider-network-type vlan --provider-physical-network physnet1 --provider-segment 120 town
+    open: [town, router, count, switch]
+
+learn_more:
+  - { title: "Provider networks, in Neutron", url: "https://docs.openstack.org/neutron/2026.1/admin/deploy-ovs-provider.html" }
+  - { title: "Neutron in Kolla-Ansible", url: "https://docs.openstack.org/kolla-ansible/2026.1/reference/networking/neutron.html" }

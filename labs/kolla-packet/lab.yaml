@@ -1,0 +1,123 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 55
+title: The way of a packet
+summary: The shop answers on the Internet. Follow its answer from server to server, before you change anything in the network.
+level: intermediate
+minutes: 20
+releases: ["2026.1"]
+cloud: island
+
+objectives:
+  - id: router
+    text: "`shop` runs on `compute-1`. On which server is its router?"
+    question:
+      choices:
+        - text: "On `control-1`"
+          correct: true
+          why: "The L3 agent of `control-1` holds `demo-router`. So an answer of `shop` first goes from `compute-1` to `control-1`, and only then outside."
+        - text: "On `compute-1`, beside the VM"
+          why: "Kolla-Ansible can do it, with `enable_neutron_dvr`. This cloud has the default value, which is no. Ask Neutron: `openstack network agent list --router demo-router`."
+        - text: "On each of the three servers"
+          why: "Only one agent answers to `openstack network agent list --router demo-router`."
+      shown_by: "openstack network agent list --router demo-router -c Host -c Binary -f value"
+      shows: "control-1 neutron-l3-agent"
+    hints:
+      - "Each router is held by an agent. `openstack network agent list --help` shows how to ask for the one of a router."
+      - "`openstack network agent list --router demo-router`."
+
+  - id: card
+    text: "By which card does the answer leave the cloud?"
+    question:
+      choices:
+        - text: "`ens4` of `control-1`, which is in the bridge `br-ex`"
+          correct: true
+          why: "`br-ex` is a switch made by Open vSwitch. The cable of the outside is plugged into it, by the card `ens4`. In `globals.yml`, this card is `neutron_external_interface`."
+        - text: "`ens3` of `control-1`, which has the address of the server"
+          why: "`ens3` carries the traffic between the servers. It has the address `192.0.2.13`, and it is in no bridge of Neutron."
+        - text: "`ens4` of `compute-1`, where the VM runs"
+          why: "This card exists, and Neutron does nothing with it: `compute-1` has no bridge for it."
+      shown_by: "ssh control-1 docker exec openvswitch_vswitchd ovs-vsctl list-ports br-ex"
+      shows: "ens4"
+    hints:
+      - "`ssh control-1 docker exec openvswitch_vswitchd ovs-vsctl show` lists the bridges and what is plugged into them. Which one has a card of the server?"
+
+  - id: compute
+    text: "Which bridges does `compute-1` have?"
+    question:
+      choices:
+        - text: "`br-int` and `br-tun`"
+          correct: true
+          why: "`br-int` joins the VMs of the server. `br-tun` sends their packets to the other servers, in tunnels. There is no `br-ex`: this server has no door to the outside."
+        - text: "`br-int`, `br-tun` and `br-ex`"
+          why: "This is the list of `control-1`. Run the same command on `compute-1`."
+        - text: "Only `br-ex`"
+          why: "Then the VMs would have nothing to be plugged into. Look: `ssh compute-1 docker exec openvswitch_vswitchd ovs-vsctl list-br`."
+      shown_by: "ssh compute-1 docker exec openvswitch_vswitchd ovs-vsctl list-br | tr '\\n' ' '"
+      shows: "br-int br-tun"
+    hints:
+      - "`ovs-vsctl list-br` gives only the names. Run it in the container `openvswitch_vswitchd` of `compute-1`."
+
+  - id: "off"
+    text: "Tonight `control-1` is switched off for ten minutes. What do `shop`, on `compute-1`, and `db`, on `compute-2`, lose?"
+    question:
+      choices:
+        - text: "The outside. They still speak to each other"
+          correct: true
+          why: "They are on the same network, and a tunnel goes straight from `compute-1` to `compute-2`. But their router is on `control-1`: nobody outside reaches `shop` any more, and neither VM goes out."
+        - text: "Everything: they stop"
+          why: "A VM lives on its compute host. `control-1` gives the orders, and carries the way out."
+        - text: "Nothing: the control host only answers the commands"
+          why: "Here it is also the network host. Look at the inventory: `control-1` is in the group `[network]` too."
+      shown_by: "ssh compute-1 docker exec openvswitch_vswitchd ovs-vsctl show | grep -o 'remote_ip=\"[0-9.]*\"'"
+      shows: "remote_ip=\"192.0.2.12\""
+    hints:
+      - "Where do the tunnels of `compute-1` go? Look at `remote_ip` in `ssh compute-1 docker exec openvswitch_vswitchd ovs-vsctl show`. `compute-2` is `192.0.2.12`, and `control-1` is `192.0.2.13`."
+
+  - id: ovn
+    text: "Kest has read that OVN is better than Open vSwitch agents. Can you write `neutron_plugin_agent: \"ovn\"` in `globals.yml`, and run `reconfigure -t neutron`?"
+    question:
+      choices:
+        - text: "No: Kolla-Ansible refuses, and changes nothing"
+          correct: true
+          why: "It finds the agents of Open vSwitch, says that it does not support this migration, and stops. OVN is chosen the day a cloud is deployed. To move a cloud in use is a project of its own."
+        - text: "Yes: the run replaces the agents, and the VMs notice nothing"
+          why: "Try it: the run stops before it touches anything. Then put `globals.yml` back."
+        - text: "Yes, but the VMs are cut for some minutes"
+          why: "It would be more than a cut, so Kolla-Ansible does not even begin."
+      shown_by: "cp /etc/kolla/globals.yml keep.yml; echo 'neutron_plugin_agent: \"ovn\"' >> /etc/kolla/globals.yml; kolla-ansible reconfigure -i multinode -t neutron > run.txt 2>/dev/null; cp keep.yml /etc/kolla/globals.yml; grep -m1 -o 'Kolla-Ansible does not support this migration operation' run.txt"
+      shows: "does not support this migration operation"
+    hints:
+      - "You can try without fear: with `-t neutron`, the run looks at the agents first. Read its first `fatal`."
+      - "Put `globals.yml` back afterwards."
+
+  - id: calm
+    text: "Nothing has restarted, and `shop` answers all the time."
+    keep: true
+    check:
+      - { resource: host, name: control-1, where: { touched: "", service: up } }
+      - { resource: host, name: compute-1, where: { touched: "" } }
+      - { resource: host, name: compute-2, where: { touched: "" } }
+      - { resource: server, name: shop, where: { status: ACTIVE, interrupted: false, reachable: icmp } }
+    hints:
+      - "This lab only looks. If something restarted, use \"Start over\"."
+
+solution:
+  - ping -c 2 203.0.113.150
+  - openstack server show shop -c OS-EXT-SRV-ATTR:host -c addresses
+  - openstack network agent list --router demo-router
+  - ssh control-1 docker exec openvswitch_vswitchd ovs-vsctl show
+  - ssh compute-1 docker exec openvswitch_vswitchd ovs-vsctl show
+  - ssh compute-1 docker exec openvswitch_vswitchd ovs-vsctl list-br
+  - grep -A2 '^\[network\]' multinode
+
+wrong_attempts:
+  - name: a service restarts, only to see
+    commands:
+      - ssh control-1 docker restart neutron_l3_agent
+    open: [router, card, compute, "off", ovn, calm]
+
+learn_more:
+  - { title: "Open vSwitch with self-service networks, in Neutron", url: "https://docs.openstack.org/neutron/2026.1/admin/deploy-ovs-selfservice.html" }
+  - { title: "OVS and OVN: how the network of a VM works", url: "https://academy.ozarland.com/advanced/" }

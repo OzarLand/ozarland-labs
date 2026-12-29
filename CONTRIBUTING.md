@@ -71,6 +71,10 @@ server, `new_builds` in the registry, `new_disks` in a server, a `certificate` t
 colleagues, which the real `kolla-ansible` plays when the site is built), `containers` that someone stopped, the `fault` of a host. `new_servers` are bare servers that wait beside the cloud, and that
 `multinode` does not name yet.
 
+This cloud also has the network of a real one: the bridges that Kolla-Ansible makes, the cards that they hold, and what Neutron knows of
+them (`src/engine/switches.ts`). `outside` is on the second card of the servers. `cables` adds other networks, on a card or on a VLAN,
+and `more_cards` adds a card to a server.
+
 A file of `paths/` puts labs in an order. The home page shows the paths, and each has its own page. Every lab belongs to one,
 the playground excepted. A step without `lab` is one to come.
 

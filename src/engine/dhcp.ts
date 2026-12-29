@@ -5,12 +5,32 @@
  * goes on and still answers the ports it knows (seen on a lab: Academy, "A new instance gets no IP address").
  */
 import type { Cloud } from './cloud.ts';
-import { METADATA_AGENT, agentReady, helperReady, isUp, wired } from './hosts.ts';
+import { AGENT_START, METADATA_AGENT, agentReady, helperReady, isUp, wired } from './hosts.ts';
+import { setting, textOf } from './deployed.ts';
 import { stableId, stableMac } from './ids.ts';
 import { DHCP_PORT, freeAddress, newPort } from './network.ts';
 import type { CloudState, Host, Port, Server } from './types.ts';
 
-export const networkHost = (state: CloudState): Host | undefined => state.hosts.find((h) => h.role === 'network');
+/** With Kolla-Ansible, on a cloud in use, the control host is also the one of the networks. */
+export const networkHost = (state: CloudState): Host | undefined =>
+  state.hosts.find((h) => h.role === 'network' || (h.role === 'control' && state.deployment?.in_service));
+
+const DHCP_AGENT = 'neutron_dhcp_agent';
+
+/** The DHCP agent takes orders. On a control host, it is one container among others. */
+function dhcpReady(state: CloudState, node: Host, at: number): boolean {
+  if (node.role === 'network') return agentReady(node, at);
+  const kept = state.deployment?.hosts[node.name]?.containers[DHCP_AGENT];
+  return isUp(node, at) && kept !== undefined && !kept.stopped_at && (kept.started_at === null || kept.started_at + AGENT_START <= at);
+}
+
+/** Where dnsmasq sends the questions about names: `dnsmasq_dns_servers`, in the file that the DHCP agent runs with. */
+export function forwarders(state: CloudState): string[] | undefined {
+  const node = networkHost(state);
+  const loaded = node && state.deployment?.hosts[node.name]?.containers[DHCP_AGENT]?.loaded['/etc/neutron/dhcp_agent.ini'];
+  if (!loaded) return undefined;
+  return (setting(textOf(state.deployment!, loaded) ?? '', 'DEFAULT', 'dnsmasq_dns_servers') ?? '').split(',').map((a) => a.trim()).filter(Boolean);
+}
 
 const dhcpPort = (state: CloudState, subnet_id: string) =>
   state.ports.find((p) => p.device_owner === DHCP_PORT && p.fixed_ips.some((f) => f.subnet_id === subnet_id));
@@ -25,7 +45,7 @@ function answers(state: CloudState, port: Port, at: number): boolean {
   return port.fixed_ips.some(({ subnet_id }) => {
     if (!state.subnets.find((s) => s.id === subnet_id)?.enable_dhcp) return false;
     if (!node) return true;
-    return isUp(node, at) && (agentReady(node, at) || (port.served && dhcpPort(state, subnet_id) !== undefined));
+    return isUp(node, at) && (dhcpReady(state, node, at) || (port.served && dhcpPort(state, subnet_id) !== undefined));
   });
 }
 
@@ -58,7 +78,7 @@ export const dnsOf = (state: CloudState, port: Port): string[] =>
 export function servesNewPorts(state: CloudState, network_id: string, now: number): boolean {
   const node = networkHost(state);
   const subnets = state.subnets.filter((s) => s.network_id === network_id);
-  return subnets.length > 0 && subnets.every((s) => s.enable_dhcp) && (!node || agentReady(node, now));
+  return subnets.length > 0 && subnets.every((s) => s.enable_dhcp) && (!node || dhcpReady(state, node, now));
 }
 
 /** The DHCP service has a port, with an address, on each subnet it serves. */
@@ -89,7 +109,7 @@ export function addDhcpPorts(state: CloudState, at: number): void {
 export function settleDhcp(cloud: Cloud): void {
   const { state } = cloud;
   const node = networkHost(state);
-  if (!node || !agentReady(node, cloud.now())) return;
+  if (!node || !dhcpReady(state, node, cloud.now())) return;
   addDhcpPorts(state, cloud.now());
   const served = new Set(state.subnets.filter((s) => s.enable_dhcp).map((s) => s.id));
   for (const port of state.ports) port.served = port.fixed_ips.some((f) => served.has(f.subnet_id));

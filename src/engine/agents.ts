@@ -6,10 +6,11 @@ import { networkHost, servesNewPorts, dhcpNetworks } from './dhcp.ts';
 import { AGENT_DOWN_AFTER, METADATA_AGENT, helperReady, lastReport, ovsReport } from './hosts.ts';
 import { ApiError, json } from './http.ts';
 import type { ApiRequest, ApiResponse } from './http.ts';
+import { AGENT } from './switches.ts';
 import { stableId } from './ids.ts';
 import { filterItems } from './lists.ts';
 import type { Context } from './network.ts';
-import type { Host, Network } from './types.ts';
+import type { CloudState, Host, Network } from './types.ts';
 
 const OVS = ['Open vSwitch agent', 'neutron-openvswitch-agent', 'N/A', null] as const;
 const DHCP = ['DHCP agent', 'neutron-dhcp-agent', 'dhcp_agent', 'nova'] as const;
@@ -19,13 +20,16 @@ type Kind = typeof OVS | typeof DHCP | typeof L3 | typeof METADATA;
 
 const text = (ms: number) => new Date(ms).toISOString().slice(0, 19).replace('T', ' ');
 
-function view(host: Host, kind: Kind, now: number) {
+const stoppedAt = (state: CloudState, host: Host) => state.deployment?.hosts[host.name]?.containers[AGENT]?.stopped_at;
+
+/** `stopped`: since when its container does not run. */
+function view(host: Host, kind: Kind, now: number, stopped?: number) {
   const [agent_type, binary, topic, availability_zone] = kind;
   // The other agents go silent only when the host does.
   const off = host.off_since !== null && (host.power !== 'on' || host.booted_at > now);
   const silent = kind === METADATA && !helperReady(host, METADATA_AGENT, now) ? host.helpers[METADATA_AGENT]!.stopped_at : null;
   // On a network host, the lab can stop the DHCP agent: it is its main one. On a control host, this one is nova-scheduler.
-  const heard = kind === DHCP && host.role === 'network' ? lastReport(host, now) : off ? host.off_since! : kind === OVS ? ovsReport(host, now) : (silent ?? now);
+  const heard = kind === DHCP && host.role === 'network' ? lastReport(host, now) : off ? host.off_since! : kind === OVS ? Math.min(stopped ?? now, ovsReport(host, now)) : (silent ?? now);
   return {
     id: stableId(`${agent_type} ${host.name}`),
     agent_type,
@@ -40,6 +44,9 @@ function view(host: Host, kind: Kind, now: number) {
   };
 }
 
+/** The Open vSwitch agent of a host has reported lately. */
+export const agentAlive = (state: CloudState, host: Host, now: number): boolean => view(host, OVS, now, stoppedAt(state, host)).alive;
+
 /** Between two reports of an agent (`report_interval`). */
 const REPORT = 30_000;
 
@@ -53,7 +60,7 @@ export function kindsOf(host: Host, now: number): Kind[] {
 export function agents({ cloud, state, caller }: Context, req: ApiRequest, id: string | undefined): ApiResponse {
   // Neutron hides what the caller may not see, instead of refusing.
   const all = caller.admin
-    ? state.hosts.flatMap((h) => kindsOf(h, cloud.now()).map((k) => view(h, k, cloud.now())))
+    ? state.hosts.flatMap((h) => kindsOf(h, cloud.now()).map((k) => view(h, k, cloud.now(), k === OVS ? stoppedAt(state, h) : undefined)))
     : [];
   if (!id) return json(200, { agents: filterItems(all, req.query) });
   const found = all.find((a) => a.id === id);

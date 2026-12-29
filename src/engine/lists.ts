@@ -10,10 +10,20 @@ export function filterItems<T extends object>(items: T[], query: URLSearchParams
     const wanted = query.getAll(name).map((v) => v.toLowerCase());
     result = result.filter((item) => {
       const value = (item as Record<string, unknown>)[name];
+      if (name === 'fixed_ips' && Array.isArray(value)) return holdsAddress(value, wanted);
       return value !== undefined && wanted.includes(String(value).toLowerCase());
     });
   }
   return page(result, query);
+}
+
+/** Neutron, `ip_address=…` and `subnet_id=…`: one of the values of each kind. */
+function holdsAddress(addresses: Record<string, string>[], wanted: string[]): boolean {
+  const pairs = wanted.map((w) => w.split('='));
+  return ['ip_address', 'subnet_id'].every((kind) => {
+    const values = pairs.filter(([k]) => k === kind).map(([, v]) => v);
+    return !values.length || addresses.some((a) => values.includes(a[kind]!));
+  }) && pairs.every(([k]) => k === 'ip_address' || k === 'subnet_id');
 }
 
 /** The items after `marker`, at most `limit` of them. */

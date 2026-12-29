@@ -13,7 +13,7 @@ The second command enters it. Look at the prompt: it starts with `(kolla-venv)`.
 terminal on a real computer, enter it again.
 
 ```diagram
-alt: "Three steps fill two folders. pip puts Kolla-Ansible in kolla-venv, install-deps adds the collections, and you copy the examples to /etc/kolla."
+alt: "Three steps, three places. pip puts Kolla-Ansible in kolla-venv, install-deps adds the collections, and you copy the examples to /etc/kolla."
 rows:
   - box: The deploy host
     kind: server

@@ -38,8 +38,11 @@ export interface Network {
   external: boolean;
   shared: boolean;
   mtu: number;
-  /** A flat network, on this physical network. Only in a cloud that the learner deploys. */
+  /** A flat network, or a VLAN, on this physical network. Only in a cloud deployed with Kolla-Ansible. */
   physical_network?: string;
+  vlan?: number;
+  /** The cables where the agent of the network host has plugged it, by their names (`switches.ts`). */
+  cables?: string[];
   /** Project that owns the network. */
   project_id: string;
   created_at: string;
@@ -430,6 +433,8 @@ export interface CloudState {
   removed_services?: string[];
   /** The network at the other end of the external cable. */
   outside?: { cidr: string; gateway: string };
+  /** The other networks that reach the servers. */
+  cables?: Cable[];
 }
 
 /**
@@ -475,6 +480,15 @@ export interface Deployment {
 }
 
 /** Files are paths with the MD5 of their text. */
+/** A network of the real world, on a card of each server. With `vlan`, its packets carry this number. */
+export interface Cable {
+  name: string;
+  card: string;
+  vlan?: number;
+  cidr: string;
+  gateway: string;
+}
+
 export interface DeployedHost {
   /** A new server: a system, and nothing of Kolla-Ansible. */
   bare: boolean;
@@ -493,6 +507,10 @@ export interface DeployedHost {
   volumes: string[];
   /** Its network interfaces, when they do not have the names of the others. */
   interfaces?: [string, string];
+  /** Other cards, without an address. */
+  more_cards?: string[];
+  /** The bridges of Open vSwitch that Kolla-Ansible made there, with their cards. */
+  bridges?: Record<string, string[]>;
   /** The disks that it has besides the one of its system. */
   disks?: Disk[];
   files: Record<string, string>;
@@ -538,6 +556,6 @@ export interface DeployedContainer {
   stopped_at?: number;
   /** It stops at each start, and its unit starts it again: since when. */
   failing_since?: number;
-  /** What it wrote in its log since the start of the lab. Only for the database. */
+  /** What it wrote in its log since the start of the lab. Only for the database and the Open vSwitch agent. */
   log?: { at: number; text: string }[];
 }

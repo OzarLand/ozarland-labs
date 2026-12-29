@@ -20,7 +20,7 @@ rows:
     in:
       - - { box: HAProxy, note: opens its ports, kind: network }
         - { box: Heat, note: its containers, kind: service }
-        - { box: Keystone, note: keeps its name, kind: person }
+        - { box: Keystone, note: keeps its name, kind: service }
 ```
 
 Go through them. The order matters: think of [One compute less](../kolla-remove-compute/).

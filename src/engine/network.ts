@@ -5,6 +5,7 @@ import type { Caller, Cloud } from './cloud.ts';
 import { newId, newMac } from './ids.ts';
 import { overlaps, parseCidr, toNumber, toText } from './ipv4.ts';
 import { agents, dhcpAgents, l3Agents } from './agents.ts';
+import { physicalNetworks } from './switches.ts';
 import { filterItems } from './lists.ts';
 import { isDeployed } from './deployed.ts';
 import type {
@@ -154,6 +155,9 @@ const common = (item: { project_id: string; created_at: string }) => ({
   tags: [],
 });
 
+/** The number of its tunnel, in `vni_ranges` of Kolla-Ansible: 1 to 1000. */
+const vni = (n: Network) => (parseInt(n.id.slice(0, 8), 16) % 1000) + 1;
+
 const networkView = (state: CloudState) => (n: Network) => ({
   id: n.id,
   name: n.name,
@@ -169,7 +173,8 @@ const networkView = (state: CloudState) => (n: Network) => ({
   ipv4_address_scope: null,
   ipv6_address_scope: null,
   port_security_enabled: true,
-  ...(n.physical_network ? { 'provider:network_type': 'flat', 'provider:physical_network': n.physical_network, 'provider:segmentation_id': null } : {}),
+  ...(n.physical_network ? { 'provider:network_type': n.vlan ? 'vlan' : 'flat', 'provider:physical_network': n.physical_network, 'provider:segmentation_id': n.vlan ?? null }
+    : isDeployed(state) ? { 'provider:network_type': 'vxlan', 'provider:physical_network': null, 'provider:segmentation_id': vni(n) } : {}),
   ...common(n),
 });
 
@@ -332,18 +337,41 @@ interface Collection<T extends { id: string }> {
 
 const PROVIDER = ['provider:network_type', 'provider:physical_network', 'provider:segmentation_id'];
 
-/** A flat network goes on the physical network that Kolla-Ansible has declared, and only once. */
-function physicalNetwork(c: Context, asked: Asked): string | undefined {
-  if (PROVIDER.every((field) => asked[field] === undefined)) return undefined;
+/**
+ * A flat network goes on a physical network that Kolla-Ansible has declared, and only once. A VLAN needs a range there,
+ * and an administrator may ask for a number out of it (`type_flat.py` and `type_vlan.py`, in Neutron).
+ */
+function physicalNetwork(c: Context, asked: Asked): Pick<Network, 'physical_network' | 'vlan'> {
+  if (PROVIDER.every((field) => asked[field] === undefined)) return {};
   if (!c.caller.admin) throw forbidden('(rule:create_network and rule:create_network:provider:network_type)');
   const name = asked['provider:physical_network'];
-  if (!isDeployed(c.state) || asked['provider:network_type'] !== 'flat') throw unknown('This simulated cloud only knows the flat provider networks of a cloud deployed with Kolla-Ansible.');
-  if (!name) throw invalid('physical_network required for flat provider network');
-  if (name !== 'physnet1') throw invalid(`physical_network '${name}' unknown for flat provider network`);
-  if (c.state.networks.some((n) => n.physical_network === name)) {
-    throw inUse('FlatNetworkInUse', `Unable to create the flat network. Physical network ${name} is in use.`);
+  const type = asked['provider:network_type'];
+  if (!isDeployed(c.state) || !['flat', 'vlan'].includes(type)) throw unknown('This simulated cloud only knows the flat provider networks, and the VLANs, of a cloud deployed with Kolla-Ansible.');
+  const known = physicalNetworks(c.state);
+  const vlan = asked['provider:segmentation_id'] === undefined || asked['provider:segmentation_id'] === null ? undefined : Number(asked['provider:segmentation_id']);
+  if (type === 'flat') {
+    if (!name) throw invalid('physical_network required for flat provider network');
+    if (!known.flat.includes(name) && !known.flat.includes('*')) throw invalid(known.flat.length ? `physical_network '${name}' unknown for flat provider network` : 'Flat provider networks are disabled');
+    if (vlan) throw invalid('segmentation_id prohibited for flat provider network');
+    if (c.state.networks.some((n) => n.physical_network === name && !n.vlan)) {
+      throw inUse('FlatNetworkInUse', `Unable to create the flat network. Physical network ${name} is in use.`);
+    }
+    return { physical_network: name };
   }
-  return name;
+  if (!name) {
+    if (vlan !== undefined) throw invalid('segmentation_id requires physical_network for VLAN provider network');
+    throw unknown('In this simulated cloud, a VLAN needs --provider-physical-network.');
+  }
+  if (!(name in known.vlan)) throw invalid(`physical_network '${name}' unknown for VLAN provider network`);
+  const taken = c.state.networks.filter((n) => n.physical_network === name && n.vlan).map((n) => n.vlan!);
+  if (vlan !== undefined) {
+    if (!(vlan >= 1 && vlan <= 4094)) throw invalid('segmentation_id out of range (1 through 4094)');
+    if (taken.includes(vlan)) throw inUse('VlanIdInUse', `Unable to create the network. The VLAN ${vlan} on physical network ${name} is in use.`);
+    return { physical_network: name, vlan };
+  }
+  const free = known.vlan[name]!.flatMap(([first, last]) => Array.from({ length: Math.max(0, last - first + 1) }, (_, i) => first + i)).filter((v) => !taken.includes(v));
+  if (!free.length) throw new ApiError(503, 'NoNetworkAvailable', 'Unable to create the network. No tenant network is available for allocation.');
+  return { physical_network: name, vlan: free[0]! };
 }
 
 /** The addresses that Neutron may give in a subnet. */
@@ -374,7 +402,7 @@ const networks: Collection<Network> = {
         throw forbidden(`(rule:create_network and rule:create_network:${field})`);
       }
     }
-    const physical_network = physicalNetwork(c, asked);
+    const provider = physicalNetwork(c, asked);
     checkQuota(c, c.state.networks, 'networks');
     const network: Network = {
       id: newId(),
@@ -382,8 +410,8 @@ const networks: Collection<Network> = {
       external: asked['router:external'] ?? false,
       shared: asked.shared ?? false,
       // VXLAN takes 50 bytes of each packet, a flat network takes none.
-      mtu: asked.mtu ?? (physical_network ? 1500 : isDeployed(c.state) ? 1450 : 1442),
-      ...(physical_network ? { physical_network } : {}),
+      mtu: asked.mtu ?? (provider.physical_network ? 1500 : isDeployed(c.state) ? 1450 : 1442),
+      ...provider,
       description: asked.description ?? '',
       admin_state_up: asked.admin_state_up ?? true,
       ...born(c),
