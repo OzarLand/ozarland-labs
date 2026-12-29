@@ -430,6 +430,16 @@ const networks: Collection<Network> = {
   },
   update(c, network, asked) {
     if (!owns(c, network)) throw forbidden('rule:update_network');
+    const { [PROVIDER[0]!]: type, [PROVIDER[1]!]: physical, ...rest } = asked;
+    if (isDeployed(c.state) && (type ?? physical)) {
+      if (!c.caller.admin) throw forbidden(`(rule:update_network and rule:update_network:${type ? PROVIDER[0] : PROVIDER[1]})`);
+      const now = networkView(c.state)(network) as Asked;
+      // `_update_provider_network_attributes`, in the ML2 plugin: the cable of a network is chosen once.
+      if (PROVIDER.slice(0, 2).some((name) => asked[name] && asked[name] !== now[name])) {
+        throw invalid(`Plugin does not support updating the following provider network attributes: ${PROVIDER.slice(0, 2).join(', ')}`);
+      }
+      asked = rest;
+    }
     onlyKnown(asked, ['name', 'description', 'mtu']);
     Object.assign(network, asked, 'mtu' in asked ? { mtu: mtuOf(c.state, network, asked.mtu) } : {});
   },

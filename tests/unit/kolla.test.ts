@@ -303,6 +303,10 @@ describe('a cloud in service', () => {
         const answer = ask('POST', url, body);
         return { status: answer.status, body: JSON.parse(answer.body!) };
       },
+      put(url: string, body: unknown) {
+        const answer = ask('PUT', url, body);
+        return { status: answer.status, body: JSON.parse(answer.body!) };
+      },
     };
   };
   const names = (items: { host: string }[]) => items.map((i) => i.host);
@@ -317,7 +321,7 @@ describe('a cloud in service', () => {
       switchAgentStarted(cloud.state, host('control-1'), cloud.now());
       cloud.settle();
     };
-    const { post } = signedIn();
+    const { post, put } = signedIn();
     const network = (body: object) => post('9696/v2.0/networks', { network: { 'router:external': true, ...body } });
     const cables = (name: string) => viewOf(cloud.state).network.find((n) => n.name === name)!.cable;
     expect(makeBridge(cloud.state, 'control-1', 'br-ex', false)).toBe(true);
@@ -334,6 +338,10 @@ describe('a cloud in service', () => {
     expect([1, 2, 3].map((n) => network({ ...town, name: `v${n}` }).body.network?.['provider:segmentation_id'])).toEqual([100, 101, undefined]);
     cloud.settle();
     expect([cables('town'), cables('v1')]).toEqual(['town', '']);
+    // The cable of a network is chosen once. The same values again change nothing.
+    const change = (body: object) => put(`9696/v2.0/networks/${cloud.state.networks.find((n) => n.name === 'town')!.id}`, { network: body });
+    expect(change({ 'provider:physical_network': 'physnet2' }).body.NeutronError.message).toMatch(/does not support updating the following provider network attributes: /);
+    expect(change({ 'provider:network_type': 'vlan', 'provider:physical_network': 'physnet1' }).status).toBe(200);
 
     // The agent stops when a bridge is missing, and comes back by itself once it is there.
     run('neutron_openvswitch_agent', 'openvswitch_agent.ini', '[ovs]\nbridge_mappings = physnet1:br-ex,physnet2:br-ex2\n');
