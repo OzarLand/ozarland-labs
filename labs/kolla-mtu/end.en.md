@@ -16,8 +16,9 @@ rows:
 2. each network that exists: `openstack network set --mtu`;
 3. each VM that runs: with its next DHCP answer, or a restart.
 
-**The other cure** is on the switch: ask for bigger packets there, 1550 or more, and the VMs can keep a full 1500. It is the better one when the
-network team can do it. All the ports of the road must have it.
+**The other cure** is on the switch: ask for 1500 there, as before, and nothing changes in the cloud. It is the better one when the network team
+can do it. All the ports of the road must have it. With bigger packets still, 1550 or more, on the switch and on the cards of the servers, the
+VMs can even have a full 1500, once Neutron knows it.
 
 **The sign to remember:** `ping` works, the connection opens, and then nothing. Think of the size.
 
