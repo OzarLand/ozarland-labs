@@ -7,7 +7,7 @@ summary: One file on the deploy host opens the whole cloud, and anyone can read 
 level: intermediate
 minutes: 15
 releases: ["2026.1"]
-cloud: island
+cloud: city
 changes:
   deploy_host:
     files:

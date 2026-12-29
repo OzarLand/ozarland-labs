@@ -13,7 +13,7 @@ changes:
   nodes:
     - name: compute-2
       files:
-        /etc/netplan/60-island.yaml: |
+        /etc/netplan/60-city.yaml: |
           # The network of compute-2
           network:
             version: 2
@@ -40,9 +40,9 @@ objectives:
       - { resource: host, name: compute-2, where: { holds: "bond0.20 10.20.0.12/24" } }
       - { resource: host, name: compute-2, where: { holds: "bond0.30 10.30.0.12/24", answers: true, lasting: true } }
     hints:
-      - "`compute-1` has them: `ssh compute-1 cat /etc/netplan/60-island.yaml`. The block `vlans:` is at the end, at the same level as `bonds:`."
+      - "`compute-1` has them: `ssh compute-1 cat /etc/netplan/60-city.yaml`. The block `vlans:` is at the end, at the same level as `bonds:`."
       - "Each server has the same last number in its three networks: `.12` for `compute-2`."
-      - "`ssh compute-2`, `nano /etc/netplan/60-island.yaml`, `netplan generate`, `netplan apply`. Then test: `ping -c 2 10.20.0.11`."
+      - "`ssh compute-2`, `nano /etc/netplan/60-city.yaml`, `netplan generate`, `netplan apply`. Then test: `ping -c 2 10.20.0.11`."
 
   - id: tunnels
     text: "The cloud is deployed, and Neutron sends the tunnels through the network `10.20.0.0/24` on the three servers."
@@ -81,10 +81,10 @@ objectives:
       - "`ssh compute-1 ip -d link show bond0.20` shows what the packets carry."
 
 solution:
-  - ssh compute-1 cat /etc/netplan/60-island.yaml
+  - ssh compute-1 cat /etc/netplan/60-city.yaml
   - ssh compute-2
   - |-
-          cat >> /etc/netplan/60-island.yaml << 'END'
+          cat >> /etc/netplan/60-city.yaml << 'END'
             vlans:
               bond0.20:
                 id: 20
@@ -126,7 +126,7 @@ wrong_attempts:
     commands:
       - ssh compute-2
       - |-
-          cat >> /etc/netplan/60-island.yaml << 'END'
+          cat >> /etc/netplan/60-city.yaml << 'END'
             vlans:
               bond0.20:
                 id: 20

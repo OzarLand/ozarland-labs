@@ -41,7 +41,7 @@ changes:
 objectives:
   - id: servers
     text: "The two VMs of the festival are deleted."
-    check: { resource: project, name: island, where: { servers: shop } }
+    check: { resource: project, name: city, where: { servers: shop } }
     hints:
       - "`openstack server delete festival-web festival-db`. Then `openstack server list`."
 
@@ -63,14 +63,14 @@ objectives:
 
   - id: storage
     text: "The volume `festival-data` and the address `203.0.113.60` are gone. Those of the shop are not."
-    check: { resource: project, name: island, where: { volumes: orders, floating_ips: 203.0.113.50 } }
+    check: { resource: project, name: city, where: { volumes: orders, floating_ips: 203.0.113.50 } }
     hints:
       - "`openstack volume delete festival-data`, then `openstack floating ip delete 203.0.113.60`."
       - "`Volume status must be available`? The VM that holds it is still there."
 
   - id: network
     text: "The router, the network and the security group of the festival are gone."
-    check: { resource: project, name: island, where: { networks: private, routers: router1, security_groups: default shop } }
+    check: { resource: project, name: city, where: { networks: private, routers: router1, security_groups: default shop } }
     hints:
       - "The network refuses to go while something is plugged into it. After the VMs, one thing is left: the router."
       - "Unplug the router from the network: `openstack router remove subnet festival-router festival-subnet`. Then `openstack router delete festival-router`."

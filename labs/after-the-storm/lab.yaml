@@ -2,14 +2,14 @@
 format: 1
 version: 1
 order: 18
-title: The island is down
-summary: The storm went through the village, and several things broke at once. Look at everything first, then repair in the right order.
+title: After the storm
+summary: The storm cut the power, and several things broke at once. Look at everything first, then repair in the right order.
 level: advanced
 minutes: 45
 releases: ["2026.1"]
 cloud: small-cloud
 changes:
-  title: The village's cloud
+  title: The city's cloud
   admin: true
   hosts:
     - { name: compute-1, fault: no-power }
@@ -156,4 +156,4 @@ learn_more:
   - { title: "A compute host is lost: fence before you evacuate", url: "https://academy.ozarland.com/runbooks/recovery/compute-host-failure-fence-before-evacuate/" }
   - { title: "VM creation fails everywhere: check what the services share", url: "https://academy.ozarland.com/runbooks/diagnostics/vm-creation-fails-platform-wide-check-shared-dependencies/" }
   - { title: "RabbitMQ: partition, alarm and timeouts", url: "https://academy.ozarland.com/runbooks/recovery/rabbitmq-partition-or-alarm-rpc-timeouts/" }
-  - { title: "The village of LUMO", url: "https://academy.ozarland.com/village/" }
+  - { title: "Cloud basics", url: "https://academy.ozarland.com/village/" }

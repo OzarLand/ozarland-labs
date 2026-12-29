@@ -24,7 +24,7 @@ changes:
         - way out (gateway): 203.0.113.1
         - free for the cloud: from 203.0.113.100 to 203.0.113.199
 
-        The other addresses belong to machines of the island. Do not take them.
+        The other addresses belong to machines of the city. Do not take them.
         Jo
 
 objectives:
@@ -61,7 +61,7 @@ objectives:
       - "`grep keystone_admin /etc/kolla/*.yml` looks in all the files at once."
 
   - id: outside
-    text: "Kest ran `init-runonce` on another cloud, plugged into the same outside, without giving any value. All went well, a VM got the floating IP 10.0.2.163, and `ping` gets no answer. Why?"
+    text: "Karim ran `init-runonce` on another cloud, plugged into the same outside, without giving any value. All went well, a VM got the floating IP 10.0.2.163, and `ping` gets no answer. Why?"
     question:
       choices:
         - text: "The outside network of OpenStack has addresses that do not exist on the cable"

@@ -53,7 +53,7 @@ objectives:
   - id: old
     text: "`old-shop` is deleted, and the orders are still there."
     check:
-      - { resource: project, name: island, where: { servers: shop } }
+      - { resource: project, name: city, where: { servers: shop } }
       - { resource: volume, name: orders, not: { status: deleting } }
     hints:
       - "`openstack server delete old-shop`. Then look: `openstack volume list`."

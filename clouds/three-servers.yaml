@@ -1,7 +1,7 @@
 # The path about Kolla-Ansible: a deploy host, and three new servers on which nothing is deployed yet.
-title: Three servers for the island
+title: Three servers for the city
 release: "2026.1"
-project: island
+project: city
 user: learner
 # The learner is the one who builds the cloud.
 admin: true
@@ -33,7 +33,7 @@ deploy_host:
   configuration: none
   files:
     request.txt: |
-      A cloud for the island, please.
+      A cloud for the city, please.
 
       - control-1 answers the commands, keeps the databases, and carries the traffic of the VMs to the outside.
       - compute-1 and compute-2 run the VMs.

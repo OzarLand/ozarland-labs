@@ -1,7 +1,7 @@
 Until now, a server was a name: `compute-1`. It is also a machine, with an age, a number on its label, and parts that wear out. **OpenStack
 knows nothing about that.** You must.
 
-This part of the path follows the servers of the island for years. You will change a part, install a system again, replace a dead
+This part of the path follows the servers of the city for years. You will change a part, install a system again, replace a dead
 server, and send an old one away. Today, you only look.
 
 ```diagram

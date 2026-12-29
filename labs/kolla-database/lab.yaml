@@ -7,7 +7,7 @@ summary: No command of OpenStack works since this morning, and the shop still se
 level: advanced
 minutes: 25
 releases: ["2026.1"]
-cloud: island
+cloud: city
 
 objectives:
   - id: who

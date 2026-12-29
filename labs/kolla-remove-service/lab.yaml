@@ -7,7 +7,7 @@ summary: Nobody uses Heat. One word in globals.yml seems enough, and it is not. 
 level: advanced
 minutes: 25
 releases: ["2026.1"]
-cloud: island
+cloud: city
 
 objectives:
   - id: word

@@ -7,16 +7,16 @@ summary: Since the last delivery, Glance answers every request with an error. Th
 level: advanced
 minutes: 20
 releases: ["2026.1"]
-cloud: island
+cloud: city
 changes:
   deploy_host:
     registry:
-      address: registry.island.lab:5000/kolla
+      address: registry.city.lab:5000/kolla
       tags: [2026.1-ubuntu-noble-20261201, 2026.1-ubuntu-noble-20261215]
-      broken: ["registry.island.lab:5000/kolla/glance-api:2026.1-ubuntu-noble-20261215"]
+      broken: ["registry.city.lab:5000/kolla/glance-api:2026.1-ubuntu-noble-20261215"]
     files:
       deliveries.txt: |
-        Our own images, in registry.island.lab:5000/kolla. One tag for each delivery.
+        Our own images, in registry.city.lab:5000/kolla. One tag for each delivery.
 
         2026.1-ubuntu-noble-20261201   first of December. It ran well for two weeks.
         2026.1-ubuntu-noble-20261215   the last one. It runs everywhere now.
@@ -32,8 +32,8 @@ changes:
             network_interface: "ens3"
             neutron_external_interface: "ens4"
 
-            # The images of the island. A new delivery: change the tag, then pull and deploy.
-            docker_registry: "registry.island.lab:5000"
+            # The images of the city. A new delivery: change the tag, then pull and deploy.
+            docker_registry: "registry.city.lab:5000"
             docker_namespace: "kolla"
             openstack_tag: "2026.1-ubuntu-noble-20261215"
         run: kolla-ansible deploy -i multinode

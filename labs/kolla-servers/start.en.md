@@ -1,4 +1,4 @@
-Jo has bought three servers for the island and wants a cloud on them. You are the one who builds it. Read what Jo wrote:
+Jo has bought three servers for the city and wants a cloud on them. You are the one who builds it. Read what Jo wrote:
 
 ```
 cat request.txt

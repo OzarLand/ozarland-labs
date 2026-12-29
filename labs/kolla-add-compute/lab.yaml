@@ -3,11 +3,11 @@ format: 1
 version: 1
 order: 33
 title: One more compute
-summary: The island grows, and Jo has bought a server. Make it a part of the cloud, and disturb nobody.
+summary: The city grows, and Jo has bought a server. Make it a part of the cloud, and disturb nobody.
 level: intermediate
 minutes: 25
 releases: ["2026.1"]
-cloud: island
+cloud: city
 changes:
   new_servers:
     - { name: compute-3, vcpus: 16, ram_mb: 65536, disk_gb: 1000 }

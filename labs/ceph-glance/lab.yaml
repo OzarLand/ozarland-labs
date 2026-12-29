@@ -7,7 +7,7 @@ summary: The images sit in one container, on one server. Send the new ones to Ce
 level: advanced
 minutes: 30
 releases: ["2026.1"]
-cloud: island
+cloud: city
 changes:
   ceph: { prepared: true }
 

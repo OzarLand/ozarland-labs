@@ -7,7 +7,7 @@ summary: On the new network, the VMs have an address and reach the Internet, but
 level: intermediate
 minutes: 25
 releases: ["2026.1"]
-cloud: island
+cloud: city
 changes:
   networks:
     - { name: market-net, subnet: { name: market-subnet, cidr: 10.0.5.0/24 } }
@@ -28,7 +28,7 @@ objectives:
         - text: "The DHCP service of its own network"
           correct: true
           why: "The subnet names no DNS server. So the DHCP service gives its own address with the lease, and it carries the questions further. The port with this address has the owner `network:dhcp`."
-        - text: "`192.0.2.53`, the DNS server of the island"
+        - text: "`192.0.2.53`, the DNS server of the city"
           why: "This is what `shop` does. Compare `resolvectl dns` in the two VMs."
         - text: "Nobody: it has received no DNS server"
           why: "Look inside: `ssh ubuntu@203.0.113.160 resolvectl dns`. There is an address, in the network of the VM."
@@ -44,7 +44,7 @@ objectives:
       - { resource: server, name: till, where: { status: ACTIVE, downloads: true } }
       - { resource: server, name: stock, where: { status: ACTIVE, downloads: true } }
     hints:
-      - "The DHCP service carries the questions further. To whom? `ssh control-1 cat /etc/kolla/neutron-dhcp-agent/dhcp_agent.ini`. Can the island reach these servers?"
+      - "The DHCP service carries the questions further. To whom? `ssh control-1 cat /etc/kolla/neutron-dhcp-agent/dhcp_agent.ini`. Can the city reach these servers?"
       - "Kolla-Ansible has a variable for it: `grep -r dnsmasq_dns /etc/kolla/globals.yml` finds nothing, because it has its default value. Its name is `neutron_dnsmasq_dns_servers`, and it goes in `/etc/kolla/globals.yml`."
       - "The line is `neutron_dnsmasq_dns_servers: \"192.0.2.53\"`. Then `kolla-ansible reconfigure -i multinode -t neutron > run.txt`, and `sleep 10`."
 

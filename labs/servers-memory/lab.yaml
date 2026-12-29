@@ -7,7 +7,7 @@ summary: A part gives warnings. Empty the server, turn it off, have the part cha
 level: intermediate
 minutes: 20
 releases: ["2026.1"]
-cloud: island
+cloud: city
 changes:
   hardware:
     - { name: control-1, model: Harbour R220, serial: HR22-C014, bought_days_ago: 730, warranty_days_left: 1095, memory: [{ slot: DIMM_A1, size_gb: 8 }, { slot: DIMM_B1, size_gb: 8 }] }

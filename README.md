@@ -89,7 +89,7 @@ The labs follow two paths, and a [playground](labs/playground/) has the same clo
 | 57. [A VM that cannot reach the Internet](labs/no-internet/) | Inside the VM: test the way out link by link. One of three faults |
 | 58. [A volume stuck in detaching](labs/stuck-volume/) | Cinder, Nova and the hypervisor disagree. Find who is right, then repair. One of three faults |
 | 59. [The cloud says it is full](labs/ghost-allocations/) | A host is almost empty and gets no VM: Placement counts one that is not there. One of two faults |
-| 60. [The island is down](labs/island-down/) | After a storm, four things are broken at once. Look at everything, then repair in the right order |
+| 60. [After the storm](labs/after-the-storm/) | The power went off for a moment, and four things are broken at once. Look at everything, then repair in the right order |
 | 61. [Know your servers](labs/servers-register/) | A register, a label and the log of the BMC: which machine is it, and which part fails next |
 | 62. [Change a memory module](labs/servers-memory/) | Empty a server, turn it off, change a part, and put it back to work |
 | 63. [Install a server again](labs/servers-reinstall/) | A new disk under the same name, and what the cloud remembers of the old one |
@@ -144,7 +144,7 @@ page ── terminal ── simulated bash ──┐
 - `kolla-ansible` is the real one, 22.2.0, with ansible-core: its playbooks, roles and templates run in the page. The
   hosts behind it are simulated. On empty servers it can run `bootstrap-servers`, `prechecks`, `pull`, `deploy` and
   `post-deploy`, in full: the files are the real ones, and a container is only a name that is there or not. On the cloud of
-  the island, in use, `genconfig`, `reconfigure`, `deploy-containers`, `check`, `mariadb-backup` and `stop` run in full too, and the commands of the empty servers bring in a new one.
+  the city, in use, `genconfig`, `reconfigure`, `deploy-containers`, `check`, `mariadb-backup` and `stop` run in full too, and the commands of the empty servers bring in a new one.
   `stop` only stops whole servers, a backup is a file with nothing to restore inside, and `scp` only copies from a server to your computer.
   Cinder can join that cloud, on a second disk of a server; `vgs` and `pvs` say what is on it.
   A cloud can answer in HTTPS: its certificates are stand-ins, and `openssl` only reads their dates and names. HAProxy stops when a key is missing. A VM takes a volume only when Cinder is deployed in full. There, only `nova_scheduler`,

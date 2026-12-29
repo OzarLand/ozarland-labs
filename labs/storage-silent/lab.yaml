@@ -7,7 +7,7 @@ summary: The old VMs work, and every new one fails. The storage has one of three
 level: advanced
 minutes: 30
 releases: ["2026.1"]
-cloud: island-ceph
+cloud: city-ceph
 
 objectives:
   - id: vm

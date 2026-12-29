@@ -1,4 +1,4 @@
-The island's cloud was built with Kolla-Ansible. Until now you worked **on** the cloud. Today you sit at the **deploy host**:
+The city's cloud was built with Kolla-Ansible. Until now you worked **on** the cloud. Today you sit at the **deploy host**:
 the computer that writes the configuration of every other one.
 
 Jo looks at the two compute hosts and worries: "They keep almost no memory for themselves." It is true. Nova gives the memory

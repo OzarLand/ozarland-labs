@@ -169,24 +169,24 @@ function showState(state: CloudState): void {
 // ---------------------------------------------------------------- terminal
 
 const terminal = new Terminal({
-  fontFamily: 'ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace',
+  fontFamily: '"IBM Plex Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace',
   fontSize: matchMedia('(max-width: 800px)').matches ? 12 : 13.5,
   cursorBlink: true,
   convertEol: true,
   scrollback: 5000,
   screenReaderMode: false,
+  // The colours of the visual identity. Red stays for errors.
   theme: {
-    // The night of the island: the colours of the dark theme of the other sites.
-    background: matchMedia('(prefers-color-scheme: dark)').matches ? '#0b1220' : '#142038',
-    foreground: '#fbf4e4',
-    cursor: '#f0b440',
-    selectionBackground: '#3a4f7a',
-    green: '#70c78a',
-    yellow: '#f0b440',
-    blue: '#74b7ee',
-    cyan: '#4cc3d6',
-    red: '#e0825f',
-    magenta: '#c3b2e6',
+    background: matchMedia('(prefers-color-scheme: dark)').matches ? '#020913' : '#04101e',
+    foreground: '#e6f3fc',
+    cursor: '#7fdcff',
+    selectionBackground: '#22557a',
+    green: '#7fe3b8',
+    yellow: '#f0d48a',
+    blue: '#8fbcff',
+    cyan: '#7fdcff',
+    red: '#ff8a7d',
+    magenta: '#c9b8f5',
   },
 });
 const fit = new FitAddon();
@@ -369,6 +369,8 @@ async function begin(): Promise<void> {
   }
   document.documentElement.dataset.startedIn = String(Math.round(performance.now() - started));
   panel.hidden = true;
+  // The terminal measures its letters once: the font has to be there first.
+  await document.fonts.load('14px "IBM Plex Mono"').catch(() => []);
   terminal.open(find('#terminal'));
   fit.fit();
   const resize = () => {

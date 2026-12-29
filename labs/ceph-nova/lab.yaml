@@ -7,7 +7,7 @@ summary: Give the VMs a root disk that no server owns. Change one empty server f
 level: advanced
 minutes: 35
 releases: ["2026.1"]
-cloud: island-ceph
+cloud: city-ceph
 changes:
   deploy_host:
     # The past of the cloud, without Nova in Ceph.

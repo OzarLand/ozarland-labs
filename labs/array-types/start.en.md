@@ -1,4 +1,4 @@
-The island has two storages now, and Cinder knows both:
+The city has two storages now, and Cinder knows both:
 
 | Storage | What it is good for |
 | --- | --- |

@@ -1,7 +1,7 @@
 Your cloud speaks HTTPS now. A **certificate** proves to the clients that they talk to the right cloud. It has an end date. After this
 date, each client refuses to talk: no command, no dashboard, and the services of OpenStack stop talking to each other.
 
-The date is in five days. Linh, who keeps the authority of the island, has sent the new certificate: it is in `new-certificate`.
+The date is in five days. Linh, who keeps the authority of the city, has sent the new certificate: it is in `new-certificate`.
 
 **First, look at what is served.** Ask the cloud itself, and not a file:
 

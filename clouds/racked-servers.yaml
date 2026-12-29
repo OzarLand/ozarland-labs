@@ -1,8 +1,8 @@
-# The three servers of the island, seen from below: their cards, their system, their clock. OpenStack is not there yet.
+# The three servers of the city, seen from below: their cards, their system, their clock. OpenStack is not there yet.
 # All is right here. Each lab takes something away from one of them.
 title: The servers under the cloud
 release: "2026.1"
-project: island
+project: city
 user: learner
 admin: true
 
@@ -41,7 +41,7 @@ nodes:
       - { name: ens4, plug: outside }
       - { name: ens5, plug: servers }
     files:
-      /etc/netplan/60-island.yaml: |
+      /etc/netplan/60-city.yaml: |
         # The network of control-1
         network:
           version: 2
@@ -74,7 +74,7 @@ nodes:
   - name: compute-1
     cards: *cards
     files:
-      /etc/netplan/60-island.yaml: |
+      /etc/netplan/60-city.yaml: |
         # The network of compute-1
         network:
           version: 2
@@ -107,7 +107,7 @@ nodes:
   - name: compute-2
     cards: *cards
     files:
-      /etc/netplan/60-island.yaml: |
+      /etc/netplan/60-city.yaml: |
         # The network of compute-2
         network:
           version: 2

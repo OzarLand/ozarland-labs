@@ -11,9 +11,9 @@ A server alone always drifts, a little each day. So it asks the time to another 
 the service `systemd-timesyncd` does it.
 
 ```diagram
-alt: "The island has one time server, 192.0.2.1. The three servers should ask it the time."
+alt: "The city has one time server, 192.0.2.1. The three servers should ask it the time."
 rows:
-  - { box: The time server of the island, note: "`192.0.2.1`", kind: network }
+  - { box: The time server of the city, note: "`192.0.2.1`", kind: network }
   - { arrow: what time is it?, way: back }
   - - { box: "`control-1`", kind: server }
     - { box: "`compute-1`", kind: server }

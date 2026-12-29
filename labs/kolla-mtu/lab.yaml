@@ -7,7 +7,7 @@ summary: The VMs answer to ping, and ssh hangs. A new switch carries less than N
 level: advanced
 minutes: 30
 releases: ["2026.1"]
-cloud: island
+cloud: city
 changes:
   road_mtu: 1400
 

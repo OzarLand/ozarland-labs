@@ -7,7 +7,7 @@ summary: A correction for Glance is out. Bring it to the cloud, and leave the ot
 level: intermediate
 minutes: 20
 releases: ["2026.1"]
-cloud: island
+cloud: city
 changes:
   deploy_host:
     new_builds: [glance-api, nova-api, nova-compute, mariadb-server, neutron-openvswitch-agent, horizon]

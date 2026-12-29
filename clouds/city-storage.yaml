@@ -1,7 +1,7 @@
-# The island once its storage is in Ceph: images, volumes, and the disks of the VMs. Kolla-Ansible knows it since yesterday.
-title: The island, with Ceph
+# The city with Ceph, as in city-ceph.yaml, and a storage array beside it. Cinder has two places for the volumes.
+title: The city, with Ceph and an array
 release: "2026.1"
-project: island
+project: city
 user: learner
 admin: true
 
@@ -28,6 +28,8 @@ ceph:
   prepared: true
   used_gb: { images: 30, volumes: 260, backups: 20, vms: 90 }
 
+array: { token: 1c0a7d52-6f0e-4b7b-9d55-3f2a8e61c9b4 }
+
 deploy_host:
   servers: empty
   kolla_ansible: active
@@ -49,6 +51,14 @@ deploy_host:
           enable_cinder: "yes"
           cinder_backend_ceph: "yes"
           enable_cinder_backup: "no"
+
+          # The array of the port. Its library is in a build of our own.
+          enable_cinder_backend_pure_iscsi: "yes"
+          pure_san_ip: "192.0.2.40"
+          pure_api_token: "1c0a7d52-6f0e-4b7b-9d55-3f2a8e61c9b4"
+          cinder_volume_tag: "2026.1-ubuntu-noble-array"
+          enable_cinder_backend_iscsi: "yes"
+          enable_iscsid_for_cinder: "yes"
       write:
         /etc/kolla/config/glance.conf: |
           [DEFAULT]
@@ -113,4 +123,4 @@ servers:
 floating_ips:
   - { address: 203.0.113.150, network: public1, server: shop }
 volumes:
-  - { name: orders, size: 100, used: 24, server: shop }
+  - { name: orders, size: 100, used: 24, server: shop, backend: Pure-FlashArray-iscsi }

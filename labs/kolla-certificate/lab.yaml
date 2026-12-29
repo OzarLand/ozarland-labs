@@ -7,13 +7,13 @@ summary: The cloud answers in HTTPS, and its certificate ends soon. Put the new 
 level: intermediate
 minutes: 20
 releases: ["2026.1"]
-cloud: island
+cloud: city
 changes:
   deploy_host:
     certificate: { days_left: 5 }
     globals:
       kolla_enable_tls_internal: "yes"
-      # The authority of the island is not one that the containers know.
+      # The authority of the city is not one that the containers know.
       kolla_copy_ca_into_containers: "yes"
       openstack_cacert: /etc/ssl/certs/ca-certificates.crt
       database_enable_tls_internal: "no"
@@ -25,7 +25,7 @@ changes:
         - cloud.key: its key. Show it to nobody.
 
         The name and the authority are the same as before.
-        Linh, for the authority of the island
+        Linh, for the authority of the city
 
 objectives:
   - id: files

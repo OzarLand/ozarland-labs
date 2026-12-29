@@ -1,7 +1,7 @@
 Last night a colleague plugged the second cable of the harbour into the cloud: the bridge, the network, the router, and a first VM, `crane`. The
 message this morning:
 
-> All the commands went well at the end. I am on the boat until Friday. Linh, from the harbour, says that `crane` never answered.
+> All the commands went well at the end. I am on holiday until Friday. Linh, from the harbour, says that `crane` never answered.
 
 Linh is right:
 

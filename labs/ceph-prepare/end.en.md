@@ -9,7 +9,7 @@ only keeps the differences. It is ready in one second. For this, the user must s
 **The quotes.** `ssh ceph-1 ceph auth … 'profile rbd'` does not work: your shell removes the quotes, and the other side receives two words.
 Ceph answers `odd number of arguments`. Open a shell on the server, or put the whole command between double quotes.
 
-**There is often a third user**, `client.cinder-backup`, with a pool `backups`. The island does not use the backups of Cinder: copies in the
+**There is often a third user**, `client.cinder-backup`, with a pool `backups`. The city does not use the backups of Cinder: copies in the
 same Ceph would burn with it.
 
 **What is different on a real cluster.** Ceph is simulated here, with the messages of version 20.2.4, and we have not compared it with a

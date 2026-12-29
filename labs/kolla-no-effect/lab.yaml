@@ -7,7 +7,7 @@ summary: Two settings, two runs without an error, and nothing has changed. Follo
 level: advanced
 minutes: 25
 releases: ["2026.1"]
-cloud: island
+cloud: city
 changes:
   deploy_host:
     past:

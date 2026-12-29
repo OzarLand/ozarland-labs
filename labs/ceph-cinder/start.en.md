@@ -1,7 +1,7 @@
 The shop needs a safe place for its orders: a **volume**, a disk that lives beside the VM. Cinder gives volumes, and your cloud does not
 have Cinder yet.
 
-You could keep the volumes in a disk of one compute server. Then this server would become the most precious of the island. You have Ceph
+You could keep the volumes in a disk of one compute server. Then this server would become the most precious of the city. You have Ceph
 now: put them there.
 
 ```diagram

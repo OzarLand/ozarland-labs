@@ -7,14 +7,14 @@ summary: The town hall wants its VMs on its own network. It arrives on the cable
 level: advanced
 minutes: 30
 releases: ["2026.1"]
-cloud: island
+cloud: city
 changes:
   cables:
     - { name: town, card: ens4, vlan: 120, cidr: 172.16.120.0/24, gateway: 172.16.120.1 }
   deploy_host:
     files:
       /home/learner/town.txt: |
-        The network of the town hall, on the switch of the island
+        The network of the town hall, on the switch of the city
 
         cable            the same as the outside: ens4 of control-1
         VLAN             120
@@ -57,7 +57,7 @@ objectives:
       - "Count the numbers from 100 to 199, with both ends. `seq 100 199 | wc -l` does it for you."
 
   - id: switch
-    text: "Another day, you create a network on the VLAN 130, and nobody has told the switch of the island about it. What does OpenStack say?"
+    text: "Another day, you create a network on the VLAN 130, and nobody has told the switch of the city about it. What does OpenStack say?"
     question:
       choices:
         - text: "Nothing: the commands succeed, and no packet passes"

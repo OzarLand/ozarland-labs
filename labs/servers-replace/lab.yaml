@@ -7,7 +7,7 @@ summary: A server died in the night. Bring its VM back elsewhere, then put anoth
 level: advanced
 minutes: 35
 releases: ["2026.1"]
-cloud: island
+cloud: city
 changes:
   hosts:
     - { name: compute-2, fault: no-power }

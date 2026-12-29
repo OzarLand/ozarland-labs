@@ -7,7 +7,7 @@ summary: A backup tool runs on compute-2, and it needs memory. Give this server 
 level: intermediate
 minutes: 15
 releases: ["2026.1"]
-cloud: island
+cloud: city
 changes:
   deploy_host:
     past:

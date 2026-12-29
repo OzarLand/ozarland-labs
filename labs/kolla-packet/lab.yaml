@@ -7,7 +7,7 @@ summary: The shop answers on the Internet. Follow its answer from server to serv
 level: intermediate
 minutes: 20
 releases: ["2026.1"]
-cloud: island
+cloud: city
 
 objectives:
   - id: router
@@ -76,7 +76,7 @@ objectives:
       - "Where do the tunnels of `compute-1` go? Look at `remote_ip` in `ssh compute-1 docker exec openvswitch_vswitchd ovs-vsctl show`. `compute-2` is `192.0.2.12`, and `control-1` is `192.0.2.13`."
 
   - id: ovn
-    text: "Kest has read that OVN is better than Open vSwitch agents. Can you write `neutron_plugin_agent: \"ovn\"` in `globals.yml`, and run `reconfigure -t neutron`?"
+    text: "Karim has read that OVN is better than Open vSwitch agents. Can you write `neutron_plugin_agent: \"ovn\"` in `globals.yml`, and run `reconfigure -t neutron`?"
     question:
       choices:
         - text: "No: Kolla-Ansible refuses, and changes nothing"

@@ -7,7 +7,7 @@ summary: The printer server of the town hall must sit directly on its network, w
 level: advanced
 minutes: 30
 releases: ["2026.1"]
-cloud: island
+cloud: city
 changes:
   cables:
     - { name: town, card: ens4, vlan: 120, cidr: 172.16.120.0/24, gateway: 172.16.120.1 }

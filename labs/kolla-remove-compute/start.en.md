@@ -1,4 +1,4 @@
-Winter is quiet on the island. Jo needs a server for the harbour, and takes `compute-2` back. Two VMs run on it, `db` and `report`,
+Winter is quiet in the city. Jo needs a server for the harbour, and takes `compute-2` back. Two VMs run on it, `db` and `report`,
 and the shop on `compute-1` needs `db`. **Nobody may notice.**
 
 A server has a place in four lists: the VMs that run on it, its containers, your inventory, and what Nova and Neutron remember. You
@@ -18,7 +18,7 @@ The third step is a dangerous one. The command wants a long option, and its help
 kolla-ansible stop --help
 ```
 
-Write the command, then stop, and read it again. Which word keeps the rest of the island running?
+Write the command, then stop, and read it again. Which word keeps the rest of the city running?
 
 To see the VMs of a server:
 

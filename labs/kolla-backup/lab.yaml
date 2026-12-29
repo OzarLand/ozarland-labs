@@ -7,7 +7,7 @@ summary: The note of a colleague gives one command, and it ends without an error
 level: intermediate
 minutes: 20
 releases: ["2026.1"]
-cloud: island
+cloud: city
 changes:
   deploy_host:
     files:

@@ -7,7 +7,7 @@ summary: You turn the pages of a calendar. Parts wear out, a server arrives, an 
 level: advanced
 minutes: 60
 releases: ["2026.1"]
-cloud: island
+cloud: city
 changes:
   new_servers:
     - { name: compute-3, vcpus: 16, ram_mb: 65536, disk_gb: 2000 }
@@ -41,7 +41,7 @@ changes:
       host: compute-3
       arrives: true
       text: |
-        The island grows. Jo has bought a server, and it is in the rack:
+        The city grows. Jo has bought a server, and it is in the rack:
         compute-3, a Harbour R360, with Ubuntu 24.04 and two network cards.
         Nothing else is on it. Make it a part of the cloud, and add it to servers.csv.
     - after_days: 500

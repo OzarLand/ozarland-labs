@@ -164,7 +164,7 @@ export function buildCeph(d: CephDescription, now: number): Ceph {
   const size_gb = d.disk_gb ?? 500;
   const long = now - 90 * 86_400_000;
   const ceph: Ceph = {
-    fsid: stableId('the Ceph cluster of the island'),
+    fsid: stableId('the Ceph cluster of the city'),
     servers: [],
     osds: [],
     pools: [],

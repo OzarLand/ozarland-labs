@@ -61,7 +61,7 @@ objectives:
       - "Ask it to list its containers: `ssh control-1 docker ps`. Read who answers."
 
   - id: roles
-    text: "Read Jo's request again. Which servers will run the VMs of the island?"
+    text: "Read Jo's request again. Which servers will run the VMs of the city?"
     question:
       shown_by: cat request.txt
       shows: "compute-1 and compute-2 run the VMs"
