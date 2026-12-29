@@ -1,0 +1,121 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 57
+title: A second cable
+summary: The harbour has its own network and its own cable, now in control-1. Give it a bridge, a name for Neutron, and a first VM that answers.
+level: advanced
+minutes: 35
+releases: ["2026.1"]
+cloud: island
+changes:
+  cables:
+    - { name: harbour, card: ens5, cidr: 172.16.50.0/24, gateway: 172.16.50.1 }
+  networks:
+    - { name: cranes-net, subnet: { name: cranes-subnet, cidr: 10.0.8.0/24, dns: [192.0.2.53] } }
+  servers:
+    - { name: crane, image: ubuntu-24.04, flavor: m1.small, network: cranes-net, address: 10.0.8.11, host: compute-2, status: ACTIVE, security_groups: [web] }
+  deploy_host:
+    more_cards:
+      control-1: [ens5]
+    files:
+      /home/learner/harbour.txt: |
+        The network of the harbour
+
+        cable            in ens5 of control-1, plugged in this morning
+        VLAN             none
+        addresses        172.16.50.0/24
+        gateway          172.16.50.1
+        free for us      172.16.50.100 to 172.16.50.199
+        DHCP             no: the harbour has its own
+
+objectives:
+  - id: tags
+    text: "First, predict. A new cable needs a new bridge on `control-1`. Which role of Kolla-Ansible makes the bridges?"
+    question:
+      choices:
+        - text: "The role `openvswitch`"
+          correct: true
+          why: "It makes the bridges and plugs the cards. The role `neutron` then writes in the file of the agent which bridge leads where. A new cable needs both: `-t openvswitch,neutron`."
+        - text: "The role `neutron`"
+          why: "It only writes the names of the bridges in the file of the agent. If one of them does not exist, the agent stops."
+        - text: "None: you make the bridge by hand"
+          why: "You could, and the next server would not have it. The settings on the deploy host are enough."
+      shown_by: "sed -i 's/^neutron_external_interface.*/neutron_external_interface: \"ens4,ens5\"/' /etc/kolla/globals.yml; echo 'neutron_bridge_name: \"br-ex,br-ex2\"' >> /etc/kolla/globals.yml; kolla-ansible reconfigure -i multinode -t openvswitch,neutron > run.txt 2>/dev/null; grep 'OVS bridge' run.txt"
+      shows: "openvswitch : Ensuring OVS bridge is properly setup"
+    hints:
+      - "Each line `TASK` of a run starts with the name of its role. After your run: `grep 'OVS bridge' run.txt`."
+
+  - id: bridge
+    text: "On `control-1`, `br-ex` keeps `ens4`, and `br-ex2` has `ens5`. The Open vSwitch agent works."
+    check: { resource: host, name: control-1, where: { bridges: "br-ex2:ens5 br-ex:ens4", network_agent: up }, not: { sick: neutron_openvswitch_agent } }
+    hints:
+      - "Two variables of `/etc/kolla/globals.yml` are lists. `neutron_external_interface` gives the cards, and `neutron_bridge_name` gives the bridges: `\"ens4,ens5\"` and `\"br-ex,br-ex2\"`. The first card goes with the first bridge."
+      - "`kolla-ansible reconfigure -i multinode -t openvswitch,neutron > run.txt`."
+      - "The agent stops again and again? Read why: `ssh control-1 tail -3 /var/log/kolla/neutron/neutron-openvswitch-agent.log`. The bridge is missing, and the role `openvswitch` makes it. Run again, with both tags."
+      - "The run fails, because a card is already in another bridge? The two lists are not in the same order. Correct them, then look at `ssh control-1 docker exec openvswitch_vswitchd ovs-vsctl list-ports br-ex`. `ens5` is there by mistake: `ssh control-1 docker exec openvswitch_vswitchd ovs-vsctl del-port br-ex ens5`, and run again."
+
+  - id: harbour
+    text: "The network `harbour` exists: external, flat, on the new cable, with the addresses of `harbour.txt`."
+    check: { resource: network, name: harbour, where: { external: true, cable: harbour, subnets: 172.16.50.0/24, dhcp: false } }
+    hints:
+      - "Neutron has a second physical network now, `physnet2`: `openstack network create --external --provider-network-type flat --provider-physical-network physnet2 harbour`."
+      - "`openstack subnet create --network harbour --subnet-range 172.16.50.0/24 --gateway 172.16.50.1 --no-dhcp --allocation-pool start=172.16.50.100,end=172.16.50.199 harbour-subnet`."
+
+  - id: crane
+    text: "`crane` answers to `ping` at an address of the harbour."
+    check: { resource: server, name: crane, where: { status: ACTIVE, reachable: icmp } }
+    hints:
+      - "`crane` is on `cranes-net`, which has no router. `openstack router create --external-gateway harbour harbour-router`, then `openstack router add subnet harbour-router cranes-subnet`."
+      - "`openstack floating ip create harbour`, then `openstack server add floating ip crane` followed by the address."
+
+  - id: shop
+    text: "`shop` answers all the time."
+    keep: true
+    check: { resource: server, name: shop, where: { status: ACTIVE, interrupted: false, reachable: icmp } }
+    hints: []
+
+solution:
+  - cat harbour.txt
+  - ssh control-1 ip -br link
+  - ssh control-1 docker exec openvswitch_vswitchd ovs-vsctl show
+  - "sed -i 's/^neutron_external_interface.*/neutron_external_interface: \"ens4,ens5\"/' /etc/kolla/globals.yml"
+  - "echo 'neutron_bridge_name: \"br-ex,br-ex2\"' >> /etc/kolla/globals.yml"
+  - kolla-ansible reconfigure -i multinode -t openvswitch,neutron > run.txt
+  - tail -6 run.txt
+  - ssh control-1 docker exec openvswitch_vswitchd ovs-vsctl list-ports br-ex2
+  - ssh control-1 grep bridge_mappings /etc/kolla/neutron-openvswitch-agent/openvswitch_agent.ini
+  - sleep 10
+  - openstack network create --external --provider-network-type flat --provider-physical-network physnet2 harbour
+  - openstack subnet create --network harbour --subnet-range 172.16.50.0/24 --gateway 172.16.50.1 --no-dhcp --allocation-pool start=172.16.50.100,end=172.16.50.199 harbour-subnet
+  - openstack router create --external-gateway harbour harbour-router
+  - openstack router add subnet harbour-router cranes-subnet
+  - FIP=$(openstack floating ip create harbour -f value -c floating_ip_address); openstack server add floating ip crane $FIP; ping -c 2 $FIP
+
+wrong_attempts:
+  - name: only the tag of Neutron
+    commands:
+      - "sed -i 's/^neutron_external_interface.*/neutron_external_interface: \"ens4,ens5\"/' /etc/kolla/globals.yml"
+      - "echo 'neutron_bridge_name: \"br-ex,br-ex2\"' >> /etc/kolla/globals.yml"
+      - kolla-ansible reconfigure -i multinode -t neutron
+      - sleep 90
+      - openstack network create --external --provider-network-type flat --provider-physical-network physnet2 harbour
+      - openstack subnet create --network harbour --subnet-range 172.16.50.0/24 --gateway 172.16.50.1 --no-dhcp harbour-subnet
+      - openstack router create --external-gateway harbour harbour-router
+      - openstack router add subnet harbour-router cranes-subnet
+      - FIP=$(openstack floating ip create harbour -f value -c floating_ip_address); openstack server add floating ip crane $FIP
+    open: [tags, bridge, harbour, crane]
+  - name: the cards are in the other order
+    commands:
+      - "sed -i 's/^neutron_external_interface.*/neutron_external_interface: \"ens5,ens4\"/' /etc/kolla/globals.yml"
+      - "echo 'neutron_bridge_name: \"br-ex,br-ex2\"' >> /etc/kolla/globals.yml"
+      - kolla-ansible reconfigure -i multinode -t openvswitch,neutron
+    open: [tags, bridge, harbour, crane]
+  - name: the network is on the old cable
+    commands:
+      - openstack network create --external --provider-network-type flat --provider-physical-network physnet1 harbour
+    open: [tags, bridge, harbour, crane]
+
+learn_more:
+  - { title: "Neutron in Kolla-Ansible: several external bridges", url: "https://docs.openstack.org/kolla-ansible/2026.1/reference/networking/neutron.html" }
+  - { title: "Provider networks, in Neutron", url: "https://docs.openstack.org/neutron/2026.1/admin/deploy-ovs-provider.html" }

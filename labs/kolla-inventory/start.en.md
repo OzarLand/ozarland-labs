@@ -25,7 +25,8 @@ caption: "An invented cloud: a service goes to the servers of its group."
 rows:
   - - { box: "`[control]`", note: the databases, kind: file }
     - { box: "`[compute]`", note: the VMs, kind: file }
-  - { arrow: "" }
+  - - { arrow: "" }
+    - { arrow: "" }
   - - { box: "`server-a`", kind: server }
     - { box: "`server-b` `server-c`", kind: server }
 ```

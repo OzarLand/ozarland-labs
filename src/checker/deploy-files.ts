@@ -57,6 +57,8 @@ export interface DeployView {
   custom: string[];
   /** One of them switches the debug messages of every service on. */
   global_debug: boolean;
+  /** Where the DHCP service of Neutron will send the questions about names, after the next run. */
+  network_dns: string[];
   /** The build that the settings ask for: of everything, and of Glance. Empty: the usual one. */
   openstack_tag: string;
   glance_tag: string;
@@ -157,6 +159,8 @@ export function deployView(state: CloudState, files: Files, home = '/home/learne
     database_settings_ok: !strangeSetting(files[`${ETC}/config/galera.cnf`] ?? ''),
     custom: paths.filter((p) => p.startsWith(`${ETC}/config/`)).map((p) => p.slice(`${ETC}/config/`.length)),
     global_debug: yes(setting(files[`${ETC}/config/global.conf`] ?? '', 'DEFAULT', 'debug')),
+    // The file wins over the variable: Kolla-Ansible merges it after its own template.
+    network_dns: (setting(files[`${ETC}/config/neutron/dhcp_agent.ini`] ?? '', 'DEFAULT', 'dnsmasq_dns_servers') ?? value('neutron_dnsmasq_dns_servers', '1.1.1.1,8.8.8.8,8.8.4.4')).split(',').map((a) => a.trim()),
     openstack_tag: value('openstack_tag', ''),
     glance_tag: value('glance_tag', value('openstack_tag', '')),
     heat: yes(given.enable_heat ?? true),

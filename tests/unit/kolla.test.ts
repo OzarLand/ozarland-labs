@@ -14,6 +14,8 @@ import { operate } from '../../src/engine/hosts.ts';
 import { imageId } from '../../src/engine/containers.ts';
 import { healthOf } from '../../src/engine/health.ts';
 import { CIRROS } from '../../src/engine/image.ts';
+import { viewOf } from '../../src/checker/view.ts';
+import { makeBridge, plugCard, switchAgentStarted } from '../../src/engine/switches.ts';
 import { reach } from '../../src/engine/path.ts';
 import { refuse as refuseOf, runModule } from '../../src/engine/kolla.ts';
 
@@ -294,9 +296,57 @@ describe('a cloud in service', () => {
       services: () => list('8774/v2.1/os-services?binary=nova-compute', 'services'),
       agents: () => list('9696/v2.0/agents', 'agents').filter((a) => a.host.startsWith('compute')),
       remove: (url: string) => ask('DELETE', url).status,
+      post: (url: string, body: unknown) => {
+        const answer = ask('POST', url, body);
+        return { status: answer.status, body: JSON.parse(answer.body!) };
+      },
     };
   };
   const names = (items: { host: string }[]) => items.map((i) => i.host);
+
+  it('carries a provider network from Neutron to a cable, by the bridge that the agent knows', () => {
+    const { later } = make({ cables: [{ name: 'town', card: 'eth1', vlan: 120, cidr: '172.16.120.0/24', gateway: '172.16.120.1' }, { name: 'harbour', card: 'eth2', cidr: '172.16.50.0/24', gateway: '172.16.50.1' }] });
+    const d = cloud.state.deployment!;
+    const node = d.hosts['control-1']!;
+    const run = (container: string, file: string, text: string) => {
+      writeFile(d, 'control-1', `/${container}`, text);
+      node.containers[container] = { params: '', started_at: null, loaded: { [`/etc/neutron/plugins/ml2/${file}`]: node.files[`/${container}`]! } };
+      switchAgentStarted(cloud.state, host('control-1'), cloud.now());
+      cloud.settle();
+    };
+    const { post } = signedIn();
+    const network = (body: object) => post('9696/v2.0/networks', { network: { 'router:external': true, ...body } });
+    const cables = (name: string) => viewOf(cloud.state).network.find((n) => n.name === name)!.cable;
+    expect(makeBridge(cloud.state, 'control-1', 'br-ex', false)).toBe(true);
+    expect(plugCard(cloud.state, 'control-1', 'br-ex', 'eth1', false)).toEqual({ changed: true });
+    run('neutron_openvswitch_agent', 'openvswitch_agent.ini', '[ovs]\nbridge_mappings = physnet1:br-ex\n');
+    run('neutron_server', 'ml2_conf.ini', '[ml2_type_flat]\nflat_networks = physnet1\n[ml2_type_vlan]\nnetwork_vlan_ranges =\n');
+    expect(cables('public1')).toBe('outside');
+
+    const town = { name: 'town', 'provider:network_type': 'vlan', 'provider:physical_network': 'physnet1' };
+    expect(network(town).body.NeutronError.message).toMatch(/physical_network 'physnet1' unknown for VLAN provider network/);
+    run('neutron_server', 'ml2_conf.ini', '[ml2_type_flat]\nflat_networks = physnet1,physnet2\n[ml2_type_vlan]\nnetwork_vlan_ranges = physnet1:100:101\n');
+    expect(network({ ...town, 'provider:segmentation_id': 120 }).status).toBe(201);
+    expect(network({ ...town, 'provider:segmentation_id': 120 }).body.NeutronError.type).toBe('VlanIdInUse');
+    expect([1, 2, 3].map((n) => network({ ...town, name: `v${n}` }).body.network?.['provider:segmentation_id'])).toEqual([100, 101, undefined]);
+    cloud.settle();
+    expect([cables('town'), cables('v1')]).toEqual(['town', '']);
+
+    // The agent stops when a bridge is missing, and comes back by itself once it is there.
+    run('neutron_openvswitch_agent', 'openvswitch_agent.ini', '[ovs]\nbridge_mappings = physnet1:br-ex,physnet2:br-ex2\n');
+    network({ name: 'harbour', 'provider:network_type': 'flat', 'provider:physical_network': 'physnet2' });
+    later(90);
+    cloud.settle();
+    const agent = () => viewOf(cloud.state, {}, cloud.now()).host.find((h) => h.name === 'control-1')!.network_agent;
+    expect([agent(), cables('harbour'), cables('public1')]).toEqual(['down', '', 'outside']);
+    makeBridge(cloud.state, 'control-1', 'br-ex2', false);
+    expect(plugCard(cloud.state, 'control-1', 'br-ex2', 'eth1', false)).toEqual({ error: 'ovs-vsctl: cannot create a port named eth1 because a port named eth1 already exists on bridge br-ex' });
+    plugCard(cloud.state, 'control-1', 'br-ex2', 'eth2', false);
+    cloud.settle();
+    later(20);
+    cloud.settle();
+    expect([agent(), cables('harbour')]).toEqual(['up', 'harbour']);
+  });
 
   it('forgets a server that is empty and stopped, and not before', () => {
     const { later } = make({});

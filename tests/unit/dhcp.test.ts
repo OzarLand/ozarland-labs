@@ -6,7 +6,8 @@ import type { CloudDescription } from '../../src/engine/build.ts';
 import { Cloud } from '../../src/engine/cloud.ts';
 import { operate } from '../../src/engine/hosts.ts';
 import type { HostFault } from '../../src/engine/hosts.ts';
-import { reach } from '../../src/engine/path.ts';
+import { newDeployment, writeFile } from '../../src/engine/deployed.ts';
+import { MIRROR, lookUp, reach } from '../../src/engine/path.ts';
 
 const NOW = Date.now();
 const small = parse(readFileSync(new URL('../../clouds/small-cloud.yaml', import.meta.url), 'utf8')) as CloudDescription;
@@ -91,4 +92,27 @@ it('keeps the network host out of Nova, and the agents out of sight of the other
   start();
   expect(call('GET', '/compute/v2.1/os-services').services.map((s: any) => s.host)).toEqual(['compute-1', 'compute-2']);
   expect(call('GET', '/network/v2.0/agents', undefined, false)).toEqual({ agents: [] });
+});
+
+it('carries the names to the servers that the DHCP agent has read, by the router of the network', () => {
+  start();
+  cloud.state.subnets.forEach((s) => (s.dns_nameservers = []));
+  reboot('old');
+  const address = named('old').dns[0]!;
+  expect(call('GET', `/network/v2.0/ports?fixed_ips=ip_address%3D${address}`).ports).toMatchObject([{ device_owner: 'network:dhcp' }]);
+  expect(call('GET', '/network/v2.0/ports?fixed_ips=ip_address%3D10.0.0.250').ports).toEqual([]);
+  const finds = () => lookUp(cloud.state, named('old'), MIRROR, cloud.now());
+  // Without its file, nobody knows whom it asks.
+  expect(finds()).toEqual({ failure: 'unknown' });
+  const d = (cloud.state.deployment = newDeployment(cloud.state.hosts.map((h) => h.name)));
+  const reads = (servers: string) => {
+    writeFile(d, 'network-1', '/dhcp', `[DEFAULT]\ndnsmasq_dns_servers = ${servers}\n`);
+    d.hosts['network-1']!.containers.neutron_dhcp_agent = { params: '', started_at: null, loaded: { '/etc/neutron/dhcp_agent.ini': d.hosts['network-1']!.files['/dhcp']! } };
+  };
+  reads('1.1.1.1,8.8.8.8');
+  expect(finds()).toEqual({ failure: 'no-server' });
+  reads('1.1.1.1, 192.0.2.53');
+  expect(finds()).toHaveProperty('address');
+  cloud.state.routers[0]!.enable_snat = false;
+  expect(finds()).toEqual({ failure: 'no-server' });
 });

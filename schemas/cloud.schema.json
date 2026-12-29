@@ -183,6 +183,11 @@
           "additionalProperties": { "type": "array", "items": { "$ref": "#/definitions/name" }, "minItems": 2, "maxItems": 2 },
           "description": "Servers whose interfaces have other names."
         },
+        "more_cards": {
+          "type": "object",
+          "additionalProperties": { "type": "array", "items": { "$ref": "#/definitions/name" }, "minItems": 1 },
+          "description": "Cards that were added to servers, by the name of the server."
+        },
         "empty_passwords": { "type": "boolean", "description": "Someone removed the passwords." },
         "globals": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Values of globals.yml, when the configuration is ready." },
         "files": { "type": "object", "description": "Other files, by their name in the home folder, or by their full path.", "additionalProperties": { "type": "string" } }
@@ -194,6 +199,22 @@
       "required": ["cidr", "gateway"],
       "description": "The network that the second interfaces are plugged into. An external network that does not describe it leads nowhere.",
       "properties": { "cidr": { "type": "string", "pattern": "^\\d+(\\.\\d+){3}/\\d+$" }, "gateway": { "$ref": "#/definitions/address" } }
+    },
+    "cables": {
+      "type": "array",
+      "description": "Other networks of the real world that reach the servers, each on a card, and with a number when it is a VLAN.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "card", "cidr", "gateway"],
+        "properties": {
+          "name": { "$ref": "#/definitions/name" },
+          "card": { "$ref": "#/definitions/name" },
+          "vlan": { "type": "integer", "minimum": 1, "maximum": 4094 },
+          "cidr": { "type": "string", "pattern": "^\\d+(\\.\\d+){3}/\\d+$" },
+          "gateway": { "$ref": "#/definitions/address" }
+        }
+      }
     },
     "network_hosts": {
       "type": "array",
@@ -298,6 +319,8 @@
         "properties": {
           "name": { "$ref": "#/definitions/name" },
           "external": { "type": "boolean" },
+          "physical_network": { "$ref": "#/definitions/name", "description": "For an external network of a cloud deployed with Kolla-Ansible. Without it, physnet1." },
+          "vlan": { "type": "integer", "minimum": 1, "maximum": 4094 },
           "subnet": {
             "type": "object",
             "additionalProperties": false,

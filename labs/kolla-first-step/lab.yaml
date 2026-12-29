@@ -1,0 +1,116 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 53
+title: Try on one server first
+summary: A new setting waits for all the compute hosts. Give it to one of them, look, and only then to the others.
+level: intermediate
+minutes: 20
+releases: ["2026.1"]
+cloud: island
+changes:
+  deploy_host:
+    files:
+      /etc/kolla/config/nova/nova-compute.conf: |
+        # Each compute host keeps 4 GB for itself. Ilyan
+        [DEFAULT]
+        reserved_host_memory_mb = 4G
+
+objectives:
+  - id: said
+    text: "Run it on `compute-1` alone. The recap says `failed=0`. Is the setting in place there?"
+    question:
+      choices:
+        - text: "No: Nova refuses the value, and only its log says it"
+          correct: true
+          why: "Kolla-Ansible copies the file and restarts the container. It does not know what the values mean. Nova reads `4G` where it wants a number of megabytes, writes an error, and keeps the old amount."
+        - text: "Yes: `failed=0` means that all is well"
+          why: "It means that the tasks of Ansible went well: the file is there, the container runs. Ask the service itself: `ssh compute-1 tail -3 /var/log/kolla/nova/nova-compute.log`."
+        - text: "No: the container is stopped"
+          why: "`ssh compute-1 docker ps --filter name=nova_compute` shows it, and it runs."
+      shown_by: "kolla-ansible reconfigure -i multinode -t nova --limit compute-1 > run.txt 2>/dev/null; sleep 20; grep '^compute-1 ' run.txt; ssh compute-1 tail -1 /var/log/kolla/nova/nova-compute.log"
+      shows: "invalid literal for int() with base 10: '4G'"
+    hints:
+      - "The option `--limit` keeps the run on one server: `kolla-ansible reconfigure -i multinode -t nova --limit compute-1 > run.txt`."
+      - "Wait for the service, `sleep 20`, then read what it says: `ssh compute-1 tail -3 /var/log/kolla/nova/nova-compute.log`."
+
+  - id: first
+    text: "`compute-1` keeps 4096 MB, and it had the setting before `compute-2`."
+    check: { resource: host, name: compute-1, where: { reserved_ram_mb: 4096, led: true, service: up } }
+    hints:
+      - "The value is a number of megabytes: `4096`. Correct `/etc/kolla/config/nova/nova-compute.conf`, and run again with `--limit compute-1`."
+      - "`compute-2` had it at the same time? Then the run was for both. Use \"Start over\", and give `--limit compute-1`."
+
+  - id: missing
+    text: "`compute-1` is right, and you go to lunch. A colleague runs `reconfigure -t nova` for another reason, without `--limit`. What happens to `compute-2`?"
+    question:
+      choices:
+        - text: "It receives your setting too, and its `nova_compute` restarts"
+          correct: true
+          why: "The deploy host already says 4096 for all the compute hosts. `--limit` only chose where the first run went. Until the second run, the files and the servers do not say the same thing: do not leave it so for long, and tell your colleagues."
+        - text: "Nothing: the setting is only for `compute-1`"
+          why: "Look at the name of the file: `nova/nova-compute.conf` is for every compute host. `--limit` leaves no trace in it."
+        - text: "The run stops, because the two servers are different"
+          why: "Kolla-Ansible looks at each server alone, and brings it to what the files say."
+      shown_by: "sed -i 's/4G/4096/' /etc/kolla/config/nova/nova-compute.conf; kolla-ansible reconfigure -i multinode -t nova --limit compute-1 > run.txt 2>/dev/null; kolla-ansible reconfigure -i multinode -t nova > all.txt 2>/dev/null; grep -A1 'HANDLER.*Restart nova-compute' all.txt"
+      shows: "changed: [compute-2]"
+    hints:
+      - "Where is your setting written, and for whom? Then think of what a run does with a server that is late."
+
+  - id: all
+    text: "`compute-2` keeps 4096 MB too."
+    check: { resource: host, name: compute-2, where: { reserved_ram_mb: 4096, service: up } }
+    hints:
+      - "`compute-1` is right, and its log is clean? Then the same command, without `--limit`."
+
+  - id: safe
+    text: "`compute-2` never receives a value that Nova refuses."
+    keep: true
+    check: { resource: host, name: compute-2, where: { refused_value: false } }
+    hints:
+      - "This is why one server goes first. Use \"Start over\", and begin with `--limit compute-1`."
+
+  - id: shop
+    text: "`shop` answers all the time."
+    keep: true
+    check: { resource: server, name: shop, where: { status: ACTIVE, interrupted: false, reachable: icmp } }
+    hints: []
+
+solution:
+  - cat /etc/kolla/config/nova/nova-compute.conf
+  - kolla-ansible reconfigure -i multinode -t nova --limit compute-1 > run.txt
+  - tail -3 run.txt
+  - sleep 20
+  - ssh compute-1 tail -3 /var/log/kolla/nova/nova-compute.log
+  - sed -i 's/4G/4096/' /etc/kolla/config/nova/nova-compute.conf
+  - kolla-ansible reconfigure -i multinode -t nova --limit compute-1 > run.txt
+  - sleep 20
+  - ssh compute-1 tail -3 /var/log/kolla/nova/nova-compute.log
+  - openstack resource provider inventory list $(openstack resource provider list --name compute-1 -f value -c uuid)
+  - kolla-ansible reconfigure -i multinode -t nova > run.txt
+  - sleep 20
+  - ssh compute-2 tail -1 /var/log/kolla/nova/nova-compute.log
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: all the servers at once, with the value as it was
+    commands:
+      - kolla-ansible reconfigure -i multinode -t nova
+      - sleep 20
+    open: [said, first, missing, all, safe]
+  - name: the value is right, and all the servers have it at once
+    commands:
+      - sed -i 's/4G/4096/' /etc/kolla/config/nova/nova-compute.conf
+      - kolla-ansible reconfigure -i multinode -t nova
+      - sleep 20
+    open: [said, first, missing]
+  - name: the second server is forgotten
+    commands:
+      - sed -i 's/4G/4096/' /etc/kolla/config/nova/nova-compute.conf
+      - kolla-ansible reconfigure -i multinode -t nova --limit compute-1
+      - sleep 20
+    open: [said, missing, all]
+
+learn_more:
+  - { title: "Operating Kolla: the options of the command", url: "https://docs.openstack.org/kolla-ansible/2026.1/user/operating-kolla.html" }
+  - { title: "Reconfigure Nova: what restarts, and where", url: "https://academy.ozarland.com/day2/2026.1/operations/reconfigure-nova/" }

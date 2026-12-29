@@ -56,18 +56,23 @@ The labs follow two paths, and a [playground](labs/playground/) has the same clo
 | 24. [Go back to the last image](labs/kolla-go-back/) | A bad build of Glance, a registry with dated tags, and one line |
 | 25. [Take a service away](labs/kolla-remove-service/) | One word in `globals.yml` removes nothing: stop first, then forget |
 | 26. [Lock the passwords](labs/kolla-vault/) | `ansible-vault`, a key, and a copy that somebody forgot |
-| 27. [A compute host is down](labs/compute-down/) | On the host itself: containers, services, logs. One of three faults, and one of them needs an evacuation |
-| 28. [Every VM of one host is silent](labs/silent-host/) | Nova finds the host well. Do its VMs run, and who carries their packets? One of two faults |
-| 29. [Restart two services, and cut nobody](labs/restart-services/) | Read what a service carries before you restart it. One of two situations |
-| 30. [Empty a host before its maintenance](labs/drain-host/) | Live migration, cold migration, a restart, and back in service. One of three situations |
-| 31. [Every new VM fails](labs/failed-builds/) | `Exceeded maximum number of retries`: the hosts that tried know why. One of two faults |
-| 32. [A VM that will not go away](labs/stuck-delete/) | A delete that never ends, and why asking again is a trap. One of two faults |
-| 33. [New VMs get no address](labs/no-address/) | From the console of a VM to the DHCP agent, on the network host. One of three faults |
-| 34. [A new VM refuses your key](labs/refused-key/) | From `Permission denied` to the metadata service, on the network host. One of two faults |
-| 35. [A VM that cannot reach the Internet](labs/no-internet/) | Inside the VM: test the way out link by link. One of three faults |
-| 36. [A volume stuck in detaching](labs/stuck-volume/) | Cinder, Nova and the hypervisor disagree. Find who is right, then repair. One of three faults |
-| 37. [The cloud says it is full](labs/ghost-allocations/) | A host is almost empty and gets no VM: Placement counts one that is not there. One of two faults |
-| 38. [The island is down](labs/island-down/) | After a storm, four things are broken at once. Look at everything, then repair in the right order |
+| 27. [Try on one server first](labs/kolla-first-step/) | `--limit`: a mistake stays on one server, and only its log tells you |
+| 28. [The way of a packet](labs/kolla-packet/) | Bridges, tunnels and a router: follow the answer of a VM from server to server |
+| 29. [The names do not answer](labs/kolla-names/) | Whom does a VM ask for a name? One setting for all the networks |
+| 30. [One cable, two networks](labs/kolla-vlan/) | A VLAN on the cable that you have, and what Neutron must know first |
+| 31. [A second cable](labs/kolla-second-cable/) | A bridge, a card and a physical network: two roles, and two tags |
+| 32. [A compute host is down](labs/compute-down/) | On the host itself: containers, services, logs. One of three faults, and one of them needs an evacuation |
+| 33. [Every VM of one host is silent](labs/silent-host/) | Nova finds the host well. Do its VMs run, and who carries their packets? One of two faults |
+| 34. [Restart two services, and cut nobody](labs/restart-services/) | Read what a service carries before you restart it. One of two situations |
+| 35. [Empty a host before its maintenance](labs/drain-host/) | Live migration, cold migration, a restart, and back in service. One of three situations |
+| 36. [Every new VM fails](labs/failed-builds/) | `Exceeded maximum number of retries`: the hosts that tried know why. One of two faults |
+| 37. [A VM that will not go away](labs/stuck-delete/) | A delete that never ends, and why asking again is a trap. One of two faults |
+| 38. [New VMs get no address](labs/no-address/) | From the console of a VM to the DHCP agent, on the network host. One of three faults |
+| 39. [A new VM refuses your key](labs/refused-key/) | From `Permission denied` to the metadata service, on the network host. One of two faults |
+| 40. [A VM that cannot reach the Internet](labs/no-internet/) | Inside the VM: test the way out link by link. One of three faults |
+| 41. [A volume stuck in detaching](labs/stuck-volume/) | Cinder, Nova and the hypervisor disagree. Find who is right, then repair. One of three faults |
+| 42. [The cloud says it is full](labs/ghost-allocations/) | A host is almost empty and gets no VM: Placement counts one that is not there. One of two faults |
+| 43. [The island is down](labs/island-down/) | After a storm, four things are broken at once. Look at everything, then repair in the right order |
 
 ## How it works
 

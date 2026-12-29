@@ -3,6 +3,7 @@
  * Each service is there or not, and what needs another one fails without it. None of them does its real work: what
  * answers to `openstack` is in the other files, and a service answers once its container is there (`endpoints`).
  */
+import { makeBridge, plugCard } from './switches.ts';
 import { isDeployed, textOf } from './deployed.ts';
 import { agentOf, hostAddress, operate } from './hosts.ts';
 import { DATABASE, POSITION, databaseStopped } from './database.ts';
@@ -200,6 +201,11 @@ export function askServices(call: Call, module: string, a: Args): Answer | undef
   }
   if (/^openvswitch_(db|bridge|port)$/.test(module)) {
     if (!has(call, 'openvswitch_db')) return failed('ovs-vsctl: unix:/var/run/openvswitch/db.sock: database connection failed (No such file or directory)');
+    if (module === 'openvswitch_bridge' && a.state !== 'absent') return { changed: makeBridge(call.cloud.state, call.host.name, a.bridge, call.dry) };
+    if (module === 'openvswitch_port' && a.state !== 'absent') {
+      const plugged = plugCard(call.cloud.state, call.host.name, a.bridge, a.port, call.dry);
+      return 'error' in plugged ? { ...failed(plugged.error), rc: 1, stderr: `${plugged.error}\n`, stdout: '' } : plugged;
+    }
     // What must go away was never there.
     return a.state === 'absent' ? { changed: false } : once(call, [module, call.host.name, a]);
   }

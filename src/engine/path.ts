@@ -1,7 +1,8 @@
 /** Follows a packet, from the learner's computer to a VM or from a VM to the world. It answers yes or no, never how fast. */
-import { networkHost } from './dhcp.ts';
+import { forwarders, networkHost } from './dhcp.ts';
 import { isRunning, isUp, wired } from './hosts.ts';
 import { parseCidr, toNumber } from './ipv4.ts';
+import { cablesOf, cablesOfNetwork } from './switches.ts';
 import { DHCP_PORT, ROUTER_GATEWAY, ROUTER_INTERFACE } from './network.ts';
 import type { CloudState, Port, Router, SecurityGroupRule, Server } from './types.ts';
 
@@ -50,15 +51,15 @@ export function reach(
 }
 
 /** The external network of OpenStack must describe the real one: the same addresses, and the same way out. */
-function leadsOutside({ outside, subnets, networks }: CloudState, address: string): boolean {
-  if (!outside) return true;
-  const real = parseCidr(outside.cidr)!;
+function leadsOutside(state: CloudState, address: string): boolean {
+  if (!state.outside) return true;
   const at = toNumber(address);
-  if (at < real.first || at > real.last) return false;
-  return subnets.some((s) => {
+  const cable = cablesOf(state).find(({ cidr }) => at >= parseCidr(cidr)!.first && at <= parseCidr(cidr)!.last);
+  if (!cable) return false;
+  return state.subnets.some((s) => {
     const range = parseCidr(s.cidr)!;
-    const flat = networks.find((n) => n.id === s.network_id)?.physical_network !== undefined;
-    return flat && s.gateway_ip === outside.gateway && at >= range.first && at <= range.last;
+    const network = state.networks.find((n) => n.id === s.network_id);
+    return network && cablesOfNetwork(state, network).includes(cable.name) && s.gateway_ip === cable.gateway && at >= range.first && at <= range.last;
   });
 }
 
@@ -92,8 +93,16 @@ export function reachFrom(
     if (inside.device_owner === ROUTER_INTERFACE) {
       return routersWork(state, now) && protocol === 'icmp' ? 'answer' : 'lost';
     }
-    // The DHCP service also answers the names, and what it knows of them is not simulated.
-    if (inside.device_owner === DHCP_PORT) return protocol === 'icmp' ? 'answer' : 'unknown';
+    if (inside.device_owner === DHCP_PORT) {
+      if (protocol === 'icmp') return 'answer';
+      // The DHCP service also answers the names. Without its file, nobody can say whom it asks.
+      const asked = protocol === 'udp' && port === 53 ? forwarders(state) : undefined;
+      if (!asked) return 'unknown';
+      // It has an address in the network of the VM, and its questions leave by the router of this network.
+      const itsRouter = routerOf(state, inside);
+      const goesOut = itsRouter && routerWorks(state, itsRouter, now) && sourceOutside(state, inside, itsRouter);
+      return goesOut && leadsOutside(state, goesOut) && asked.some((a) => INTERNET[a]?.ports.includes(53)) ? 'answer' : 'lost';
+    }
     return arrive(state, inside, protocol, port, { address: own.fixed_ips[0]!.ip_address, port: own }, now);
   }
   if (neighbour) return 'lost';

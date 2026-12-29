@@ -1,6 +1,6 @@
 /** What a new server says about itself: an Ubuntu 24.04, and nothing of OpenStack. The outputs are rebuilt by hand. */
 import { defineCommand } from 'just-bash';
-import { TIME_SERVICE, cardsOf } from '../engine/deployed.ts';
+import { TIME_SERVICE, allCards } from '../engine/deployed.ts';
 import { imageId, shortName, usualImage } from '../engine/containers.ts';
 import { hostAddress } from '../engine/hosts.ts';
 import { stableHex } from '../engine/ids.ts';
@@ -33,12 +33,12 @@ function ip(args: string[], { host, state }: Machine): ToolResult {
   const words = rest.filter((w) => !/^(s|sh|show|ls|list|dev)$/.test(w));
   const links = /^l(ink)?$/.test(object);
   if (!(links || /^a(d(dr?(ess)?)?)?$/.test(object)) || words.length > 1) return absent(`ip ${args.join(' ')}`);
-  const [first, second] = cardsOf(state.deployment!, host.name);
+  const [first = '', ...others] = allCards(state.deployment!, host.name);
   const address = hostAddress(state, host);
   const known = [
     { name: 'lo', mac: '00:00:00:00:00:00', address: '127.0.0.1/8', state: 'UNKNOWN' },
     { name: first, mac: mac(`${host.name} ${first}`), address: `${address}/24`, state: 'UP' },
-    { name: second, mac: mac(`${host.name} ${second}`), address: '', state: 'UP' },
+    ...others.map((name) => ({ name, mac: mac(`${host.name} ${name}`), address: '', state: 'UP' })),
   ];
   const shown = words[0] ? known.filter((i) => i.name === words[0]) : known;
   if (!shown.length) return fail(`Device "${words[0]}" does not exist.`, 1);

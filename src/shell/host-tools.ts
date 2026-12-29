@@ -9,6 +9,7 @@ import { hasAgents } from '../engine/deployed.ts';
 import { ageOf, healthOf } from '../engine/health.ts';
 import { fail, out } from './network-tools.ts';
 import type { ToolResult } from './network-tools.ts';
+import { vsctl } from './ovs.ts';
 import { DATABASE } from '../engine/database.ts';
 import { stableHex } from '../engine/ids.ts';
 
@@ -247,6 +248,7 @@ export async function docker(args: string[], m: Machine): Promise<ToolResult> {
     const { id, running } = container(m, name);
     if (!running) return fail(`Error response from daemon: container ${id} is not running`, 1);
     if (name === 'nova_libvirt' && program === 'virsh') return virsh(programArgs, m);
+    if (/^openvswitch_(vswitchd|db)$/.test(name) && program === 'ovs-vsctl' && m.state.deployment?.in_service) return vsctl(programArgs, m);
     const copy = readCopies(name, program, programArgs, m);
     if (!copy && name === OVS_AGENT && !m.state.deployment?.in_service) return readInside(program, programArgs, m);
     return copy ?? absent(`"${[program, ...programArgs].join(' ')}" inside the container ${name}`);

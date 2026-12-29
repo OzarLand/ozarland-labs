@@ -1,0 +1,131 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 54
+title: The names do not answer
+summary: On the new network, the VMs have an address and reach the Internet, but they find no name. Repair it once, for all the networks.
+level: intermediate
+minutes: 25
+releases: ["2026.1"]
+cloud: island
+changes:
+  networks:
+    - { name: market-net, subnet: { name: market-subnet, cidr: 10.0.5.0/24 } }
+  routers:
+    - { name: demo-router, networks: [demo-net, market-net] }
+  servers:
+    - { name: shop, open: true }
+    - { name: till, image: ubuntu-24.04, flavor: m1.small, network: market-net, address: 10.0.5.11, host: compute-2, status: ACTIVE, security_groups: [web], open: true }
+    - { name: stock, image: ubuntu-24.04, flavor: m1.small, network: market-net, address: 10.0.5.12, host: compute-1, status: ACTIVE, security_groups: [web], open: true }
+  floating_ips:
+    - { address: 203.0.113.160, network: public1, server: till }
+
+objectives:
+  - id: asks
+    text: "Whom does `till` ask, when it looks for a name?"
+    question:
+      choices:
+        - text: "The DHCP service of its own network"
+          correct: true
+          why: "The subnet names no DNS server. So the DHCP service gives its own address with the lease, and it carries the questions further. The port with this address has the owner `network:dhcp`."
+        - text: "`192.0.2.53`, the DNS server of the island"
+          why: "This is what `shop` does. Compare `resolvectl dns` in the two VMs."
+        - text: "Nobody: it has received no DNS server"
+          why: "Look inside: `ssh ubuntu@203.0.113.160 resolvectl dns`. There is an address, in the network of the VM."
+      shown_by: "openstack port list --network market-net --fixed-ip ip-address=$(ssh ubuntu@203.0.113.160 resolvectl dns | grep -o '10[.]0[.]5[.][0-9]*') --long -c 'Device Owner'"
+      shows: "network:dhcp"
+    hints:
+      - "Ask the VM: `ssh ubuntu@203.0.113.160 resolvectl dns`."
+      - "Whose address is it? `openstack port list --network market-net --long -c 'Fixed IP Addresses' -c 'Device Owner'`."
+
+  - id: names
+    text: "`till` and `stock` find `mirror.example.com` by its name."
+    check:
+      - { resource: server, name: till, where: { status: ACTIVE, downloads: true } }
+      - { resource: server, name: stock, where: { status: ACTIVE, downloads: true } }
+    hints:
+      - "The DHCP service carries the questions further. To whom? `ssh control-1 cat /etc/kolla/neutron-dhcp-agent/dhcp_agent.ini`. Can the island reach these servers?"
+      - "Kolla-Ansible has a variable for it: `grep -r dnsmasq_dns /etc/kolla/globals.yml` finds nothing, because it has its default value. Its name is `neutron_dnsmasq_dns_servers`, and it goes in `/etc/kolla/globals.yml`."
+      - "The line is `neutron_dnsmasq_dns_servers: \"192.0.2.53\"`. Then `kolla-ansible reconfigure -i multinode -t neutron > run.txt`, and `sleep 10`."
+
+  - id: lasts
+    text: "The setting is on the deploy host: every network without a DNS server of its own will use `192.0.2.53`."
+    check: { resource: deploy, name: deploy, where: { readable: true, network_dns: 192.0.2.53 } }
+    hints:
+      - "A DNS server on the subnet repairs one network. The next one will have the same fault. Write the setting on the deploy host."
+
+  - id: only
+    text: "The run restarts `neutron_dhcp_agent`, and nothing else on the three servers."
+    check:
+      - { resource: host, name: control-1, where: { touched: neutron_dhcp_agent, service: up } }
+      - { resource: host, name: compute-1, where: { touched: "" } }
+      - { resource: host, name: compute-2, where: { touched: "" } }
+    hints:
+      - "This one closes with the run. `grep -A3 HANDLER run.txt` says what restarted."
+      - "A restart cannot be undone. If something else restarted, use \"Start over\"."
+
+  - id: shop
+    text: "`shop` is on `demo-net`. What does your setting change for it?"
+    question:
+      choices:
+        - text: "Nothing: its subnet names a DNS server, and `shop` asks it directly"
+          correct: true
+          why: "What the subnet says comes first. `shop` has received `192.0.2.53` with its lease, and its questions never pass by the DHCP service."
+        - text: "It finds the names faster"
+          why: "It speaks to the same server as before, by the same way. Look at `resolvectl dns` in `shop`."
+        - text: "It must restart to take the new server"
+          why: "It has nothing new to take. And `till` did not restart either: it asks the same address as before, and this address now has an answer."
+      shown_by: "openstack subnet show demo-subnet -c dns_nameservers -f value; ssh ubuntu@203.0.113.150 resolvectl dns"
+      shows: "Link 2 (ens3): 192.0.2.53"
+    hints:
+      - "Ask it: `ssh ubuntu@203.0.113.150 resolvectl dns`. Then look at its subnet: `openstack subnet show demo-subnet`."
+
+  - id: calm
+    text: "No VM stops."
+    keep: true
+    check:
+      - { resource: server, name: shop, where: { status: ACTIVE, interrupted: false, reachable: icmp } }
+      - { resource: server, name: till, where: { status: ACTIVE, interrupted: false, reachable: icmp } }
+      - { resource: server, name: stock, where: { status: ACTIVE, interrupted: false } }
+    hints:
+      - "Did you restart a VM? It was not needed. Use \"Start over\"."
+
+solution:
+  - ssh ubuntu@203.0.113.160 ping -c 2 192.0.2.53
+  - ssh ubuntu@203.0.113.160 resolvectl dns
+  - openstack port list --network market-net --long -c 'Fixed IP Addresses' -c 'Device Owner'
+  - ssh control-1 cat /etc/kolla/neutron-dhcp-agent/dhcp_agent.ini
+  - "echo 'neutron_dnsmasq_dns_servers: \"192.0.2.53\"' >> /etc/kolla/globals.yml"
+  - kolla-ansible reconfigure -i multinode -t neutron > run.txt
+  - tail -6 run.txt
+  - grep -A3 HANDLER run.txt
+  - sleep 10
+  - ssh ubuntu@203.0.113.160 getent hosts mirror.example.com
+  - ssh ubuntu@203.0.113.150 resolvectl dns
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: the file is written, and the service has not read it
+    commands:
+      - "echo 'neutron_dnsmasq_dns_servers: \"192.0.2.53\"' >> /etc/kolla/globals.yml"
+      - kolla-ansible genconfig -i multinode -t neutron
+    open: [asks, names, only, shop]
+  - name: one subnet is repaired, and its VMs restart
+    commands:
+      - openstack subnet set --dns-nameserver 192.0.2.53 market-subnet
+      - openstack server reboot --hard till
+      - openstack server reboot --hard stock
+      - sleep 60
+    open: [asks, lasts, only, shop, calm]
+  - name: the file is in the wrong folder
+    commands:
+      - mkdir -p /etc/kolla/config
+      - echo "[DEFAULT]" > /etc/kolla/config/dhcp_agent.ini
+      - echo "dnsmasq_dns_servers = 192.0.2.53" >> /etc/kolla/config/dhcp_agent.ini
+      - kolla-ansible reconfigure -i multinode -t neutron
+      - sleep 10
+    open: [asks, names, lasts, only, shop]
+
+learn_more:
+  - { title: "Neutron in Kolla-Ansible", url: "https://docs.openstack.org/kolla-ansible/2026.1/reference/networking/neutron.html" }
+  - { title: "The DNS servers that a VM receives, in Neutron", url: "https://docs.openstack.org/neutron/2026.1/admin/config-dns-res.html" }

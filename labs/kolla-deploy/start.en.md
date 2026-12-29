@@ -24,7 +24,7 @@ rows:
   - { arrow: "" }
   - { box: Its containers, note: "started from the images", kind: service }
   - { arrow: "" }
-  - { box: Its name in Keystone, note: "the service of the accounts, where the others look for it", kind: person }
+  - { box: Its name in Keystone, note: "the service of the accounts, where the others look for it", kind: service }
 ```
 
 Then read the end, and see in which order the services came:

@@ -5,11 +5,15 @@ import { DATABASE, DATABASE_LOG, databaseLog } from '../engine/database.ts';
 import { bareFiles, bareCommands } from './bare-host.ts';
 import { docker, extraFiles, ip, journalctl, logText, otherLogs, restart, systemctl, uptime } from './host-tools.ts';
 import type { Machine } from './host-tools.ts';
+import { AGENT, agentErrors } from '../engine/switches.ts';
 import { ETC, hasAgents } from '../engine/deployed.ts';
 import { RemoteShell, filesUnder, replaceFiles } from './remote-shell.ts';
 
 /** On a real host, a link to a volume of Docker. Here, the folder itself. */
 const LOGS = '/var/log/kolla';
+
+const AGENT_LOG = `${LOGS}/neutron/neutron-openvswitch-agent.log`;
+const AGENT_LOGGER = 'neutron.plugins.ml2.drivers.openvswitch.agent.ovs_neutron_agent';
 
 export class HostShell extends RemoteShell {
   private readonly log: string;
@@ -70,6 +74,11 @@ export class HostShell extends RemoteShell {
     if (database) {
       await this.bash.fs.mkdir(DATABASE_LOG.replace(/\/[^/]+$/, ''), { recursive: true });
       await this.bash.fs.writeFile(DATABASE_LOG, databaseLog(deployment, database, now));
+    }
+    const agent = deployment.in_service && host.role === 'control' && deployment.hosts[host.name]!.containers[AGENT];
+    if (agent && agent.log) {
+      const lines = agentErrors(agent, now).map(({ at, text }) => logText({ at, level: 'ERROR', logger: AGENT_LOGGER, context: '-', text }));
+      await this.bash.fs.writeFile(AGENT_LOG, lines.map((l) => `${l}\n`).join(''));
     }
     const files = Object.entries(deployment.hosts[host.name]!.files).filter(([path]) => (bare && path !== LOGS) || path.startsWith(`${ETC}/`));
     const now_there = Object.fromEntries(files.map(([path, sum]) => [path, deployment.texts[sum]!]));
