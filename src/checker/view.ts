@@ -3,7 +3,7 @@ import { BACKUPS, RESERVED, hasRead, setting, wantedForCompute } from '../engine
 import { RESERVED_RAM, domains, helperRuns, plugsNow, serviceUp } from '../engine/hosts.ts';
 import { CURRENT, RENEWED, served } from '../engine/certificates.ts';
 import { portOf } from '../engine/frontends.ts';
-import { endpoints, isServed } from '../engine/services.ts';
+import { endpoints, glanceEnters, isServed } from '../engine/services.ts';
 import { lacksForVolumes } from '../engine/volumes.ts';
 import { deployView } from './deploy-files.ts';
 import type { DeployView, Files } from './deploy-files.ts';
@@ -17,6 +17,7 @@ import { cablesOfNetwork } from '../engine/switches.ts';
 import { ROUTER_GATEWAY, interfacesOf } from '../engine/network.ts';
 import { countsRight } from '../engine/placement.ts';
 import { servesNewPorts } from '../engine/dhcp.ts';
+import { believes, networkMtu } from '../engine/mtu.ts';
 import { HOME_ADDRESS, doors, downloads, reach } from '../engine/path.ts';
 
 export interface CloudView {
@@ -34,7 +35,7 @@ export interface CloudView {
     addresses: string[];
     floating_ips: string[];
     has_floating_ip: boolean;
-    /** What answers from the learner's computer, through a floating IP: `icmp`, `tcp/22`. */
+    /** What answers from the learner's computer, through a floating IP or on a provider network: `icmp`, `tcp/22`. */
     reachable: string[];
     /** What its security groups let in: from anyone, from the learner's computer, from another VM of the project (`shop tcp/22`). */
     lets_in_world: string[];
@@ -42,6 +43,8 @@ export interface CloudView {
     lets_in_vm: string[];
     /** It fetches a file from the Internet, by the name of the machine that holds it. */
     downloads: boolean;
+    /** What it believes of the size of a packet: the MTU that came with its address. */
+    mtu: number;
     security_groups: string[];
     fault: string;
     /** Nova is in charge of it: the service of its host is up. */
@@ -51,7 +54,7 @@ export interface CloudView {
     interrupted: boolean;
   }[];
   /** `dhcp`: a VM created now would get its address. `cable`: the networks of the real world where its packets arrive, on a cloud with Kolla-Ansible. */
-  network: { name: string; external: boolean; subnets: string[]; dhcp: boolean; cable: string }[];
+  network: { name: string; external: boolean; subnets: string[]; dhcp: boolean; cable: string; mtu: number }[];
   subnet: { name: string; network: string; cidr: string; dhcp: boolean }[];
   /** `external` is the network of the gateway; `networks` are those plugged in on the inside. */
   /** `answers`: its address outside answers to ping. */
@@ -65,6 +68,8 @@ export interface CloudView {
   /** Compute hosts, which only the administrator sees. `counted_right`: Placement counts there the VMs that are there. `restarted`: containers, besides the main one. */
   host: {
     name: string;
+    /** What Neutron, on this host, gives to a new network of a project. */
+    new_mtu: number;
     enabled: boolean;
     service: 'up' | 'down';
     ran_twice: boolean;
@@ -87,6 +92,8 @@ export interface CloudView {
     bridges: string;
     /** Its Open vSwitch agent speaks to Neutron. */
     network_agent: 'up' | 'down';
+    /** Glance has a password in the database that is not the one of the first deployment, and enters with it. */
+    glance_renewed: boolean;
     /** `kolla-ansible` restarted something else than nova-compute. */
     disturbed: boolean;
     /** A new server, where nothing is installed. */
@@ -172,6 +179,9 @@ function backedUpFirst(state: CloudState, host: string): boolean {
   return Number.isFinite(first) && changes.every((at) => at >= first);
 }
 
+/** What `tools/kolla-start.ts` writes in `passwords.yml`. */
+const FIRST_GLANCE = 'lab_glance_database_password';
+
 /** One run restarts all its hosts in a second or two. */
 const SAME_RUN = 4000;
 function restartedFirst({ deployment, hosts }: CloudState, host: Host): boolean {
@@ -201,7 +211,9 @@ export function viewOf(state: CloudState, files: Files = {}, now = Date.now() + 
         const ports = state.ports.filter((p) => p.device_id === s.id);
         const flavor = state.flavors.find((f) => f.id === s.flavor_id);
         const floating_ips = ports.flatMap(floatingOf);
-        const answers = (ask: (ip: string) => string) => floating_ips.some((ip) => ask(ip) === 'answer');
+        // On a provider network, its own address is known outside.
+        const direct = ports.filter((p) => state.networks.some((n) => n.id === p.network_id && n.physical_network)).flatMap((p) => p.fixed_ips.map((f) => f.ip_address));
+        const answers = (ask: (ip: string) => string) => [...floating_ips, ...direct].some((ip) => ask(ip) === 'answer');
         return {
           name: s.name,
           status: serverStatus(s),
@@ -227,6 +239,7 @@ export function viewOf(state: CloudState, files: Files = {}, now = Date.now() + 
             }),
           ),
           downloads: downloads(state, s, now),
+          mtu: believes(state, s),
           security_groups: s.security_groups,
           fault: s.fault?.message ?? '',
           managed: state.hosts.some((h) => h.name === s.host && serviceUp(h, now)),
@@ -242,6 +255,7 @@ export function viewOf(state: CloudState, files: Files = {}, now = Date.now() + 
         subnets: state.subnets.filter((s) => s.network_id === n.id).map((s) => s.cidr),
         dhcp: servesNewPorts(state, n.id, now),
         cable: cablesOfNetwork(state, n).join(' '),
+        mtu: n.mtu,
       })),
     subnet: own(state.subnets).map((s) => ({
       name: s.name,
@@ -305,6 +319,8 @@ export function viewOf(state: CloudState, files: Files = {}, now = Date.now() + 
       led: restartedFirst(state, h),
       kolla_reserved_ram_mb: state.deployment && h.role === 'compute' ? Number(wantedForCompute(files, h.name, RESERVED) ?? RESERVED_RAM) : 0,
       bridges: Object.entries(state.deployment?.hosts[h.name]?.bridges ?? {}).map(([b, cards]) => `${b}:${cards.join('+')}`).sort().join(' '),
+      glance_renewed: h.role === 'control' && (state.deployment?.database_users?.glance ?? FIRST_GLANCE) !== FIRST_GLANCE && glanceEnters(state),
+      new_mtu: state.deployment?.in_service ? networkMtu(state, {}) : 0,
       network_agent: agentAlive(state, h, now) ? 'up' : 'down',
       role: h.role,
       ram_mb: h.ram,

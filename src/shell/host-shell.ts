@@ -1,11 +1,14 @@
 /** The shell of `root` on a host of the cloud, reached with `ssh`. */
 import { defineCommand } from 'just-bash';
-import { agentOf, isUp } from '../engine/hosts.ts';
+import { agentOf, hostAddress, isUp } from '../engine/hosts.ts';
+import { fail, ping } from './network-tools.ts';
+import type { NetworkHost } from './network-tools.ts';
 import { DATABASE, DATABASE_LOG, databaseLog } from '../engine/database.ts';
 import { bareFiles, bareCommands } from './bare-host.ts';
 import { docker, extraFiles, ip, journalctl, logText, otherLogs, restart, systemctl, uptime } from './host-tools.ts';
 import type { Machine } from './host-tools.ts';
 import { AGENT, agentErrors } from '../engine/switches.ts';
+import { stableId } from '../engine/ids.ts';
 import { ETC, hasAgents } from '../engine/deployed.ts';
 import { RemoteShell, filesUnder, replaceFiles } from './remote-shell.ts';
 
@@ -22,7 +25,7 @@ export class HostShell extends RemoteShell {
   /** What the cloud has in `/etc/kolla` on this host. */
   private config: Record<string, string> = {};
 
-  constructor(name: string, machine: () => Machine, sleep: (seconds: number) => Promise<void>) {
+  constructor(name: string, machine: () => Machine, sleep: (seconds: number) => Promise<void>, network: NetworkHost) {
     const { state } = machine();
     const bare = state.deployment?.hosts[name]?.bare ?? false;
     const serves = state.deployment?.in_service ?? false;
@@ -42,12 +45,17 @@ export class HostShell extends RemoteShell {
                 defineCommand('journalctl', async (args) => journalctl(args, machine())),
                 defineCommand('ip', async (args) => ip(args, machine())),
               ]),
+          defineCommand('ping', async (args) => {
+            const address = args.at(-1) ?? '';
+            const known = machine().state.hosts.some((h) => h.name === address || hostAddress(machine().state, h) === address);
+            return known ? ping(args, network) : fail('ping: from a server, only the other servers are simulated, such as: ping -c 2 compute-1', 1);
+          }),
           defineCommand('uptime', async (args) => uptime(args, machine())),
           defineCommand('reboot', (args) => restart('reboot', args, machine())),
           defineCommand('shutdown', (args) => restart('shutdown', args, machine())),
           defineCommand('poweroff', (args) => restart('poweroff', args, machine())),
         ],
-        elsewhere: [...(bare ? ['apt-get', ...(serves ? [] : ['journalctl']), 'df', 'lscpu'] : ['free']), 'nano', 'vi', 'vim', 'openstack', 'kolla-ansible', 'ssh', 'ping', 'nc', 'ipmitool', 'virsh', 'dmesg', 'top', 'ps', 'pgrep', 'ss', 'uname', 'dnf', 'apt'],
+        elsewhere: [...(bare ? ['apt-get', ...(serves ? [] : ['journalctl']), 'df', 'lscpu'] : ['free']), 'nano', 'vi', 'vim', 'openstack', 'kolla-ansible', 'ssh', 'nc', 'ipmitool', 'virsh', 'dmesg', 'top', 'ps', 'pgrep', 'ss', 'uname', 'dnf', 'apt'],
         advice: 'on a host of the cloud. Go back to your computer with "exit".',
       },
       sleep,
@@ -75,7 +83,12 @@ export class HostShell extends RemoteShell {
       await this.bash.fs.mkdir(DATABASE_LOG.replace(/\/[^/]+$/, ''), { recursive: true });
       await this.bash.fs.writeFile(DATABASE_LOG, databaseLog(deployment, database, now));
     }
-    const agent = deployment.in_service && host.role === 'control' && deployment.hosts[host.name]!.containers[AGENT];
+    const server = deployment.in_service && deployment.hosts[host.name]!.containers.neutron_server;
+    if (server && server.log) {
+      const lines = server.log.map(({ at, text }) => logText({ at, level: 'ERROR', logger: 'neutron.plugins.ml2.managers', context: `None req-${stableId(text)}`, text }));
+      await this.bash.fs.writeFile(`${LOGS}/neutron/neutron-server.log`, lines.map((l) => `${l}\n`).join(''));
+    }
+    const agent = deployment.in_service && deployment.hosts[host.name]!.containers[AGENT];
     if (agent && agent.log) {
       const lines = agentErrors(agent, now).map(({ at, text }) => logText({ at, level: 'ERROR', logger: AGENT_LOGGER, context: '-', text }));
       await this.bash.fs.writeFile(AGENT_LOG, lines.map((l) => `${l}\n`).join(''));

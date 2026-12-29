@@ -140,5 +140,6 @@ async function curl(args: string[], network: NetworkHost): Promise<ToolResult> {
     await network.advance(seconds);
     return wrong(28, limit ? `Connection timed out after ${seconds}000 milliseconds` : `Failed to connect to ${name} port ${port} after ${seconds}000 ms: Connection timed out`);
   }
+  if (scheme === 'https' && network.whole && !network.whole(found.address)) return absent('curl, when the certificate of the other side is too big for the road,');
   return out(head ? (scheme === 'https' ? 'HTTP/2 200 \n\n' : 'HTTP/1.1 200 OK\n\n') : `This is ${name}, a machine of the simulated Internet.\n`);
 }

@@ -2,7 +2,8 @@
 import { forwarders, networkHost } from './dhcp.ts';
 import { isRunning, isUp, wired } from './hosts.ts';
 import { parseCidr, toNumber } from './ipv4.ts';
-import { cablesOf, cablesOfNetwork } from './switches.ts';
+import { longAnswers } from './mtu.ts';
+import { cablesOf, cablesOfNetwork, cablesOfVm } from './switches.ts';
 import { DHCP_PORT, ROUTER_GATEWAY, ROUTER_INTERFACE } from './network.ts';
 import type { CloudState, Port, Router, SecurityGroupRule, Server } from './types.ts';
 
@@ -36,6 +37,9 @@ export function reach(
   now = Date.now() + state.clock_shift,
   from = HOME_ADDRESS,
 ): Outcome {
+  // A VM on a provider network needs no router: its own host carries its packets to the cable.
+  const direct = state.ports.find((p) => hasAddress(p, address) && state.servers.some((s) => s.id === p.device_id) && cableOfVm(state, p));
+  if (direct) return arrive(state, direct, protocol, port, { address: from }, now);
   // The routers live on the network host.
   if (!routersWork(state, now)) return 'lost';
   if (!leadsOutside(state, address)) return 'lost';
@@ -49,6 +53,24 @@ export function reach(
   if (!router?.admin_state_up) return 'lost';
   return arrive(state, target, protocol, port, { address: from }, now);
 }
+
+/** The cable that a VM reaches from its own host, when its network describes it. */
+function cableOfVm(state: CloudState, port: Port): string | undefined {
+  const network = state.networks.find((n) => n.id === port.network_id);
+  const host = state.servers.find((s) => s.id === port.device_id)?.host ?? null;
+  const found = network ? cablesOf(state).filter((c) => cablesOfVm(state, host, network).includes(c.name)) : [];
+  const subnet = state.subnets.find((s) => s.id === port.fixed_ips[0]?.subnet_id);
+  return found.find((c) => c.gateway === subnet?.gateway_ip && inRange(c.cidr, port.fixed_ips[0]!.ip_address))?.name;
+}
+export const leavesByCable = (state: CloudState, port: Port): boolean => cableOfVm(state, port) !== undefined;
+export const isRouterAddress = (port: Port): boolean => port.device_owner === ROUTER_GATEWAY || port.device_owner === ROUTER_INTERFACE;
+/** The address outside of the router of a VM. */
+export const routerGateway = (state: CloudState, port: Port): string | undefined => {
+  const router = routerOf(state, port);
+  return state.ports.find((p) => p.device_id === router?.id && p.device_owner === ROUTER_GATEWAY)?.fixed_ips[0]?.ip_address;
+};
+
+const inRange = (cidr: string, address: string) => toNumber(address) >= parseCidr(cidr)!.first && toNumber(address) <= parseCidr(cidr)!.last;
 
 /** The external network of OpenStack must describe the real one: the same addresses, and the same way out. */
 function leadsOutside(state: CloudState, address: string): boolean {
@@ -106,9 +128,9 @@ export function reachFrom(
     return arrive(state, inside, protocol, port, { address: own.fixed_ips[0]!.ip_address, port: own }, now);
   }
   if (neighbour) return 'lost';
-  const source = router && routerWorks(state, router, now) && sourceOutside(state, own, router);
+  const source = cableOfVm(state, own) ? own.fixed_ips[0]!.ip_address : router && routerWorks(state, router, now) && sourceOutside(state, own, router);
   if (!source) return 'lost';
-  if (!leadsOutside(state, source)) return 'lost';
+  if (!cableOfVm(state, own) && !leadsOutside(state, source)) return 'lost';
   return outside ? received(protocol, port, outside.ports) : reach(state, address, protocol, port, now, source);
 }
 
@@ -123,10 +145,10 @@ export function lookUp(state: CloudState, server: Server, name: string, now?: nu
 /** A VM can fetch a file from the Internet, by the name of the machine that holds it. */
 export function downloads(state: CloudState, server: Server, now?: number): boolean {
   const found = lookUp(state, server, MIRROR, now);
-  return 'address' in found && reachFrom(state, server, found.address, 'tcp', 443, now) === 'answer';
+  return 'address' in found && longAnswers(state, server, found.address) && reachFrom(state, server, found.address, 'tcp', 443, now) === 'answer';
 }
 
-const hasAddress = (port: Port, address: string) => port.fixed_ips.some((f) => f.ip_address === address);
+export const hasAddress = (port: Port, address: string) => port.fixed_ips.some((f) => f.ip_address === address);
 
 const routersWork = (state: CloudState, now: number) => {
   const node = networkHost(state);

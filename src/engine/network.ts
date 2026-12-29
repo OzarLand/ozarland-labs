@@ -5,6 +5,7 @@ import type { Caller, Cloud } from './cloud.ts';
 import { newId, newMac } from './ids.ts';
 import { overlaps, parseCidr, toNumber, toText } from './ipv4.ts';
 import { agents, dhcpAgents, l3Agents } from './agents.ts';
+import { networkMtu } from './mtu.ts';
 import { physicalNetworks } from './switches.ts';
 import { filterItems } from './lists.ts';
 import { isDeployed } from './deployed.ts';
@@ -390,6 +391,15 @@ function poolsOf(asked: Asked, cidr: string, gateway: string | null): Subnet['po
   return asked.allocation_pools;
 }
 
+/** `_get_network_mtu`, in the ML2 plugin: what was asked, up to what the type of the network can carry. */
+function mtuOf(state: CloudState, network: Pick<Network, 'physical_network'>, asked?: number | string | null): number {
+  const most = networkMtu(state, network);
+  if (!asked) return most;
+  if (!(Number(asked) >= 68)) throw unknown(`An MTU of ${asked}`);
+  if (Number(asked) > most) throw invalid(`Requested MTU is too big, maximum is ${most}`);
+  return Number(asked);
+}
+
 const networks: Collection<Network> = {
   one: 'network',
   items: (c) => c.state.networks.filter((n) => owns(c, n) || n.shared || n.external),
@@ -409,8 +419,7 @@ const networks: Collection<Network> = {
       name: asked.name ?? '',
       external: asked['router:external'] ?? false,
       shared: asked.shared ?? false,
-      // VXLAN takes 50 bytes of each packet, a flat network takes none.
-      mtu: asked.mtu ?? (provider.physical_network ? 1500 : isDeployed(c.state) ? 1450 : 1442),
+      mtu: mtuOf(c.state, provider, asked.mtu),
       ...provider,
       description: asked.description ?? '',
       admin_state_up: asked.admin_state_up ?? true,
@@ -421,8 +430,8 @@ const networks: Collection<Network> = {
   },
   update(c, network, asked) {
     if (!owns(c, network)) throw forbidden('rule:update_network');
-    onlyKnown(asked, ['name', 'description']);
-    Object.assign(network, asked);
+    onlyKnown(asked, ['name', 'description', 'mtu']);
+    Object.assign(network, asked, 'mtu' in asked ? { mtu: mtuOf(c.state, network, asked.mtu) } : {});
   },
   remove({ state, ...c }, network) {
     if (!owns({ state, ...c }, network)) throw forbidden('rule:delete_network');

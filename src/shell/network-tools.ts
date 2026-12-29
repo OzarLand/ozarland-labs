@@ -1,4 +1,5 @@
 /** `ping`, `ssh` and `nc`, from the learner's computer or from a VM. They say if a packet arrives; the times are invented. */
+import type { Passage } from '../engine/mtu.ts';
 import type { Outcome } from '../engine/path.ts';
 
 export interface ToolResult {
@@ -13,6 +14,10 @@ export interface NetworkHost {
   /** What is behind an address that answers to `ssh`. Nothing when nobody can log in there. */
   at(address: string): Destination | undefined;
   reach(address: string, protocol: 'icmp' | 'tcp', port?: number): Promise<Outcome>;
+  /** A packet of this size, that must not be cut, on a way that is open. */
+  passage?(address: string, size: number): Passage;
+  /** The long answers arrive too. */
+  whole?(address: string): boolean;
   advance(seconds: number): Promise<void>;
 }
 
@@ -55,19 +60,28 @@ function parse(args: string[], valued: string, most = Infinity): { options: Reco
 }
 
 export async function ping(args: string[], host: NetworkHost): Promise<ToolResult> {
-  const { options, rest } = parse(args, 'cwWist');
+  const { options, rest } = parse(args, 'cwWistM');
   const [name] = rest;
   if (!name) return fail('usage: ping [-c count] address', 2);
   const found = find(name, host);
   if ('failure' in found) return fail(`ping: ${name}: ${found.failure}`, 2);
   const { address } = found;
   const count = Math.min(20, Number.parseInt(options.c ?? '4', 10) || 4);
-  const answers = (await host.reach(address, 'icmp')) === 'answer';
+  const data = 's' in options ? Number.parseInt(options.s!, 10) : 56;
+  if (!(data >= 16 && data <= 65507)) return fail(`ping: invalid argument: '${options.s}'`, 1);
+  if (data > 56 && options.M !== 'do') return fail('ping: to try a size here, forbid to cut the packet: ping -M do -s size address', 1);
+  // The header of IP takes 20 bytes, and the one of ICMP 8.
+  const size = data + 28;
+  const open = (await host.reach(address, 'icmp')) === 'answer';
+  const passage = open ? (size > 84 ? (host.passage?.(address, size) ?? 'unknown') : 'passes') : 'lost';
+  if (passage === 'unknown') return fail(`ping: what becomes of a packet of ${size} bytes on this way is not simulated.`, 1);
+  if (typeof passage === 'object') return tooBig(name, address, data, count, passage, host);
+  const answers = passage === 'passes';
   await host.advance(count);
   const time = (i: number) => (0.9 + ((i * 7) % 5) / 10).toFixed(2);
-  const lines = Array.from({ length: count }, (_, i) => `64 bytes from ${address}: icmp_seq=${i + 1} ttl=63 time=${time(i)} ms`);
+  const lines = Array.from({ length: count }, (_, i) => `${data + 8} bytes from ${address}: icmp_seq=${i + 1} ttl=63 time=${time(i)} ms`);
   const stdout = [
-    `PING ${name} (${address}) 56(84) bytes of data.`,
+    `PING ${name} (${address}) ${data}(${size}) bytes of data.`,
     ...(answers ? lines : []),
     '',
     `--- ${name} ping statistics ---`,
@@ -75,6 +89,21 @@ export async function ping(args: string[], host: NetworkHost): Promise<ToolResul
     '',
   ].join('\n');
   return { stdout, stderr: '', exitCode: answers ? 0 : 1 };
+}
+
+/** The packet is bigger than what a machine lets pass. After the first refusal, the system remembers the limit. */
+async function tooBig(name: string, address: string, data: number, count: number, { limit, said_by }: { limit: number; said_by?: string }, host: NetworkHost): Promise<ToolResult> {
+  await host.advance(count);
+  const own = said_by ? count - 1 : count;
+  const stdout = [
+    `PING ${name} (${address}) ${data}(${data + 28}) bytes of data.`,
+    ...(said_by ? [`From ${said_by} icmp_seq=1 Frag needed and DF set (mtu = ${limit})`] : []),
+    '',
+    `--- ${name} ping statistics ---`,
+    `${count} packets transmitted, 0 received, +${count} errors, 100% packet loss`,
+    '',
+  ].join('\n');
+  return { stdout, stderr: `ping: local error: message too long, mtu=${limit}\n`.repeat(own), exitCode: 1 };
 }
 
 export async function ssh(args: string[], host: NetworkHost): Promise<ToolResult> {
@@ -95,6 +124,11 @@ export async function ssh(args: string[], host: NetworkHost): Promise<ToolResult
   const port = Number(options.p ?? 22);
   const outcome = await host.reach(address, 'tcp', port);
   if (outcome === 'answer') {
+    // The first words are short. Then the two sides exchange their keys, in full packets, and the server stops waiting (`LoginGraceTime`).
+    if (host.whole && !host.whole(address)) {
+      await host.advance(120);
+      return fail(`Connection closed by ${address} port ${port}`, 255);
+    }
     const there = host.at(address);
     if (there?.refused) return fail(`${target.includes('@') ? target : `learner@${target}`}: Permission denied (${there.refused}).`, 255);
     if (there) return there.login(rest.slice(1).join(' '));

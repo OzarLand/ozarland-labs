@@ -57,6 +57,7 @@ export function askAddress(state: CloudState, server: Server, at: number): void 
   const port = wired(state, server, at) ? state.ports.find((p) => p.device_id === server.id && answers(state, p, at)) : undefined;
   server.online = port !== undefined;
   server.dns = port ? dnsOf(state, port) : [];
+  if (port) server.mtu = state.networks.find((n) => n.id === port.network_id)!.mtu;
   askMetadata(state, server, at);
 }
 

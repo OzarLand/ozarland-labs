@@ -235,3 +235,12 @@ export function askContainers(call: Call, text: string): Answer | undefined {
   if (name === 'openvswitch_db' && line === 'ovs-vsctl --no-wait show') return printed('');
   return undefined;
 }
+
+/** Glance enters the database with the password of the file that it runs with. */
+export function glanceEnters(state: CloudState): boolean {
+  const { deployment } = state;
+  const wanted = deployment?.database_users?.glance;
+  const file = Object.values(deployment?.hosts ?? {}).map((h) => h.containers.glance_api?.loaded['/etc/glance/glance-api.conf']).find(Boolean);
+  if (!wanted || !file) return true;
+  return new RegExp(`^connection = \\S+://glance:([^@]*)@`, 'm').exec(textOf(deployment!, file) ?? '')?.[1] === wanted;
+}

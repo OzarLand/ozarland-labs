@@ -16,7 +16,7 @@ import { compute, settleServers } from './compute.ts';
 import { network } from './network.ts';
 import { placement } from './placement-api.ts';
 import { databaseAnswers } from './database.ts';
-import { endpoints, isServed } from './services.ts';
+import { endpoints, glanceEnters, isServed } from './services.ts';
 import { settleVolumes, volume } from './volumes.ts';
 import type { CloudState, Project, User } from './types.ts';
 
@@ -89,7 +89,7 @@ export class Cloud {
       return errorResponse(service as Service, known ? new ApiError(500, 'Internal Server Error', 'An unexpected error prevented the server from fulfilling your request.') : new ApiError(501, 'notImplemented', 'What this service says without its database is not simulated.'));
     }
     // The health check of Glance asks it nothing about the images.
-    if (service === 'image' && this.isBroken('glance_api') && !/^\/(versions)?$/.test(pathname)) {
+    if (service === 'image' && (this.isBroken('glance_api') || !glanceEnters(this.state)) && !/^\/(versions)?$/.test(pathname)) {
       return errorResponse('image', new ApiError(500, 'Internal Server Error', 'The server has either erred or is incapable of performing the requested operation.'));
     }
     const answer = this.answer(method, new URL(`${CLOUD_URL}/${service}${pathname}${search}`), headers, body);

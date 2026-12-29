@@ -1,0 +1,100 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 59
+title: Change one password
+summary: The password that Glance uses for its database was shown to a whole room. Give it a new one, and touch nothing else.
+level: intermediate
+minutes: 20
+releases: ["2026.1"]
+cloud: island
+
+objectives:
+  - id: genpwd
+    text: "`kolla-genpwd` makes passwords. You run it on `passwords.yml` as it is. Which passwords change?"
+    question:
+      choices:
+        - text: "None: it only fills the empty ones"
+          correct: true
+          why: "This is a good thing. If it changed them all, the next run would have to change every password of a cloud in use. To get a new one, empty its line first."
+        - text: "All of them"
+          why: "Compare before and after: `cp /etc/kolla/passwords.yml before.yml`, then `kolla-genpwd`, then `diff before.yml /etc/kolla/passwords.yml`. Only the first line `---` goes away."
+        - text: "Only the one of Glance"
+          why: "It does not know which one was seen. It only sees which lines are empty."
+      shown_by: "cp /etc/kolla/passwords.yml before.yml; kolla-genpwd; diff before.yml /etc/kolla/passwords.yml | grep password || echo no password has changed"
+      shows: "no password has changed"
+    hints:
+      - "Try it, with a copy to compare: `cp /etc/kolla/passwords.yml before.yml`. Remove this copy at the end: it opens your cloud."
+
+  - id: renewed
+    text: "Glance has a new password in the database, and works with it."
+    check: { resource: host, name: control-1, where: { glance_renewed: true, sick: "" } }
+    hints:
+      - "The name of the line is `glance_database_password`, in `/etc/kolla/passwords.yml`. Empty it: `sed -i 's/^glance_database_password:.*/glance_database_password:/' /etc/kolla/passwords.yml`. Then `kolla-genpwd` writes a long one."
+      - "The file on the deploy host changes nothing in the cloud. `kolla-ansible reconfigure -i multinode -t glance > run.txt` does."
+      - "The run stops with `Access denied`? You changed `database_password`, the key of the whole database. The run needs the old one to enter. Put it back: `lab_database_password`."
+
+  - id: who
+    text: "What did the run do with the new password?"
+    question:
+      choices:
+        - text: "It wrote it in the file of Glance, gave it to the user `glance` in MariaDB, then restarted Glance"
+          correct: true
+          why: "Both sides must agree. Between MariaDB and the restart, for a few seconds, Glance still works with the old one: some requests may fail. The VMs that run do not need Glance."
+        - text: "It wrote it in the file of Glance, and MariaDB learnt it from there"
+          why: "MariaDB never reads the file of Glance. Look for `database user` in the output of the run."
+        - text: "It restarted MariaDB with the new password"
+          why: "`ssh control-1 docker ps --filter name=mariadb` shows that it did not restart. A password of a user is a line in the database."
+      shown_by: "sed -i 's/^glance_database_password:.*/glance_database_password:/' /etc/kolla/passwords.yml; kolla-genpwd; kolla-ansible reconfigure -i multinode -t glance > run.txt 2>/dev/null; grep -A1 'database user' run.txt"
+      shows: "changed: [control-1]"
+    hints:
+      - "`grep -A1 'database user' run.txt`, then `grep -A1 HANDLER run.txt`."
+
+  - id: only
+    text: "`glance_api` has restarted, and nothing else on the three servers."
+    check:
+      - { resource: host, name: control-1, where: { touched: glance_api } }
+      - { resource: host, name: compute-1, where: { touched: "" } }
+      - { resource: host, name: compute-2, where: { touched: "" } }
+    hints:
+      - "`-t glance` keeps the run on one service. A restart cannot be undone: if something else restarted, use \"Start over\"."
+
+  - id: shop
+    text: "`shop` answers all the time."
+    keep: true
+    check: { resource: server, name: shop, where: { status: ACTIVE, interrupted: false, reachable: icmp } }
+    hints: []
+
+solution:
+  - grep glance /etc/kolla/passwords.yml
+  - ssh control-1 grep ^connection /etc/kolla/glance-api/glance-api.conf
+  - kolla-genpwd
+  - grep glance /etc/kolla/passwords.yml
+  - "sed -i 's/^glance_database_password:.*/glance_database_password:/' /etc/kolla/passwords.yml"
+  - kolla-genpwd
+  - grep glance /etc/kolla/passwords.yml
+  - kolla-ansible reconfigure -i multinode -t glance > run.txt
+  - tail -6 run.txt
+  - grep -A1 'database user' run.txt
+  - grep -A1 HANDLER run.txt
+  - openstack image list
+
+wrong_attempts:
+  - name: only kolla-genpwd
+    commands:
+      - kolla-genpwd
+      - kolla-ansible reconfigure -i multinode -t glance
+    open: [genpwd, renewed, who, only]
+  - name: the key of the whole database
+    commands:
+      - "sed -i 's/^database_password:.*/database_password: another-one/' /etc/kolla/passwords.yml"
+      - kolla-ansible reconfigure -i multinode -t glance
+    open: [genpwd, renewed, who, only]
+  - name: the file changes, and nobody runs anything
+    commands:
+      - "sed -i 's/^glance_database_password:.*/glance_database_password: another-one/' /etc/kolla/passwords.yml"
+    open: [genpwd, renewed, who, only]
+
+learn_more:
+  - { title: "Kolla-Ansible: the passwords, in the quick start", url: "https://docs.openstack.org/kolla-ansible/2026.1/user/quickstart.html" }
+  - { title: "Operating Kolla", url: "https://docs.openstack.org/kolla-ansible/2026.1/user/operating-kolla.html" }

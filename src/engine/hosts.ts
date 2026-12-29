@@ -471,9 +471,9 @@ export function operate(cloud: Cloud, name: string, action: HostAction, containe
     if (container === OVS_SWITCH && action !== 'unit-start' && helperRuns(host.helpers[container]!, now)) cutNetwork(state, host);
     if (action !== 'unit-stop') loadFiles(state, host, container);
     if (action !== 'unit-stop' && container === DATABASE) databaseStarted(state.deployment!, kept!, now);
-    if (action !== 'unit-stop' && container === OVS_AGENT) switchAgentStarted(state, host, now);
     // The others are there or not: their work is not simulated.
     if (host.helpers[container]) operateHelper(host, container, action, now);
+    if (action !== 'unit-stop' && container === OVS_AGENT) switchAgentStarted(state, host, now);
     return;
   }
   const { agent } = host;

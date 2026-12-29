@@ -1,0 +1,157 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 60
+title: The harbour is silent
+summary: A colleague plugged the second cable and made its network. All looks right, and the crane does not answer. One of three faults, without help.
+level: advanced
+minutes: 35
+releases: ["2026.1"]
+cloud: island
+changes:
+  cables:
+    - { name: harbour, card: ens5, cidr: 172.16.50.0/24, gateway: 172.16.50.1 }
+  networks:
+    - { name: cranes-net, subnet: { name: cranes-subnet, cidr: 10.0.8.0/24, dns: [192.0.2.53] } }
+    - { name: harbour, external: true, physical_network: physnet2, subnet: { name: harbour-subnet, cidr: 172.16.50.0/24 } }
+  routers:
+    - { name: harbour-router, external: harbour, address: 172.16.50.110, networks: [cranes-net] }
+  servers:
+    - { name: crane, image: ubuntu-24.04, flavor: m1.small, network: cranes-net, address: 10.0.8.11, host: compute-2, status: ACTIVE, security_groups: [web] }
+  floating_ips:
+    - { address: 172.16.50.150, network: harbour, server: crane }
+  deploy_host:
+    more_cards:
+      control-1: [ens5]
+    files:
+      /home/learner/harbour.txt: |
+        The network of the harbour
+
+        cable            in ens5 of control-1
+        VLAN             none
+        addresses        172.16.50.0/24
+        gateway          172.16.50.1
+        DHCP             no: the harbour has its own
+
+        In the cloud
+        network          harbour, router harbour-router (172.16.50.110)
+        crane            172.16.50.150
+
+objectives:
+  - id: crane
+    text: "`crane` answers to `ping` at an address of the harbour."
+    check: { resource: server, name: crane, where: { status: ACTIVE, reachable: icmp } }
+    hints:
+      - "Follow the way link by link: the network of Neutron, its physical network, the bridge, the card, the cable. One link is wrong."
+      - "Is somebody ill? `openstack network agent list`, and `ssh control-1 docker ps -a --filter name=neutron`. A container that stops again and again writes why in `/var/log/kolla/neutron/`."
+      - "Which bridge does the agent use for each physical network, and which cards do the bridges have? `ssh control-1 grep bridge_mappings /etc/kolla/neutron-openvswitch-agent/openvswitch_agent.ini`, then `ssh control-1 docker exec openvswitch_vswitchd ovs-vsctl show`."
+      - "Is the network itself on the right cable? Compare `openstack network show harbour` with `harbour.txt`: the physical network, the type, the number."
+
+  - id: way
+    text: "The way is right. On `control-1`, `br-ex` has only `ens4`, `br-ex2` has only `ens5`, and the agent works. The network `harbour` is flat, on the cable of the harbour."
+    check:
+      - { resource: host, name: control-1, where: { bridges: "br-ex2:ens5 br-ex:ens4", network_agent: up, sick: "" } }
+      - { resource: network, name: harbour, where: { external: true, cable: harbour, subnets: 172.16.50.0/24 } }
+    hints:
+      - "The cards: `ovs-vsctl list-ports br-ex`, then `br-ex2`, in the container `openvswitch_vswitchd`. Kolla-Ansible adds a card to a bridge, and never takes one away. `ovs-vsctl del-port br-ex ens5` does. Then run with the tags `openvswitch,neutron`."
+      - "The network: its cable cannot change. If it is wrong, take it apart, from the end to the start, and make it again: the floating IP, the gateway of the router (`openstack router unset --external-gateway harbour-router`), then the network."
+
+  - id: shop
+    text: "`shop` answers all the time."
+    keep: true
+    check: { resource: server, name: shop, where: { status: ACTIVE, interrupted: false, reachable: icmp } }
+    hints: []
+
+causes:
+  - id: bridge
+    label: The bridge was never made
+    changes:
+      deploy_host:
+        past:
+          - write:
+              /etc/kolla/globals.yml: &right |
+                ---
+                kolla_base_distro: "ubuntu"
+                kolla_internal_vip_address: "192.0.2.5"
+                network_interface: "ens3"
+                neutron_external_interface: "ens4,ens5"
+                neutron_bridge_name: "br-ex,br-ex2"
+            run: kolla-ansible reconfigure -i multinode -t neutron
+    explain: |
+      The colleague ran `-t neutron` alone. The role `neutron` wrote that `physnet2` is `br-ex2`, and nobody made `br-ex2`: this is the work of
+      the role `openvswitch`. The agent of `control-1` looks for the bridge when it starts, does not find it, and stops. The run said `failed=0`.
+    solution:
+      - openstack network agent list
+      - ssh control-1 docker ps -a --filter name=neutron
+      - ssh control-1 tail -2 /var/log/kolla/neutron/neutron-openvswitch-agent.log
+      - kolla-ansible reconfigure -i multinode -t openvswitch,neutron > run.txt
+      - tail -6 run.txt
+      - sleep 20
+      - ssh control-1 docker exec openvswitch_vswitchd ovs-vsctl list-ports br-ex2
+      - ping -c 2 172.16.50.150
+  - id: card
+    label: The new card is in the old bridge
+    changes:
+      deploy_host:
+        past:
+          - write:
+              /etc/kolla/globals.yml: |
+                ---
+                kolla_base_distro: "ubuntu"
+                kolla_internal_vip_address: "192.0.2.5"
+                network_interface: "ens3"
+                neutron_external_interface: "ens5,ens4"
+                neutron_bridge_name: "br-ex,br-ex2"
+            run: kolla-ansible reconfigure -i multinode -t openvswitch,neutron
+            fails: true
+          - write:
+              /etc/kolla/globals.yml: *right
+            run: kolla-ansible reconfigure -i multinode -t neutron
+    explain: |
+      The colleague first wrote the two cards in the other order. This run failed, and it had already put `ens5` in `br-ex`. Then the lists were
+      corrected, and a run with `-t neutron` ended well. But `br-ex2` was empty, and the card of the harbour was still in the bridge of the
+      outside: two networks on one switch. Kolla-Ansible never takes a card out of a bridge. You did.
+    solution:
+      - openstack network agent list
+      - cat /etc/kolla/globals.yml
+      - ssh control-1 docker exec openvswitch_vswitchd ovs-vsctl show
+      - ssh control-1 docker exec openvswitch_vswitchd ovs-vsctl list-ports br-ex
+      - ssh control-1 docker exec openvswitch_vswitchd ovs-vsctl del-port br-ex ens5
+      - kolla-ansible reconfigure -i multinode -t openvswitch,neutron > run.txt
+      - tail -6 run.txt
+      - sleep 20
+      - ssh control-1 docker exec openvswitch_vswitchd ovs-vsctl list-ports br-ex2
+      - ping -c 2 172.16.50.150
+  - id: network
+    label: The network was on the other cable
+    changes:
+      networks:
+        - { name: harbour, physical_network: physnet1, vlan: 150 }
+      deploy_host:
+        past:
+          - write:
+              /etc/kolla/globals.yml: *right
+              /etc/kolla/config/neutron/ml2_conf.ini: |
+                [ml2_type_vlan]
+                network_vlan_ranges = physnet1:100:199
+            run: kolla-ansible reconfigure -i multinode -t openvswitch,neutron
+    explain: |
+      The servers were right. The network `harbour` was a VLAN, number 150, on `physnet1`: the cable of the outside. The harbour is on `physnet2`,
+      without a number. Neutron accepted it, because it cannot know what is at the end of a cable.
+    solution:
+      - openstack network agent list
+      - ssh control-1 docker exec openvswitch_vswitchd ovs-vsctl show
+      - openstack network show harbour
+      - openstack floating ip delete 172.16.50.150
+      - openstack router unset --external-gateway harbour-router
+      - openstack network delete harbour
+      - openstack network create --external --provider-network-type flat --provider-physical-network physnet2 harbour
+      - openstack subnet create --network harbour --subnet-range 172.16.50.0/24 --gateway 172.16.50.1 --no-dhcp harbour-subnet
+      - openstack router set --external-gateway harbour harbour-router
+      - openstack floating ip create --floating-ip-address 172.16.50.150 harbour
+      - openstack server add floating ip crane 172.16.50.150
+      - ping -c 2 172.16.50.150
+
+learn_more:
+  - { title: "Neutron in Kolla-Ansible: several external bridges", url: "https://docs.openstack.org/kolla-ansible/2026.1/reference/networking/neutron.html" }
+  - { title: "Neutron: when the network does not work", url: "https://docs.openstack.org/neutron/2026.1/admin/ops.html" }

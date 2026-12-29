@@ -5,6 +5,7 @@ import type { RunRequest, RunResult } from '../client/runtime.ts';
 import { networkHost } from '../engine/dhcp.ts';
 import { hostAddress, isUp } from '../engine/hosts.ts';
 import type { HostAction } from '../engine/hosts.ts';
+import { longAnswers, passage, road } from '../engine/mtu.ts';
 import { lookUp, reach, reachFrom } from '../engine/path.ts';
 import type { CloudState } from '../engine/types.ts';
 import { HostShell } from './host-shell.ts';
@@ -115,6 +116,8 @@ export class Shell {
           if (outcome !== 'unknown') return outcome;
           throw new NotSimulated(`nobody has the address ${to} in this simulation. Outside, there are only mirror.example.com and the DNS server 192.0.2.53.`);
         },
+        passage: (to, size) => passage(host.state(), guest().server, to, size),
+        whole: (to) => longAnswers(host.state(), guest().server, to),
         advance: sleep,
         resolve(name) {
           const found = lookUp(host.state(), guest().server!, name, now());
@@ -127,6 +130,7 @@ export class Shell {
       const open = () => new VmShell(server.name, guest, network, sleep);
       return { network, login: (command) => login(server.id, open, command, `You are in the VM ${server.name}. "exit" brings you back.`) };
     };
+    const isHost = (address: string) => host.state().hosts.some((h) => find(h.name) && hostAddress(host.state(), h) === address);
     const outside: NetworkHost = {
       async reach(address, protocol, port) {
         // A VM may have finished its start since the last command.
@@ -140,6 +144,8 @@ export class Shell {
         if (!isUp(compute, now())) return 'lost';
         return protocol === 'icmp' || port === 22 ? 'answer' : 'refused';
       },
+      passage: (to, size) => passage(host.state(), undefined, to, size),
+      whole: (to) => longAnswers(host.state(), undefined, to),
       advance: (seconds) => host.advance(seconds),
       resolve(name) {
         const found = find(name);
@@ -149,7 +155,7 @@ export class Shell {
         const state = host.state();
         const name = state.hosts.find((h) => find(h.name) && hostAddress(state, h) === address)?.name;
         if (!name) return vm(address);
-        const open = () => new HostShell(name, () => machine(name)!, sleep);
+        const open = () => new HostShell(name, () => machine(name)!, sleep, { ...outside, reach: async (to, protocol, port) => (isHost(to) ? outside.reach(to, protocol, port) : 'lost'), passage: (to, size) => (!isHost(to) ? 'unknown' : size > 1500 ? { limit: 1500 } : size > road(host.state()) ? 'lost' : 'passes') });
         return { login: (command) => login(host.state().deployment?.hosts[name]?.docker ? `${name} with Docker` : name, open, command, `You are root on ${name}. "exit" brings you back.`) };
       },
     };

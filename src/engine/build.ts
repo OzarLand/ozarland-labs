@@ -1,7 +1,8 @@
 /** Turns the short description of a cloud (`clouds/*.yaml`) into the full state the engine plays. */
 import { certificatesOf, renewedCertificate } from './certificates.ts';
 import { fingerprint } from './compute.ts';
-import { settleSwitches } from './switches.ts';
+import { believes } from './mtu.ts';
+import { noteRefusal, settleSwitches, switchesAtStart } from './switches.ts';
 import { addDhcpPorts, dnsOf } from './dhcp.ts';
 import { DATABASE, databaseStarted, databaseStopped } from './database.ts';
 import { DAILY, ETC, HOME, emptyHost, filesToLoad, newDeployment, textOf, writeFile } from './deployed.ts';
@@ -126,6 +127,7 @@ export interface CloudDescription {
   /** What the cable of the external network leads to. Without it, any external network works. */
   outside?: CloudState['outside'];
   cables?: Cable[];
+  road_mtu?: number;
   networks: { name: string; external?: boolean; physical_network?: string; vlan?: number; subnet: { name: string; cidr: string; dns?: string[]; dhcp?: boolean } }[];
   /** `address` is the one the router takes on the external network. */
   routers?: { name: string; external: string; address: string; networks: string[]; snat?: boolean }[];
@@ -278,6 +280,7 @@ export function buildCloud(d: CloudDescription, now = Date.now(), kolla?: KollaS
     release: d.release,
     ...(d.outside ? { outside: d.outside } : {}),
     ...(d.cables ? { cables: d.cables } : {}),
+    ...(d.road_mtu ? { road_mtu: d.road_mtu } : {}),
     projects: fresh ? [admins, { id: stableHex('project service'), name: 'service' }] : [project, admins],
     users: fresh ? [administrator] : d.admin ? [user, administrator] : [user],
     quota: { ...d.quota },
@@ -300,8 +303,8 @@ export function buildCloud(d: CloudDescription, now = Date.now(), kolla?: KollaS
       name: n.name,
       external: n.external ?? false,
       shared: false,
-      mtu: n.external ? 1500 : fresh ? 1450 : 1442,
-      ...(fresh && n.external ? { physical_network: n.physical_network ?? 'physnet1', ...(n.vlan ? { vlan: n.vlan } : {}) } : {}),
+      mtu: n.external || n.physical_network ? 1500 : fresh ? 1450 : 1442,
+      ...(fresh && (n.external || n.physical_network) ? { physical_network: n.physical_network ?? 'physnet1', ...(n.vlan ? { vlan: n.vlan } : {}) } : {}),
       project_id: owner(n.external),
       created_at,
       description: '',
@@ -503,12 +506,15 @@ export function buildCloud(d: CloudDescription, now = Date.now(), kolla?: KollaS
   }
   for (const { name } of d.new_servers ?? []) neverDeployed(state.hosts.find((h) => h.name === name)!);
   state.hosts.forEach((host, i) => host.unknown_to_nova || prepareHost(state, host, now, hosts[i]!.fault));
+  switchesAtStart(state, now - 14 * 3_600_000);
+  if (d.road_mtu) for (const server of state.servers) server.mtu = believes(state, server);
   settleHosts({ state, now: () => now });
   settleSwitches({ state, now: () => now });
   for (const s of d.servers ?? []) {
     const { id, created_at: at } = state.servers.find((v) => v.name === s.name)!;
     (s.tried ?? []).forEach((name, i) => {
       writeBindingFailure(state.hosts.find((h) => h.name === name)!, id, stableId(`port ${s.name} ${name}`), at + 5000 + i * 10_000);
+      noteRefusal(state, stableId(`port ${s.name} ${name}`), name, state.networks.find((n) => n.name === s.network)!, at + 5000 + i * 10_000);
     });
   }
   for (const v of d.volumes ?? []) addVolume(state, v, now);
