@@ -14,6 +14,16 @@ An image has a name, a tag and an ID. **Two builds can have the same name and th
 ssh control-1 docker images | grep glance
 ```
 
+```diagram
+alt: "The registry keeps the builds. pull brings one to the server. The container runs a build that is on the server."
+rows:
+  - - { box: Registry, note: every build, kind: network }
+    - { arrow: "`pull`" }
+    - { box: The server, note: one build for each tag, kind: server }
+    - { arrow: "`deploy`" }
+    - { box: The container, note: the build it started with, kind: service }
+```
+
 Three commands of Kolla-Ansible do not do the same thing:
 
 | Command | What it does with the images |

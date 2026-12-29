@@ -19,6 +19,17 @@ Nobody has a server named `control01`. Your part: make this file tell the truth.
 | `[monitoring]` | Watch the others. Put `control-1` there |
 | `[storage]` | Keep volumes. Jo wants none for now |
 
+```diagram
+alt: "An invented example. The group control holds server-a, the group compute holds server-b and server-c. A service goes to the servers of its group."
+caption: "An invented cloud: a service goes to the servers of its group."
+rows:
+  - - { box: "`[control]`", note: the databases, kind: file }
+    - { box: "`[compute]`", note: the VMs, kind: file }
+  - { arrow: "" }
+  - - { box: "`server-a`", kind: server }
+    - { box: "`server-b` `server-c`", kind: server }
+```
+
 Open the file with the editor. Only these five groups are for you: everything from `[deployment]` to the end stays as it is.
 
 ```

@@ -12,6 +12,17 @@ source ~/kolla-venv/bin/activate
 The second command enters it. Look at the prompt: it starts with `(kolla-venv)`. If you reload this page, or open another
 terminal on a real computer, enter it again.
 
+```diagram
+alt: "Three steps fill two folders. pip puts Kolla-Ansible in kolla-venv, install-deps adds the collections, and you copy the examples to /etc/kolla."
+rows:
+  - box: The deploy host
+    kind: server
+    in:
+      - - { box: "`~/kolla-venv`", note: "Kolla-Ansible, by `pip`", kind: service }
+        - { box: "`/etc/kolla`", note: "your choices, copied from the examples", kind: file }
+      - { box: "The collections of Ansible", note: "by `install-deps`", kind: service }
+```
+
 Then three steps are yours:
 
 1. **Install Kolla-Ansible with `pip`**, the program that installs Python software. Its address is

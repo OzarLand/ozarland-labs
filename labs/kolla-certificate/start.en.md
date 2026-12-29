@@ -18,6 +18,18 @@ The first command opens a connection to Keystone, and receives the certificate. 
 | `haproxy.pem` | The external address |
 | `haproxy-internal.pem` | The internal address |
 
+```diagram
+alt: "A client speaks HTTPS to HAProxy, which shows the certificate. Behind it, HAProxy speaks to Keystone, Nova and the others without it."
+rows:
+  - { box: A client, note: "`openstack`, a browser, another service", kind: person }
+  - { arrow: "HTTPS" }
+  - { box: HAProxy, note: "shows the **certificate**", kind: network }
+  - { arrow: "" }
+  - - { box: Keystone, kind: service }
+    - { box: Nova, kind: service }
+    - { box: "The others", kind: service }
+```
+
 Each file holds two blocks: the certificate, then its key. You change the files here. Then the tag `loadbalancer` is for HAProxy and
 the two services that work with it:
 

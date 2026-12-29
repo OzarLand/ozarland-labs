@@ -10,6 +10,21 @@ Four looks, from the widest to the closest:
 | 3. The containers of a server | `ssh control-1 docker ps` | `Up`, and `(healthy)` when it has a health check |
 | 4. The log of what is sick | `ssh control-1 tail /var/log/kolla/nova/nova-scheduler.log` | No line with `ERROR` |
 
+```diagram
+alt: "The tour of a healthy cloud. From wide to close: the services of Nova, the agents of the network, the containers of one server, the log of one container."
+rows:
+  - box: The cloud
+    kind: network
+    in:
+      - - { box: "1. Nova", note: its services, kind: service }
+        - { box: "2. Neutron", note: its agents, kind: service }
+      - box: One server
+        kind: server
+        in:
+          - - { box: "3. Containers", note: do they run?, kind: vm }
+            - { box: "4. The log", note: of the sick one, kind: file }
+```
+
 The servers are `control-1`, `compute-1` and `compute-2`. You are on the deploy host, and the account of the administrator is
 already loaded.
 

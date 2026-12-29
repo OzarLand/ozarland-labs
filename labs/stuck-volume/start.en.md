@@ -18,6 +18,21 @@ openstack volume show prices -c status -c attachments
 
 **The hypervisor is the one to believe.** It shows what the VM really has. The two others only have records.
 
+```diagram
+alt: "Cinder and Nova each keep a record of the volume. The hypervisor holds the real plug between the volume and the VM."
+rows:
+  - - { box: Cinder, note: a record, kind: file }
+    - { box: Nova, note: a record, kind: file }
+  - { arrow: "should say the same" }
+  - box: The hypervisor
+    note: the real plug
+    kind: server
+    in:
+      - - { box: "`shop`", kind: vm }
+        - { arrow: "", way: both }
+        - { box: "`prices`", note: the volume, kind: network }
+```
+
 You are the administrator: `source admin-openrc`, and `source openrc` to come back. `ssh compute-1` makes you `root` on the
 host of `shop`, and `ssh storage-1` on the host of the volumes, where `cinder-volume` works. OpenStack was installed with
 Kolla-Ansible: each service runs in a container, and `virsh` is in the one named `nova_libvirt`.

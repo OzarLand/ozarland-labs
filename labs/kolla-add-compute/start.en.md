@@ -14,6 +14,17 @@ You know the way: it is the one of the first deployment. **What is new is that p
 | 4. Download | `kolla-ansible pull -i multinode` | `--limit compute-3` |
 | 5. Deploy | `kolla-ansible deploy -i multinode` | `--limit compute-3` |
 
+```diagram
+alt: "With limit compute-3, the work of the deploy host goes to the new server only. control-1, compute-1 and compute-2 are left alone."
+rows:
+  - { box: The deploy host, note: "`--limit compute-3`", kind: person }
+  - { arrow: "" }
+  - { box: "`compute-3`", note: "prepare, check, download, deploy", kind: server }
+  - box: Left alone
+    kind: group
+    in: [[{ box: "`control-1`", kind: server }, { box: "`compute-1`", kind: server }, { box: "`compute-2`", kind: server }]]
+```
+
 **Why `--limit`?** Without it, each command goes to all the servers. If something waits on the deploy host, a setting or an image,
 it goes out too. And `bootstrap-servers` can restart Docker, with all its containers, when its own settings have changed. With
 `--limit`, the run is for one server.

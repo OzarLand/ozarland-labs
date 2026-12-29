@@ -74,6 +74,22 @@ colleagues, which the real `kolla-ansible` plays when the site is built), `conta
 A file of `paths/` puts labs in an order. The home page shows the paths, and each has its own page. Every lab belongs to one,
 the playground excepted. A step without `lab` is one to come.
 
+**A diagram** says in one look what a paragraph says slowly. It is a block of code named `diagram` in `start.en.md` or `end.en.md`, in
+YAML: rows of boxes and arrows, from top to bottom. A row can hold several boxes side by side, and a box can hold rows. Its shape is
+in `schemas/diagram.schema.json`:
+
+```yaml
+alt: "ping goes from your computer to the VM."   # the same thing in words, for people who do not see it
+rows:
+  - { box: Your computer, kind: person }
+  - { arrow: "`ping`" }
+  - box: The network
+    kind: network
+    in: [{ box: The VM, note: "`10.0.0.14`", kind: vm }]
+```
+
+One diagram, one idea, seven boxes at most. It never gives an answer away: in a lab with causes, it shows the healthy cloud.
+
 The learner can go inside a VM that has `open: true`, with a few commands that look at its network. Outside the cloud,
 there are only `mirror.example.com` and a DNS server, `192.0.2.53`.
 

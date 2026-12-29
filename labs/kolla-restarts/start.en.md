@@ -6,11 +6,19 @@ and this is the habit of this lab: look, predict, change, verify.
 
 The name of the file that you write in `/etc/kolla/config/` says who gets the setting:
 
-| File in `/etc/kolla/config/` | Who gets it |
-| --- | --- |
-| `global.conf` | Nova, Neutron, Glance, Keystone… all the services of OpenStack that read this format |
-| `nova.conf` | All the services of Nova |
-| `nova/nova-scheduler.conf` | `nova-scheduler`, and nobody else |
+```diagram
+alt: "Three circles, one in the other. global.conf reaches all the services. nova.conf reaches the services of Nova only. nova/nova-scheduler.conf reaches nova-scheduler alone."
+rows:
+  - box: "`global.conf`"
+    note: Nova, Neutron, Glance, Keystone… all the services of OpenStack that read this format
+    kind: network
+    in:
+      - box: "`nova.conf`"
+        note: all the services of Nova
+        kind: server
+        in:
+          - { box: "`nova/nova-scheduler.conf`", note: "`nova-scheduler`, and nobody else", kind: vm }
+```
 
 Look first: you are not alone on this deploy host.
 

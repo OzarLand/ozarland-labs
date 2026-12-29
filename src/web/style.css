@@ -115,6 +115,57 @@ pre { margin: 0.8em 0; }
 .use:hover { background: var(--screen-raised); }
 
 .count { font: 0.86rem var(--sans); color: var(--muted); }
+/* The diagrams of the labs: boxes and arrows, which fit the column of the text. */
+.diagram { margin: 1.2rem 0; padding: 0.9rem; background: var(--surface); border: 1px solid var(--border); border-radius: 0.5rem; container-type: inline-size; font-size: 0.88rem; line-height: 1.35; }
+.diagram figcaption { margin-top: 0.7rem; color: var(--muted); text-align: center; }
+.diagram code { padding: 0 0.2rem; border: 0; background: none; font-size: 0.95em; font-weight: 600; }
+.d-box { --kind: var(--border); min-width: 0; padding: 0.45rem 0.6rem; text-align: center; background: var(--canvas); border: 1px solid var(--border); border-top: 4px solid var(--kind); border-radius: 0.35rem; }
+.d-name { display: block; font-weight: 650; overflow-wrap: anywhere; }
+.d-name code { padding: 0; white-space: nowrap; }
+.d-note { display: block; color: var(--muted); font-size: 0.92em; overflow-wrap: break-word; }
+.d-in { margin-top: 0.45rem; }
+:is(.d-in, [role="img"]) > :is(.d-box, .d-row) + :is(.d-box, .d-row) { margin-top: 0.4rem; }
+.d-in .d-box { background: var(--surface); }
+.d-server { --kind: var(--primary); }
+.d-vm { --kind: var(--good); }
+.d-network { --kind: var(--lab); }
+.d-service { --kind: var(--day2); }
+.d-file { --kind: var(--leather); }
+.d-person { --kind: var(--lantern); }
+.d-fault { --kind: var(--bad); border-color: var(--bad); border-style: dashed; border-top-style: solid; }
+.d-group { background: none; border: 1px dashed var(--border); }
+.d-row { display: flex; gap: 0.5rem; align-items: stretch; }
+.d-row > .d-box, .d-fan > .d-arrow { flex: 1 1 0; }
+.d-arrow { position: relative; display: grid; grid-template-columns: 1fr 1.2rem 1fr; align-items: center; min-height: 2.2rem; padding: 0.15rem 0; }
+.d-line { grid-column: 2; justify-self: center; align-self: stretch; position: relative; width: 2px; min-height: 1.9rem; background: var(--muted); }
+.d-label { grid-column: 3; padding-left: 0.3rem; color: var(--muted); font-size: 0.95em; }
+.d-line::before, .d-line::after { position: absolute; left: 50%; width: 0.5rem; height: 0.5rem; border: solid var(--muted); border-width: 0 2px 2px 0; }
+.d-line::after { bottom: 1px; transform: translateX(-50%) rotate(45deg); }
+.d-line::before { top: 1px; transform: translateX(-50%) rotate(-135deg); }
+.d-on > .d-line::after, .d-both > .d-line::after, .d-both > .d-line::before, .d-back > .d-line::before { content: ""; }
+.d-cut > .d-line { background: repeating-linear-gradient(var(--bad) 0 4px, transparent 4px 8px); }
+.d-cut > .d-line::after { content: "✕"; top: 50%; bottom: auto; width: auto; height: auto; border: 0; transform: translate(-50%, -50%); padding: 0 2px; color: var(--bad); background: var(--surface); font-weight: 700; line-height: 1; }
+/* Arrows side by side: each one has its words above it. */
+.d-fan > .d-arrow { display: flex; flex-direction: column-reverse; align-items: center; gap: 0.2rem; }
+.d-fan > .d-arrow > .d-line { flex: 1 0 1.6rem; align-self: center; }
+.d-fan > .d-arrow > .d-label { padding: 0; }
+/* With room, a chain goes from left to right. */
+@container (min-width: 25rem) {
+  .d-chain { align-items: center; gap: 0.3rem; }
+  .d-chain > .d-box { align-self: stretch; }
+  .d-chain > .d-arrow { flex: 0 1 auto; display: flex; flex-direction: column-reverse; justify-content: center; min-width: 2.2rem; max-width: 6.5rem; min-height: 0; padding: 0; }
+  .d-chain > .d-arrow > .d-label { padding: 0 0 0.35rem; text-align: center; font-size: 0.88em; }
+  .d-chain > .d-arrow > .d-line { width: auto; height: 2px; min-height: 0; min-width: 2rem; align-self: stretch; flex: none; }
+  .d-chain > .d-arrow > .d-line::after { left: auto; right: 1px; top: 50%; bottom: auto; transform: translateY(-50%) rotate(-45deg); }
+  .d-chain > .d-arrow > .d-line::before { left: 1px; top: 50%; transform: translateY(-50%) rotate(135deg); }
+  .d-chain > .d-cut > .d-line { background: repeating-linear-gradient(90deg, var(--bad) 0 4px, transparent 4px 8px); }
+  .d-chain > .d-cut > .d-line::after { left: 50%; right: auto; transform: translate(-50%, -50%); }
+}
+@container (max-width: 24.99rem) {
+  .d-chain { flex-direction: column; gap: 0; }
+  .d-box { padding: 0.4rem 0.35rem; }
+}
+
 .objectives { list-style: none; padding: 0; }
 .objectives li { display: flex; gap: 0.8rem; padding: 0.6rem 0.8rem; margin: 0.5rem 0; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
 .objectives li.met { background: var(--good-soft); border-color: var(--good); }

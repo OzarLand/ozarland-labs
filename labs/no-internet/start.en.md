@@ -22,6 +22,18 @@ ssh -J ubuntu@203.0.113.50 ubuntu@10.0.0.20 curl -I https://mirror.example.com/
 | `getent hosts mirror.example.com` | Does a name become an address? |
 | `curl -I https://mirror.example.com/` | Does the site answer? |
 
+```diagram
+alt: "The way of a download: batch, its router, the provider with its DNS server, then the site."
+rows:
+  - { box: "`batch`", note: "`10.0.0.20`", kind: vm }
+  - { arrow: "" }
+  - { box: The router, note: "`10.0.0.1`", kind: server }
+  - { arrow: "" }
+  - { box: The DNS server, note: "`192.0.2.53`, at the provider", kind: network }
+  - { arrow: "" }
+  - { box: "`mirror.example.com`", note: on the Internet, kind: network }
+```
+
 The first link that fails tells you where to look. The repair is done from your computer, with `openstack`. You are the
 administrator when you need it: `source admin-openrc`, and `source openrc` to come back.
 

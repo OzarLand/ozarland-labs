@@ -12,6 +12,16 @@ This is not `No valid host was found`. That message comes when Nova finds no hos
 | `No valid host was found` | No host passed the tests. None has tried. |
 | `Exceeded maximum number of retries` | At least one host tried to build the VM, and all those that tried have failed. |
 
+```diagram
+alt: "Nova chooses a host, which tries to build the VM. If it fails, Nova chooses another one, until there is none left to try."
+rows:
+  - { box: Nova chooses a host, kind: service }
+  - { arrow: "it fails? another host", way: both }
+  - { box: The host builds the VM, note: "and writes in its log what goes wrong", kind: server }
+  - { arrow: "every try has failed" }
+  - { box: "`Exceeded maximum number of retries`", kind: fault }
+```
+
 The message does not say why they failed. **The hosts know.**
 
 You are the administrator: `source admin-openrc`, and `source openrc` to come back.

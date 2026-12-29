@@ -25,6 +25,16 @@ you write **a small file that holds only your setting**, and Kolla-Ansible adds 
 file decides which services get the setting**, and each service that gets it restarts. Write it with `nano` and the name of the
 file, or with `echo`: `>` writes the first line, and `>>` adds the next ones.
 
+```diagram
+alt: "Your file is on the deploy host. genconfig writes nova.conf on the server. reconfigure does this too, then restarts the container, which reads the new file."
+rows:
+  - { box: "`/etc/kolla/config/`", note: "your file, on the deploy host", kind: file }
+  - { arrow: "`genconfig` stops after this step" }
+  - { box: "`/etc/kolla/nova-compute/nova.conf`", note: "on each compute host", kind: file }
+  - { arrow: "`reconfigure` does both steps" }
+  - { box: "`nova_compute`", note: "the container starts again, and reads the file", kind: service }
+```
+
 Then two commands. The first one writes the files on the hosts and restarts nothing. The second one also restarts what must
 restart:
 

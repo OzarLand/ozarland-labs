@@ -11,6 +11,16 @@ A delete has two halves:
 1. Nova writes that the VM is `deleting`, and sends an order to its host.
 2. On the host, `nova-compute` stops the VM, removes it, and gives back its address and its place.
 
+```diagram
+alt: "Nova writes that the VM is deleting and puts an order in the queue. nova-compute, on the host, should take the order and remove the VM."
+rows:
+  - - { box: Nova, note: "writes `deleting`", kind: service }
+    - { arrow: "order" }
+    - { box: The host, note: "`nova-compute` takes the order", kind: server }
+    - { arrow: "" }
+    - { box: "`old-shop`", note: "stopped, then removed", kind: vm }
+```
+
 The second half never came. The first idea is to type `openstack server delete` again. **Before you do, find out who had to
 obey, and why it did not.**
 

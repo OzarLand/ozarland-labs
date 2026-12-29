@@ -1,5 +1,16 @@
 **Glance is back on the former build, and nobody else moved.**
 
+```diagram
+alt: "openstack_tag gives the build of all the services. glance_tag gives another build to Glance alone."
+rows:
+  - - { box: "`openstack_tag`", note: "the new build", kind: file }
+    - { box: "`glance_tag`", note: "the former build", kind: file }
+  - - { arrow: "" }
+    - { arrow: "" }
+  - - { box: "Keystone, Nova, Neutron…", kind: service }
+    - { box: Glance, kind: vm }
+```
+
 | The tags | Going back |
 | --- | --- |
 | One tag that moves, as in [Update one image](../kolla-image/) | The former build has lost its name. The registry gives the new one only |

@@ -7,6 +7,8 @@ import { parse } from 'yaml';
 import type { Objective } from '../src/checker/check.ts';
 import { changeCloud } from '../src/engine/build.ts';
 import type { CloudChanges, CloudDescription } from '../src/engine/build.ts';
+import { drawDiagram } from './diagram.ts';
+import type { Diagram } from './diagram.ts';
 
 export const ROOT = path.resolve(import.meta.dirname, '..');
 
@@ -74,6 +76,15 @@ function check(file: string, data: unknown, schema: string): void {
   const validate = ajv.getSchema(schema) ?? ajv.compile({ ...JSON.parse(read(`schemas/${schema}`)), $id: schema });
   if (!validate(data)) throw new Error(`${file}: ${ajv.errorsText(validate.errors, { separator: '\n  ' })}`);
 }
+
+const fence = markdown.renderer.rules.fence!;
+markdown.renderer.rules.fence = (tokens, at, options, env, self) => {
+  const { info, content } = tokens[at]!;
+  if (info.trim() !== 'diagram') return fence(tokens, at, options, env, self);
+  const diagram = parse(content) as Diagram;
+  check(`a diagram (${content.trim().split('\n')[0]})`, diagram, 'diagram.schema.json');
+  return drawDiagram(diagram, (text) => markdown.renderInline(text), markdown.utils.escapeHtml);
+};
 
 function readLab(id: string): Lab {
   const file = `labs/${id}/lab.yaml`;
