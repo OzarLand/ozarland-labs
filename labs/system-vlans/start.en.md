@@ -10,9 +10,9 @@ rows:
   - box: "`bond0`, on each server"
     kind: server
     in:
-      - - { box: "`bond0`", note: "no number: the services, `192.0.2.0/24`", kind: service }
-        - { box: "`bond0.20`", note: "20: the tunnels, `10.20.0.0/24`", kind: vm }
-        - { box: "`bond0.30`", note: "30: the VMs that move, `10.30.0.0/24`", kind: vm }
+      - - { box: "`bond0`", note: "no number: the services", kind: service }
+        - { box: "`bond0.20`", note: "20: the tunnels", kind: vm }
+        - { box: "`bond0.30`", note: "30: the VMs that move", kind: vm }
   - { arrow: the same two cables, way: both }
   - { box: The switch, note: "lets 20 and 30 pass", kind: network }
 ```

@@ -22,7 +22,12 @@ function start(changes: CloudChanges = {}): void {
   for (const name of names) emptyHost(deployment, name);
   cloud = new Cloud(buildCloud(changeCloud(racked, changes), NOW, { deployment, files: {} }), () => NOW);
   shell = new Shell(
-    { edit: async () => {}, runClient: async () => ({ stdout: '', stderr: '', code: 0, files: {} }), advance: async (s) => cloud.advance(s), operate: async (name, action, container) => operate(cloud, name, action, container), state: () => cloud.state },
+    { edit: async () => {}, runClient: async () => ({ stdout: '', stderr: '', code: 0, files: {} }), advance: async (s) => cloud.advance(s), operate: async (name, action, container) => {
+        const answer = operate(cloud, name, action, container);
+        // As in the page, where each answer of the worker brings another copy of the state.
+        cloud = new Cloud(structuredClone(cloud.state), () => NOW);
+        return answer;
+      }, state: () => cloud.state },
     {},
   );
 }
@@ -75,6 +80,10 @@ it('cuts the server that gets a wrong address, and the console still enters', as
   await run('netplan apply');
   await run('exit');
   expect((await run('ssh compute-1 hostname')).stdout).toBe('compute-1\n');
+});
+
+it('says nothing about the way when a first command leaves it alone', async () => {
+  expect(await run('ssh compute-2 hostname')).toMatchObject({ stdout: 'compute-2\n', stderr: '', code: 0 });
 });
 
 it('never gives to a VLAN more than what is under it', async () => {

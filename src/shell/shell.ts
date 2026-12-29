@@ -180,8 +180,9 @@ export class Shell {
         const system = [name, key.installs ?? 0, ...(state.deployment?.hosts[name]?.docker ? ['with Docker'] : [])].join(' ');
         const enter = async (command: string) => {
           const answer = await login(system, open, command, `You are root on ${name}. "exit" brings you back.`);
-          // The command itself cut the way: nobody hears how it ended.
-          const cut = command && isUp(key, now()) && !isReachable(host.state(), key);
+          // The command itself cut the way: nobody hears how it ended. The page has replaced the state since.
+          const { host: server, state: after } = machine(name)!;
+          const cut = command && isUp(server, now()) && !isReachable(after, server);
           return cut ? { ...answer, stderr: `${answer.stderr}${CUT_OFF}`, exitCode: 255 } : answer;
         };
         if (!key.ssh_key) return { login: enter };
