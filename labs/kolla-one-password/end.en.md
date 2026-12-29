@@ -1,16 +1,16 @@
 **The old password opens nothing any more**, and one container restarted.
 
 ```diagram
-alt: "The run first gives the new password to MariaDB. Then it writes the file of Glance and restarts it. Between the two, Glance cannot enter the database for a few seconds."
+alt: "The run writes the new password in the file of Glance, then gives it to MariaDB, then restarts Glance. Between the last two, some requests may fail."
 rows:
-  - { box: MariaDB takes the new password, kind: service }
-  - { arrow: "some seconds without images" }
-  - { box: "The file of Glance changes, and `glance_api` restarts", kind: file }
+  - { box: "The file of Glance changes", note: Glance has not read it yet, kind: file }
   - { arrow: "" }
-  - { box: Glance enters with the new password, kind: vm }
+  - { box: MariaDB takes the new password, kind: service }
+  - { arrow: "some requests may fail" }
+  - { box: "`glance_api` restarts", note: and enters with the new password, kind: vm }
 ```
 
-**Choose the hour.** During these seconds, nobody can create a VM or send an image. The VMs that run notice nothing.
+**Choose the hour.** During these seconds, someone who creates a VM or sends an image may get an error. The VMs that run notice nothing.
 
 **Not every password is so easy.** This way works for the password of one service in the database. Three others need more care:
 

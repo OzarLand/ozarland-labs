@@ -35,12 +35,12 @@ objectives:
       - "The run stops with `Access denied`? You changed `database_password`, the key of the whole database. The run needs the old one to enter. Put it back: `lab_database_password`."
 
   - id: who
-    text: "The run did two things with the new password. Which ones?"
+    text: "What did the run do with the new password?"
     question:
       choices:
-        - text: "It gave it to the user `glance` in MariaDB, then wrote it in the file of Glance and restarted it"
+        - text: "It wrote it in the file of Glance, gave it to the user `glance` in MariaDB, then restarted Glance"
           correct: true
-          why: "Both sides must agree. Between the two, for a few seconds, Glance still has the old one, and the images do not answer. The VMs that run do not need Glance."
+          why: "Both sides must agree. Between MariaDB and the restart, for a few seconds, Glance still works with the old one: some requests may fail. The VMs that run do not need Glance."
         - text: "It wrote it in the file of Glance, and MariaDB learnt it from there"
           why: "MariaDB never reads the file of Glance. Look for `database user` in the output of the run."
         - text: "It restarted MariaDB with the new password"
