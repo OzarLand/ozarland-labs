@@ -1,0 +1,148 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 93
+title: Three networks on one bond
+summary: The tunnels of the VMs and the VMs that move get a network of their own, with VLANs. Prepare the last server, then tell Kolla-Ansible.
+level: intermediate
+minutes: 40
+releases: ["2026.1"]
+cloud: racked-servers
+changes:
+  deploy_host: { prepared: true, commands: [prechecks, pull, deploy] }
+  nodes:
+    - name: compute-2
+      files:
+        /etc/netplan/60-island.yaml: |
+          # The network of compute-2
+          network:
+            version: 2
+            ethernets:
+              ens3: {}
+              ens4: {}
+              ens5: {}
+            bonds:
+              bond0:
+                interfaces: [ens3, ens5]
+                addresses: [192.0.2.12/24]
+                routes:
+                  - to: default
+                    via: 192.0.2.1
+                mtu: 9000
+                parameters:
+                  mode: active-backup
+                  mii-monitor-interval: 100
+
+objectives:
+  - id: vlans
+    text: "`compute-2` has `bond0.20` with `10.20.0.12/24` and `bond0.30` with `10.30.0.12/24`, and keeps its first address."
+    check:
+      - { resource: host, name: compute-2, where: { holds: "bond0.20 10.20.0.12/24" } }
+      - { resource: host, name: compute-2, where: { holds: "bond0.30 10.30.0.12/24", answers: true, lasting: true } }
+    hints:
+      - "`compute-1` has them: `ssh compute-1 cat /etc/netplan/60-island.yaml`. The block `vlans:` is at the end, at the same level as `bonds:`."
+      - "Each server has the same last number in its three networks: `.12` for `compute-2`."
+      - "`ssh compute-2`, `nano /etc/netplan/60-island.yaml`, `netplan generate`, `netplan apply`. Then test: `ping -c 2 10.20.0.11`."
+
+  - id: tunnels
+    text: "The cloud is deployed, and Neutron sends the tunnels through the network `10.20.0.0/24` on the three servers."
+    check:
+      - { resource: host, name: compute-1, where: { tunnels_by: "10.20.0.11", complete: true } }
+      - { resource: host, name: compute-2, where: { tunnels_by: "10.20.0.12", complete: true } }
+      - { resource: host, name: control-1, where: { tunnels_by: "10.20.0.13", complete: true } }
+    hints:
+      - "The setting is `tunnel_interface`, in `/etc/kolla/globals.yml`. It takes the name of an interface, and Kolla-Ansible finds the address on each server."
+      - "Then the checks: `kolla-ansible prechecks --use-test-images -i multinode > checks.txt`. If `failed` is `0` everywhere at the end of `checks.txt`, deploy: `kolla-ansible deploy -i multinode > deploy.txt`."
+      - "`grep fatal checks.txt` names the server and the interface. An interface can be missing there, or have no address."
+
+  - id: moves
+    text: "Nova sends the VMs that move through the network `10.30.0.0/24`."
+    check:
+      - { resource: host, name: compute-1, where: { moves_by: "10.30.0.11" } }
+      - { resource: host, name: compute-2, where: { moves_by: "10.30.0.12" } }
+    hints:
+      - "This setting is `migration_interface`. Add a line for it, before you deploy. After a deployment, change it and deploy again."
+      - "After the run: `ssh compute-2 grep live_migration_inbound_addr /etc/kolla/nova-compute/nova.conf`."
+
+  - id: number
+    text: "You make `bond0.40` in the same way on two servers, with the number 40. They cannot reach each other. The switch lets the numbers 20 and 30 pass. What is missing?"
+    question:
+      shown_by: ssh compute-1 ip -d link show bond0.20
+      shows: "vlan protocol 802.1Q id 20"
+      choices:
+        - text: "A route between the two servers"
+          why: "They are in the same network: no route is needed."
+        - text: "The number 40, on the ports of the switch"
+          correct: true
+          why: "Each packet carries the number of its VLAN: `ip -d link show` prints it. A switch throws away the numbers that its port does not know, and tells nobody. The network team must add it on all the ports."
+        - text: "A third card in each server"
+          why: "This is what VLANs avoid: many networks share the same cables."
+    hints:
+      - "`ssh compute-1 ip -d link show bond0.20` shows what the packets carry."
+
+solution:
+  - ssh compute-1 cat /etc/netplan/60-island.yaml
+  - ssh compute-2
+  - |-
+          cat >> /etc/netplan/60-island.yaml << 'END'
+            vlans:
+              bond0.20:
+                id: 20
+                link: bond0
+                mtu: 9000
+                addresses: [10.20.0.12/24]
+              bond0.30:
+                id: 30
+                link: bond0
+                mtu: 9000
+                addresses: [10.30.0.12/24]
+          END
+  - netplan generate
+  - netplan apply
+  - ping -c 2 10.20.0.11
+  - ping -c 2 10.30.0.11
+  - exit
+  - |-
+    echo 'tunnel_interface: "bond0.20"' >> /etc/kolla/globals.yml
+  - |-
+    echo 'migration_interface: "bond0.30"' >> /etc/kolla/globals.yml
+  - kolla-ansible prechecks --use-test-images -i multinode > checks.txt
+  - tail -6 checks.txt
+  - kolla-ansible deploy -i multinode > deploy.txt
+  - tail -6 deploy.txt
+  - ssh compute-2 grep local_ip /etc/kolla/neutron-openvswitch-agent/openvswitch_agent.ini
+  - ssh compute-2 grep live_migration_inbound_addr /etc/kolla/nova-compute/nova.conf
+
+wrong_attempts:
+  - name: Kolla-Ansible runs before the interfaces are there
+    commands:
+      - |-
+        echo 'tunnel_interface: "bond0.20"' >> /etc/kolla/globals.yml
+      - |-
+        echo 'migration_interface: "bond0.30"' >> /etc/kolla/globals.yml
+      - kolla-ansible deploy -i multinode > deploy.txt
+    open: [vlans, tunnels, moves, number]
+  - name: the cloud is deployed, and Kolla-Ansible does not know the interfaces
+    commands:
+      - ssh compute-2
+      - |-
+          cat >> /etc/netplan/60-island.yaml << 'END'
+            vlans:
+              bond0.20:
+                id: 20
+                link: bond0
+                mtu: 9000
+                addresses: [10.20.0.12/24]
+              bond0.30:
+                id: 30
+                link: bond0
+                mtu: 9000
+                addresses: [10.30.0.12/24]
+          END
+      - netplan apply
+      - exit
+      - kolla-ansible deploy -i multinode > deploy.txt
+    open: [tunnels, moves, number]
+
+learn_more:
+  - { title: "Kolla-Ansible: the network interfaces", url: "https://docs.openstack.org/kolla-ansible/2026.1/admin/production-architecture-guide.html" }

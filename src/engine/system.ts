@@ -5,6 +5,7 @@
 import { cardsOf, textOf, writeFile } from './deployed.ts';
 import { hostAddress } from './hosts.ts';
 import { groupOf } from './lvm.ts';
+import { interfacesOf, nodeOf } from './node.ts';
 import type { Answer, Call } from './kolla.ts';
 import { absent, failed, once, printed, systemOf } from './kolla.ts';
 
@@ -118,6 +119,11 @@ System clock synchronized: ${right ? 'yes' : 'no'}
 
 /** The addresses in one line each, as `ip -o addr show dev`. */
 function addresses({ cloud, deployment, host }: Call, name: string): Answer {
+  const node = nodeOf(cloud.state, host.name);
+  if (node) {
+    const known = interfacesOf(node, host.name).find((i) => i.name === name);
+    return known ? ended(0, known.addresses.map((a) => `2: ${name}    inet ${a} scope global ${name}\\       valid_lft forever preferred_lft forever\n`).join('')) : ended(1, '', `Device "${name}" does not exist.`);
+  }
   const at = cardsOf(deployment, host.name).indexOf(name);
   if (at < 0) return ended(1, '', `Device "${name}" does not exist.`);
   if (at) return ended(0);

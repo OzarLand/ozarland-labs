@@ -11,6 +11,8 @@ import type { CloudState } from '../engine/types.ts';
 import { HostShell } from './host-shell.ts';
 import { ipmitool } from './host-tools.ts';
 import { calendar, remoteHands } from './hardware-tools.ts';
+import { isReachable, nodeOf } from '../engine/node.ts';
+import { nodeHands } from './node-tools.ts';
 import type { Machine } from './host-tools.ts';
 import { NO_NAME, fail, nc, out, ping, ssh } from './network-tools.ts';
 import type { Destination, NetworkHost } from './network-tools.ts';
@@ -32,6 +34,7 @@ export { HOME };
 export const VENV = `${HOME}/kolla-venv`;
 /** The programs that come with Kolla-Ansible. */
 const KOLLA_PROGRAMS = ['kolla-ansible', 'kolla-genpwd', 'ansible', 'ansible-inventory', 'ansible-vault'];
+const EDITORS = ['nano', 'vi', 'vim'];
 /** What the learner's files may weigh when they travel to the client and to the saved progress. */
 const FILES_LIMIT = 256 * 1024;
 
@@ -60,6 +63,8 @@ export interface ShellHost {
   /** Shows a text to change, at one of its lines. Nothing comes back when the learner leaves it as it is. */
   editText?(path: string, text: string, line: number): Promise<string | undefined>;
 }
+
+const CUT_OFF = '(The server no longer answers. After a while, ssh gives up.)\nclient_loop: send disconnect: Broken pipe\n';
 
 export interface ShellResult {
   stdout: string;
@@ -161,7 +166,7 @@ export class Shell {
         if (kept) return !answersThere(state, kept.name, now()) ? 'lost' : protocol === 'icmp' || port === 22 ? 'answer' : 'refused';
         const compute = state.hosts.find((h) => find(h.name) && hostAddress(state, h) === address);
         if (!compute) return reach(state, address, protocol, port);
-        if (!isUp(compute, now())) return 'lost';
+        if (!isUp(compute, now()) || !isReachable(state, compute)) return 'lost';
         return protocol === 'icmp' || port === 22 ? 'answer' : 'refused';
       },
       passage: (to, size) => passage(host.state(), undefined, to, size),
@@ -185,10 +190,16 @@ export class Shell {
         if (!name) return vm(address);
         const key = state.hosts.find((h) => h.name === name)!;
         if (key.ssh_key === 'changed') return { login: async () => fail(strangeKey(name), 255) };
-        const open = () => new HostShell(name, () => machine(name)!, sleep, { ...outside, reach: async (to, protocol, port) => (isHost(to) ? outside.reach(to, protocol, port) : 'lost'), passage: (to, size) => (!isHost(to) ? 'unknown' : size > 1500 ? { limit: 1500 } : size > road(host.state()) ? 'lost' : 'passes') });
+        const open = () => new HostShell(name, () => machine(name)!, sleep, { ...outside, reach: async (to, protocol, port) => (isHost(to) ? outside.reach(to, protocol, port) : 'lost'), passage: (to, size) => (!isHost(to) ? 'unknown' : size > 1500 ? { limit: 1500 } : size > road(host.state()) ? 'lost' : 'passes') }, { editors: EDITORS.map(editor) });
         // Each system has files of its own.
         const system = [name, key.installs ?? 0, ...(state.deployment?.hosts[name]?.docker ? ['with Docker'] : [])].join(' ');
-        const enter = (command: string) => login(system, open, command, `You are root on ${name}. "exit" brings you back.`);
+        const enter = async (command: string) => {
+          const answer = await login(system, open, command, `You are root on ${name}. "exit" brings you back.`);
+          // The command itself cut the way: nobody hears how it ended. The page has replaced the state since.
+          const { host: server, state: after } = machine(name)!;
+          const cut = command && isUp(server, now()) && !isReachable(after, server);
+          return cut ? { ...answer, stderr: `${answer.stderr}${CUT_OFF}`, exitCode: 255 } : answer;
+        };
         if (!key.ssh_key) return { login: enter };
         return {
           async login(command) {
@@ -261,7 +272,7 @@ export class Shell {
           return Boolean(known);
         }),
       ),
-      defineCommand('remote-hands', (args) => remoteHands(args, () => host.state(), machine, storage)),
+      defineCommand('remote-hands', (args) => (host.state().nodes ? nodeHands(args, machine) : remoteHands(args, () => host.state(), machine, storage))),
       defineCommand('calendar', (args) => calendar(args, () => host.state(), now, () => host.operate('', 'calendar-next'))),
       defineCommand('openssl', (args, context) => openssl(args, context, host.state())),
       defineCommand('hostname', async () => out('deploy\n')),
@@ -295,7 +306,7 @@ export class Shell {
         ...(deploys ? KOLLA_PROGRAMS.map(program) : []),
         ...(tools === 'venv' || tools === 'active' ? [inPage, ...['python3', 'pip', 'pip3'].map(program)] : []),
         ...(tools === 'none' ? KOLLA_PROGRAMS.map(absent) : []),
-        ...['vi', 'vim', 'nano', 'emacs'].map(editor),
+        ...[...EDITORS, 'emacs'].map(editor),
         defineCommand('sleep', async (args) => {
           const seconds = Number.parseFloat(args[0] ?? '');
           if (!(seconds >= 0)) return { stdout: '', stderr: 'sleep: give a number of seconds\n', exitCode: 1 };
@@ -306,7 +317,16 @@ export class Shell {
         defineCommand('ssh', (args) => ssh(args, outside)),
         ...(deploys || tools === 'active' ? [defineCommand('scp', (args, context) => scp(args, context, outside))] : []),
         defineCommand('nc', (args) => nc(args, outside)),
-        defineCommand('ipmitool', (args) => ipmitool(args, (name) => machine(name) ?? cephMachine(storage, name))),
+        defineCommand('ipmitool', async (args) => {
+          const name = args[args.indexOf('-H') + 1]?.replace(/-bmc$/, '') ?? '';
+          const m = machine(name);
+          if (!/ sol activate$/.test(args.join(' ')) || !m || !nodeOf(m.state, name)) return ipmitool(args, (n) => machine(n) ?? cephMachine(storage, n));
+          if (!isUp(m.host, now())) return fail('[SOL Session operational.  Use ~? for help]\n(Nothing on the screen: this server does not run, or it is still starting.)', 1);
+          // The console of the machine: it works without the network of its system.
+          const nowhere: NetworkHost = { resolve: () => ({ failure: NO_NAME }), at: () => undefined, reach: async () => 'lost', advance: sleep };
+          const open = () => new HostShell(name, () => machine(name)!, sleep, nowhere, { console: true, editors: EDITORS.map(editor) });
+          return login(`console of ${name}`, open, '', `[SOL Session operational.  Use ~? for help]\n\n${name} login: root\n(The lab types the password for you. "exit" brings you back.)`);
+        }),
         ...[...(deploys || tools === 'active' ? [] : ['scp']), 'nova', 'neutron', 'glance', 'virsh', 'docker', 'kubectl', 'systemctl'].map(absent),
       ],
     });
@@ -368,8 +388,9 @@ export class Shell {
   }
 
   private async runRemote(remote: RemoteShell, line: string, columns: number, signal?: AbortSignal): Promise<ShellResult> {
-    if (/^\s*(exit|logout)\s*$/.test(line)) {
+    if (/^\s*(exit|logout|~\.)\s*$/.test(line)) {
       this.sessions.pop();
+      if (remote instanceof HostShell && remote.console) return { stdout: 'logout\n[terminated ipmitool]\n', stderr: '', code: 0 };
       return { stdout: `logout\nConnection to ${remote.name} closed.\n`, stderr: '', code: 0 };
     }
     await this.settle();
@@ -377,6 +398,7 @@ export class Shell {
     if (!remote.connected) {
       // The sessions opened from there go with it.
       this.sessions = this.sessions.slice(0, this.sessions.indexOf(remote));
+      if (remote instanceof HostShell && remote.cutOff) return { stdout, stderr: `${stderr}${CUT_OFF}`, code: 255 };
       const lost = `Connection to ${remote.name} closed by remote host.\nConnection to ${remote.name} closed.\n`;
       return { stdout, stderr: stderr + lost, code: 255 };
     }

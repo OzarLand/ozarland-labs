@@ -95,6 +95,13 @@ The labs follow two paths, and a [playground](labs/playground/) has the same clo
 | 63. [Install a server again](labs/servers-reinstall/) | A new disk under the same name, and what the cloud remembers of the old one |
 | 64. [The server that does not come back](labs/servers-replace/) | An evacuation, then another machine in the same place |
 | 65. [Five years in the racks](labs/servers-years/) | A calendar brings the events: repairs, an arrival, a departure, and the VMs never stop |
+| 66. [Same rack, different jobs](labs/system-roles/) | What a control host and a compute host need, and a processor that cannot run VMs |
+| 67. [Three servers, two times](labs/system-clock/) | A clock that says it is right, and follows the wrong time server |
+| 68. [Pull the cable, and nothing stops](labs/system-bond/) | Two cables that act as one, tested with a cable in the hand |
+| 69. [Three networks on one bond](labs/system-vlans/) | VLANs for the tunnels and for the VMs that move, then a deployment that uses them |
+| 70. [Nine thousand bytes, everywhere or nowhere](labs/system-mtu/) | Jumbo frames, and the server that loses them in silence |
+| 71. [Memory set aside for the big VMs](labs/system-hugepages/) | Huge pages, the options of the kernel, and a restart to prove it |
+| 72. [The server that nobody can reach](labs/system-cut-off/) | A network change went wrong: enter by the console, and repair |
 
 ## How it works
 

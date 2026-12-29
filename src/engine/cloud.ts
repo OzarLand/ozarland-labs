@@ -11,6 +11,7 @@ import { identity } from './identity.ts';
 import { settleHosts } from './hosts.ts';
 import { settleArray } from './backends.ts';
 import { settleCeph } from './ceph.ts';
+import { settleNodes } from './node.ts';
 import { settleSwitches } from './switches.ts';
 import { settleDhcp } from './dhcp.ts';
 import { image } from './image.ts';
@@ -63,6 +64,7 @@ export class Cloud {
     settleCeph(this);
     settleArray(this.state, this.now());
     settleHosts(this);
+    settleNodes(this);
     settleSwitches(this);
     settleDhcp(this);
     settleServers(this);

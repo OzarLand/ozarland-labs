@@ -16,6 +16,8 @@ import type { HostFault } from './hosts.ts';
 import { hardwareOf, wear } from './hardware.ts';
 import type { HardwareDescription, Spare } from './hardware.ts';
 import { stableHex, stableId, stableMac } from './ids.ts';
+import { newNode } from './node.ts';
+import type { NodeDescription } from './node.ts';
 import { ROUTER_GATEWAY, ROUTER_INTERFACE } from './network.ts';
 import { allocate, allocations, resourcesOf } from './placement.ts';
 import type { Cable, CloudState, Deployment, KollaTools, Port, SecurityGroupRule, Server, TimelineEvent, Volume } from './types.ts';
@@ -123,6 +125,8 @@ export interface CloudDescription {
   new_servers?: { name: string; vcpus: number; ram_mb: number; disk_gb: number }[];
   /** The machines behind the hosts, by the name of the host: their parts, their age, what wears out. */
   hardware?: HardwareDescription[];
+  /** The system and the network of the servers, under OpenStack. Then all the servers have one. */
+  nodes?: NodeDescription[];
   /** Servers on the shelf. */
   spares?: Spare[];
   /** What happens in the years to come. The learner turns the pages with `calendar next`. */
@@ -220,7 +224,10 @@ export function changeCloud(base: CloudDescription, changes: CloudChanges = {}):
     for (const change of value) {
       const at = items.findIndex((item) => key(item) === key(change));
       if (at < 0) items.push(change);
-      else items[at] = { ...items[at], ...change };
+      else {
+        const files = { ...(items[at] as any).files, ...(change as any).files };
+        items[at] = { ...items[at], ...change, ...(Object.keys(files).length ? { files } : {}) };
+      }
     }
     result[field] = items;
   }
@@ -561,6 +568,10 @@ export function buildCloud(d: CloudDescription, now = Date.now(), kolla?: KollaS
   for (const v of d.volumes ?? []) addVolume(state, v, now);
   if (state.ceph) breakCeph(state.ceph, d.ceph!.faults ?? [], now);
   for (const a of d.leftover_allocations ?? []) addLeftover(state, a, now);
+  for (const n of d.nodes ?? []) {
+    const host = state.hosts.find((h) => h.name === n.name)!;
+    (state.nodes ??= {})[n.name] = newNode(n, host.booted_at);
+  }
   return state;
 }
 

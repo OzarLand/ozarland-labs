@@ -1,0 +1,218 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 92
+title: Pull the cable, and nothing stops
+summary: Two cables that act as one. Make a bond on a server, pull a cable out to test it, and find the cable that died without telling anyone.
+level: intermediate
+minutes: 30
+releases: ["2026.1"]
+cloud: racked-servers
+changes:
+  nodes:
+    - name: control-1
+      cards:
+        - { name: ens3, plug: servers }
+        - { name: ens4, plug: outside }
+        - { name: ens5, plug: servers, broken: true }
+      files:
+        /etc/netplan/60-island.yaml: |
+          # The network of control-1
+          network:
+            version: 2
+            ethernets:
+              ens3: {}
+              ens4: {}
+              ens5: {}
+            bonds:
+              bond0:
+                interfaces: [ens3, ens5]
+                addresses: [192.0.2.13/24]
+                routes:
+                  - to: default
+                    via: 192.0.2.1
+                parameters:
+                  mode: active-backup
+                  mii-monitor-interval: 100
+    - name: compute-1
+      files:
+        /etc/netplan/60-island.yaml: |
+          # The network of compute-1
+          network:
+            version: 2
+            ethernets:
+              ens3:
+                addresses: [192.0.2.11/24]
+                routes:
+                  - to: default
+                    via: 192.0.2.1
+              ens4: {}
+    - name: compute-2
+      files:
+        /etc/netplan/60-island.yaml: |
+          # The network of compute-2
+          network:
+            version: 2
+            ethernets:
+              ens3: {}
+              ens4: {}
+              ens5: {}
+            bonds:
+              bond0:
+                interfaces: [ens3, ens5]
+                addresses: [192.0.2.12/24]
+                routes:
+                  - to: default
+                    via: 192.0.2.1
+                parameters:
+                  mode: active-backup
+                  mii-monitor-interval: 100
+
+objectives:
+  - id: bond
+    text: "On `compute-1`, `bond0` holds `ens3` and `ens5`, has the address of the server, and watches its cables. It uses one card, and keeps the other in reserve."
+    check:
+      - { resource: host, name: compute-1, where: { bond: "bond0: ens3 ens5", bond_mode: active-backup, bond_watches: true, answers: true, lasting: true } }
+      - { resource: host, name: compute-1, where: { holds: "bond0 192.0.2.11/24" } }
+    hints:
+      - "`compute-2` already has the right network: `ssh compute-2 cat /etc/netplan/60-island.yaml`. Read what differs, besides the address."
+      - "Open the console first: `ipmitool -I lanplus -H compute-1-bmc sol activate`. Then `nano /etc/netplan/60-island.yaml`, `netplan generate` to check the file, and `netplan apply`."
+      - "The address and the route leave `ens3` and go under `bond0`. `ens5` must be in the list `ethernets` too, with `{}`."
+      - "If `/proc/net/bonding/bond0` does not show what your file says, the bond keeps what it was made with. From the console: `ip link delete bond0`, then `netplan apply`."
+
+  - id: test
+    text: "Proof: someone pulled the cable of `ens3` out of `compute-1`, the server went on answering, and the cable is back."
+    check: { resource: host, name: compute-1, where: { survived: ens3, cables_ok: true, answers: true } }
+    hints:
+      - "`remote-hands` calls the person in the server room: `remote-hands unplug compute-1 ens3`."
+      - "Now ask the server: `ssh compute-1 cat /proc/net/bonding/bond0`. Then `remote-hands plug compute-1 ens3`."
+
+  - id: dead
+    text: "`control-1` has a bond since the first day, and nobody looks at it. Which card has a dead cable?"
+    question:
+      shown_by: ssh control-1 cat /proc/net/bonding/bond0
+      shows: "Slave Interface: ens5\nMII Status: down"
+      choices:
+        - { text: ens3, why: "`MII Status: up`, and it is the `Currently Active Slave`. All the packets of the server go through it." }
+        - { text: ens4, why: "It is not in the bond. It goes to the outside, for the VMs." }
+        - { text: ens5, correct: true, why: "`MII Status: down`. The server works with its last cable, and nothing complained: this is exactly what a bond is made for. So the bond is good only if something watches it." }
+    hints:
+      - "The kernel describes each bond in a file: `/proc/net/bonding/bond0`."
+
+  - id: repair
+    text: "Both cables of `control-1` work."
+    check: { resource: host, name: control-1, where: { cables_ok: true, answers: true } }
+    hints:
+      - "`remote-hands plug control-1`, then the name of the card."
+
+solution:
+  - ssh compute-2 cat /etc/netplan/60-island.yaml
+  - ipmitool -I lanplus -H compute-1-bmc sol activate
+  - |-
+          cat > /etc/netplan/60-island.yaml << 'END'
+          network:
+            version: 2
+            ethernets:
+              ens3: {}
+              ens4: {}
+              ens5: {}
+            bonds:
+              bond0:
+                interfaces: [ens3, ens5]
+                addresses: [192.0.2.11/24]
+                routes:
+                  - to: default
+                    via: 192.0.2.1
+                parameters:
+                  mode: active-backup
+                  mii-monitor-interval: 100
+          END
+  - netplan generate
+  - netplan apply
+  - cat /proc/net/bonding/bond0
+  - exit
+  - remote-hands unplug compute-1 ens3
+  - ssh compute-1 cat /proc/net/bonding/bond0
+  - remote-hands plug compute-1 ens3
+  - ssh control-1 cat /proc/net/bonding/bond0
+  - remote-hands plug control-1 ens5
+
+wrong_attempts:
+  - name: the bond does not watch its cables
+    commands:
+      - ipmitool -I lanplus -H compute-1-bmc sol activate
+      - |-
+          cat > /etc/netplan/60-island.yaml << 'END'
+          network:
+            version: 2
+            ethernets:
+              ens3: {}
+              ens4: {}
+              ens5: {}
+            bonds:
+              bond0:
+                interfaces: [ens3, ens5]
+                addresses: [192.0.2.11/24]
+                routes:
+                  - to: default
+                    via: 192.0.2.1
+                parameters:
+                  mode: active-backup
+          END
+      - netplan apply
+      - exit
+      - remote-hands unplug compute-1 ens3
+      - remote-hands plug compute-1 ens3
+    open: [bond, test, dead, repair]
+  - name: the interval comes later, and the bond keeps what it was made with
+    commands:
+      - ipmitool -I lanplus -H compute-1-bmc sol activate
+      - |-
+          cat > /etc/netplan/60-island.yaml << 'END'
+          network:
+            version: 2
+            ethernets:
+              ens3: {}
+              ens4: {}
+              ens5: {}
+            bonds:
+              bond0:
+                interfaces: [ens3, ens5]
+                addresses: [192.0.2.11/24]
+                routes:
+                  - to: default
+                    via: 192.0.2.1
+                parameters:
+                  mode: active-backup
+          END
+      - netplan apply
+      - |-
+          cat > /etc/netplan/60-island.yaml << 'END'
+          network:
+            version: 2
+            ethernets:
+              ens3: {}
+              ens4: {}
+              ens5: {}
+            bonds:
+              bond0:
+                interfaces: [ens3, ens5]
+                addresses: [192.0.2.11/24]
+                routes:
+                  - to: default
+                    via: 192.0.2.1
+                parameters:
+                  mode: active-backup
+                  mii-monitor-interval: 100
+          END
+      - netplan apply
+      - exit
+    open: [bond, test, dead, repair]
+  - name: the card of the outside is in the bond
+    commands:
+      - ssh compute-1 "sed -i 's/ens4/ens5/' /etc/netplan/60-island.yaml"
+      - remote-hands unplug control-1 ens3
+    open: [bond, test, dead, repair]
+
+learn_more:
+  - { title: "Kolla-Ansible: the network of a cloud in production", url: "https://docs.openstack.org/kolla-ansible/2026.1/admin/production-architecture-guide.html" }
