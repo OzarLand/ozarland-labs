@@ -375,6 +375,9 @@ function containerFacts(call: Call): Answer {
 
 // ---------------------------------------------------------------- the rest
 
+/** The system of a host, for `once`: a new one has none of what was made in the one before. */
+export const systemOf = ({ name, installs }: Host) => (installs ? `${name} ${installs}` : name);
+
 /** Something that is there or not. The first run makes it, the next ones find it. */
 export function once({ deployment, dry }: Call, what: unknown): Answer {
   const key = md5(JSON.stringify(what));
@@ -455,9 +458,9 @@ const MODULES: Record<string, (call: Call) => Answer> = {
   kolla_toolbox: toolbox,
   command,
   docker_image_info: ({ args, deployment, host }) => ({ changed: false, images: [{ Id: imageId(args.name, deployment.hosts[host.name]!.rebuilt.includes(shortName(args.name))) }] }),
-  modprobe: (call) => once(call, ['modprobe', call.host.name, call.args.name]),
-  sysctl: (call) => once(call, ['sysctl', call.host.name, call.args.name, call.args.value]),
-  systemd: (call) => (call.args.masked && !call.args.state ? once(call, ['masked', call.host.name, call.args.name]) : unit(call)),
+  modprobe: (call) => once(call, ['modprobe', systemOf(call.host), call.args.name]),
+  sysctl: (call) => once(call, ['sysctl', systemOf(call.host), call.args.name, call.args.value]),
+  systemd: (call) => (call.args.masked && !call.args.state ? once(call, ['masked', systemOf(call.host), call.args.name]) : unit(call)),
 };
 
 /** Runs a module of Ansible on a host. */
@@ -466,13 +469,18 @@ export function runModule(cloud: Cloud, name: string, module: string, args: Args
   const { deployment, hosts } = cloud.state;
   // The first play also asks the deploy host who it is.
   if (name === 'localhost' && module === 'setup') return factsOf({ ...SYSTEM_FACTS, hostname: 'deploy', nodename: 'deploy', fqdn: 'deploy', user_uid: 1000, user_gid: 1000 });
-  const host = hosts.find((h) => h.name === name);
+  const host = hosts.find((h) => h.name === name && !h.away);
   if (name === 'localhost' && module === 'getent') return getent({ args });
   if (name === 'localhost' && module === 'ping') return { changed: false, ping: 'pong' };
   if (!deployment || !host) return { unreachable: true, msg: `Failed to connect to the host via ssh: ssh: Could not resolve hostname ${name}: Name or service not known` };
   const gone = deployment.leaving?.host === name && deployment.leaving.after-- <= 0;
   if (gone || !isUp(host, cloud.now())) {
     return { unreachable: true, msg: `Failed to connect to the host via ssh: ssh: connect to host ${name} port 22: No route to host` };
+  }
+  // The real one would ask for a key that it does not know, and wait. Here, nobody hears the question.
+  if (host.ssh_key) {
+    const changed = host.ssh_key === 'changed' ? 'WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! ' : '';
+    return { unreachable: true, msg: `Failed to connect to the host via ssh: ${changed}Host key verification failed.` };
   }
   deployment.hosts[name]!.reached = true;
   const run = Object.hasOwn(MODULES, module) ? MODULES[module]! : undefined;

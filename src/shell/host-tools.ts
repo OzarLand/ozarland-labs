@@ -12,6 +12,7 @@ import type { ToolResult } from './network-tools.ts';
 import { vsctl } from './ovs.ts';
 import { DATABASE } from '../engine/database.ts';
 import { stableHex } from '../engine/ids.ts';
+import { askBmc } from './hardware-tools.ts';
 
 export interface Machine {
   host: Host;
@@ -505,6 +506,7 @@ export async function ipmitool(
   if (!target) return fail('ipmitool: give the address of the BMC, such as -H compute-1-bmc', 1);
   const m = machine(target.replace(/-bmc$/, ''));
   if (!m || !target.endsWith('-bmc')) return fail(`Address lookup for ${target} failed\nError: Unable to establish IPMI v2 / RMCP+ session`, 1);
+  if (/^(sel|fru)$/.test(words[0] ?? '')) return askBmc(words, m);
   const [subject, noun, order] = words[0] === 'power' ? ['chassis', ...words] : words;
   if (subject !== 'chassis' || noun !== 'power') return absent(`ipmitool ${words.join(' ')}`);
   switch (order) {

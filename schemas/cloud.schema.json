@@ -81,6 +81,60 @@
         }
       }
     },
+    "hardware": {
+      "type": "array",
+      "description": "The machines behind the hosts, by the name of the host.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "model", "serial", "bought_days_ago", "warranty_days_left", "memory"],
+        "properties": {
+          "name": { "$ref": "#/definitions/name" },
+          "model": { "type": "string", "minLength": 1 },
+          "serial": { "type": "string", "minLength": 1 },
+          "bought_days_ago": { "type": "integer", "minimum": 0 },
+          "warranty_days_left": { "type": "integer" },
+          "memory": { "$ref": "#/definitions/memory" },
+          "faults": { "type": "array", "items": { "$ref": "#/definitions/fault" } }
+        }
+      }
+    },
+    "spares": {
+      "type": "array",
+      "description": "Servers on the shelf: remote-hands replace puts the first one in the place of another.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["model", "serial", "warranty_days_left", "vcpus", "ram_mb", "disk_gb", "memory"],
+        "properties": {
+          "model": { "type": "string", "minLength": 1 },
+          "serial": { "type": "string", "minLength": 1 },
+          "warranty_days_left": { "type": "integer", "minimum": 0 },
+          "vcpus": { "$ref": "#/definitions/size" },
+          "ram_mb": { "$ref": "#/definitions/size" },
+          "disk_gb": { "$ref": "#/definitions/size" },
+          "memory": { "$ref": "#/definitions/memory" }
+        }
+      }
+    },
+    "timeline": {
+      "type": "array",
+      "minItems": 1,
+      "description": "What happens in the years to come, one event after the other. The learner goes to the next one with calendar next.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["after_days", "title", "text"],
+        "properties": {
+          "after_days": { "type": "integer", "minimum": 1, "description": "Days since the event before." },
+          "title": { "type": "string", "minLength": 1 },
+          "text": { "type": "string", "minLength": 1 },
+          "host": { "$ref": "#/definitions/name" },
+          "fault": { "$ref": "#/definitions/fault" },
+          "arrives": { "type": "boolean", "description": "This server, one of new_servers, is delivered on that day." }
+        }
+      }
+    },
     "deploy_host": {
       "type": "object",
       "additionalProperties": false,
@@ -428,6 +482,23 @@
     }
   },
   "definitions": {
+    "fault": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["part"],
+      "description": "memory and disk give warnings for 60 days, then fail. board is dead: also give the host the fault no-power.",
+      "properties": { "part": { "enum": ["memory", "disk", "board"] }, "slot": { "type": "string", "minLength": 1 }, "hours_ago": { "type": "integer", "minimum": 0 } }
+    },
+    "memory": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["slot", "size_gb"],
+        "properties": { "slot": { "type": "string", "minLength": 1 }, "size_gb": { "$ref": "#/definitions/size" } }
+      }
+    },
     "name": { "type": "string", "pattern": "^[A-Za-z0-9._-]+$" },
     "address": { "type": "string", "pattern": "^\\d+(\\.\\d+){3}$" },
     "size": { "type": "integer", "minimum": 1 }

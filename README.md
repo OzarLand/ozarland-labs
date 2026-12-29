@@ -77,6 +77,11 @@ The labs follow two paths, and a [playground](labs/playground/) has the same clo
 | 45. [A volume stuck in detaching](labs/stuck-volume/) | Cinder, Nova and the hypervisor disagree. Find who is right, then repair. One of three faults |
 | 46. [The cloud says it is full](labs/ghost-allocations/) | A host is almost empty and gets no VM: Placement counts one that is not there. One of two faults |
 | 47. [The island is down](labs/island-down/) | After a storm, four things are broken at once. Look at everything, then repair in the right order |
+| 48. [Know your servers](labs/servers-register/) | A register, a label and the log of the BMC: which machine is it, and which part fails next |
+| 49. [Change a memory module](labs/servers-memory/) | Empty a server, turn it off, change a part, and put it back to work |
+| 50. [Install a server again](labs/servers-reinstall/) | A new disk under the same name, and what the cloud remembers of the old one |
+| 51. [The server that does not come back](labs/servers-replace/) | An evacuation, then another machine in the same place |
+| 52. [Five years in the racks](labs/servers-years/) | A calendar brings the events: repairs, an arrival, a departure, and the VMs never stop |
 
 ## How it works
 

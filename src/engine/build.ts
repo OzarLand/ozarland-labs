@@ -8,10 +8,12 @@ import { DATABASE, databaseStarted, databaseStopped } from './database.ts';
 import { DAILY, ETC, HOME, emptyHost, filesToLoad, newDeployment, textOf, writeFile } from './deployed.ts';
 import { FAULT_AGE, neverDeployed, newMachine, prepareHost, settleHosts, writeBindingFailure, writeLog } from './hosts.ts';
 import type { HostFault } from './hosts.ts';
+import { hardwareOf, wear } from './hardware.ts';
+import type { HardwareDescription, Spare } from './hardware.ts';
 import { stableHex, stableId, stableMac } from './ids.ts';
 import { ROUTER_GATEWAY, ROUTER_INTERFACE } from './network.ts';
 import { allocate, allocations, resourcesOf } from './placement.ts';
-import type { Cable, CloudState, Deployment, KollaTools, Port, SecurityGroupRule, Server, Volume } from './types.ts';
+import type { Cable, CloudState, Deployment, KollaTools, Port, SecurityGroupRule, Server, TimelineEvent, Volume } from './types.ts';
 import { writeRefusal } from './volumes.ts';
 
 interface RuleDescription {
@@ -112,6 +114,12 @@ export interface CloudDescription {
   control_hosts?: { name: string; vcpus?: number; ram_mb?: number; disk_gb?: number; fault?: undefined }[];
   /** Servers that joined the island since the last deployment: nothing is on them yet. */
   new_servers?: { name: string; vcpus: number; ram_mb: number; disk_gb: number }[];
+  /** The machines behind the hosts, by the name of the host: their parts, their age, what wears out. */
+  hardware?: HardwareDescription[];
+  /** Servers on the shelf. */
+  spares?: Spare[];
+  /** What happens in the years to come. The learner turns the pages with `calendar next`. */
+  timeline?: TimelineEvent[];
   /** What is already done there. By default, all of it: Kolla-Ansible has deployed the cloud. */
   deploy_host?: DeployHost;
   flavors: { name: string; id: string; vcpus: number; ram_mb: number; disk_gb: number }[];
@@ -181,10 +189,10 @@ export type CloudChanges = {
   [K in keyof CloudDescription]?: NonNullable<CloudDescription[K]> extends (infer T)[] ? Partial<T>[] : CloudDescription[K];
 };
 
-/** An object keeps its other fields. In a list, an item is recognised by its name, or by its address when it has none. An unknown one is added. */
+/** An object keeps its other fields. In a list, an item is recognised by its name, or by its address, its title or its serial number when it has none. An unknown one is added. */
 export function changeCloud(base: CloudDescription, changes: CloudChanges = {}): CloudDescription {
   const result: Record<string, unknown> = { ...base };
-  const key = (item: any) => item.name ?? item.address;
+  const key = (item: any) => item.name ?? item.address ?? item.title ?? item.serial;
   for (const [field, value] of Object.entries(changes)) {
     if (!Array.isArray(value)) {
       result[field] = value && typeof value === 'object' ? { ...(result[field] as object | undefined), ...value } : value;
@@ -281,6 +289,8 @@ export function buildCloud(d: CloudDescription, now = Date.now(), kolla?: KollaS
     ...(d.outside ? { outside: d.outside } : {}),
     ...(d.cables ? { cables: d.cables } : {}),
     ...(d.road_mtu ? { road_mtu: d.road_mtu } : {}),
+    ...(d.spares ? { spares: structuredClone(d.spares) } : {}),
+    ...(d.timeline ? { timeline: { events: structuredClone(d.timeline), done: 0 } } : {}),
     projects: fresh ? [admins, { id: stableHex('project service'), name: 'service' }] : [project, admins],
     users: fresh ? [administrator] : d.admin ? [user, administrator] : [user],
     quota: { ...d.quota },
@@ -506,6 +516,15 @@ export function buildCloud(d: CloudDescription, now = Date.now(), kolla?: KollaS
   }
   for (const { name } of d.new_servers ?? []) neverDeployed(state.hosts.find((h) => h.name === name)!);
   state.hosts.forEach((host, i) => host.unknown_to_nova || prepareHost(state, host, now, hosts[i]!.fault));
+  for (const { name, faults = [], ...machine } of d.hardware ?? []) {
+    const host = state.hosts.find((h) => h.name === name)!;
+    host.hardware = hardwareOf(machine, now);
+    for (const fault of faults) wear(host, fault, now - (fault.hours_ago ?? 14) * 3_600_000);
+  }
+  for (const { host: name, arrives } of d.timeline ?? []) {
+    const host = arrives && state.hosts.find((h) => h.name === name);
+    if (host) Object.assign(host, { away: 'not-there-yet', power: 'off', off_since: now });
+  }
   switchesAtStart(state, now - 14 * 3_600_000);
   if (d.road_mtu) for (const server of state.servers) server.mtu = believes(state, server);
   settleHosts({ state, now: () => now });

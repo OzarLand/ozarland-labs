@@ -1,0 +1,176 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 66
+title: Five years in the racks
+summary: You turn the pages of a calendar. Parts wear out, a server arrives, an old one leaves, and the shop never closes.
+level: advanced
+minutes: 60
+releases: ["2026.1"]
+cloud: island
+changes:
+  new_servers:
+    - { name: compute-3, vcpus: 16, ram_mb: 65536, disk_gb: 2000 }
+  hardware:
+    - { name: control-1, model: Harbour R220, serial: HR22-C014, bought_days_ago: 200, warranty_days_left: 1980, memory: [{ slot: DIMM_A1, size_gb: 8 }, { slot: DIMM_B1, size_gb: 8 }] }
+    - { name: compute-1, model: Harbour R220, serial: HR21-K307, bought_days_ago: 225, warranty_days_left: 1595, memory: [{ slot: DIMM_A1, size_gb: 8 }, { slot: DIMM_B1, size_gb: 8 }] }
+    - name: compute-2
+      model: Harbour R340
+      serial: HR24-K112
+      bought_days_ago: 30
+      warranty_days_left: 1790
+      memory: [{ slot: DIMM_A1, size_gb: 8 }, { slot: DIMM_A2, size_gb: 8 }, { slot: DIMM_B1, size_gb: 8 }, { slot: DIMM_B2, size_gb: 8 }]
+    - { name: compute-3, model: Harbour R360, serial: HR26-K201, bought_days_ago: 0, warranty_days_left: 1825, memory: [{ slot: DIMM_A1, size_gb: 32 }, { slot: DIMM_B1, size_gb: 32 }] }
+  timeline:
+    - after_days: 250
+      title: An alert on compute-2
+      host: compute-2
+      fault: { part: memory, slot: DIMM_A2 }
+      text: |
+        The monitoring has read the log of the BMC of compute-2 last night.
+        A part gives warnings. It still works, for some weeks.
+    - after_days: 400
+      title: An alert on compute-1
+      host: compute-1
+      fault: { part: disk }
+      text: |
+        This time, it is the log of compute-1.
+        Its system disk says that it will fail. It still works, for some weeks.
+    - after_days: 450
+      title: A delivery
+      host: compute-3
+      arrives: true
+      text: |
+        The island grows. Jo has bought a server, and it is in the rack:
+        compute-3, a Harbour R360, with Ubuntu 24.04 and two network cards.
+        Nothing else is on it. Make it a part of the cloud, and add it to servers.csv.
+    - after_days: 500
+      title: The end of a warranty
+      host: compute-1
+      text: |
+        compute-1 is five years old, and its warranty has ended.
+        Jo does not want to repair it any more. It leaves the cloud, then the rack.
+        Take it out of servers.csv too.
+  deploy_host:
+    files:
+      servers.csv: |
+        name,model,serial
+        control-1,Harbour R220,HR22-C014
+        compute-1,Harbour R220,HR21-K307
+        compute-2,Harbour R340,HR24-K112
+
+objectives:
+  - id: memory
+    text: "First event: the bad part of `compute-2` is changed, and the server is back to work."
+    check: { resource: host, name: compute-2, where: { work: memory DIMM_A2, healthy: true, service: up, enabled: true } }
+    hints:
+      - "`calendar next` brings the first event. The lab \"Change a memory module\" has the six steps: close, empty, turn off, change, turn on, open."
+      - "`compute-1` can take `db`. The slot is in the log: `ipmitool -H compute-2-bmc sel list`. Then `remote-hands memory compute-2` and the slot."
+
+  - id: disk
+    text: "Second event: `compute-1` has a new disk and a new system, and it is a compute again."
+    check: { resource: host, name: compute-1, where: { work: disk and system, healthy: true, complete: true } }
+    hints:
+      - "The lab \"Install a server again\" has the steps. This time, `shop` must leave first."
+      - "After `remote-hands reinstall compute-1`: `ssh-keygen -R compute-1`, `ssh compute-1 uptime`, then `bootstrap-servers`, `pull` and `deploy`, with `--limit compute-1`. And enable it at the end."
+
+  - id: arrival
+    text: "Third event: `compute-3` works: its containers are healthy, and Nova and Neutron have it."
+    check:
+      - { resource: host, name: compute-3, where: { complete: true, sick: "", service: up, enabled: true, in_lists: nova } }
+      - { resource: host, name: compute-3, where: { in_lists: neutron, network_agent: up } }
+    hints:
+      - "The lab \"One more compute\" has the steps: its line in `multinode`, under `compute-2`, then `bootstrap-servers`, `pull` and `deploy`, with `--limit compute-3`."
+
+  - id: goodbye
+    text: "Fourth event: `compute-1` is out of Nova, of Neutron, of your inventory and of the rack."
+    check:
+      - { resource: host, name: compute-1, where: { retired: true, running: 0 }, not: { in_lists: nova } }
+      - { resource: host, name: compute-1, where: { retired: true }, not: { in_lists: neutron } }
+      - { resource: deploy, name: deploy, where: { compute: compute-2 compute-3 } }
+    hints:
+      - "The lab \"One compute less\" has the steps: disable, move the VMs, `kolla-ansible stop` with `--limit compute-1`, the inventory, then the lists of Nova and Neutron."
+      - "The rack comes last: turn it off with `ipmitool -H compute-1-bmc power off`, then `remote-hands retire compute-1`."
+
+  - id: register
+    text: "At the end, `servers.csv` describes the three servers that are in the rack, and no other."
+    check:
+      - { resource: deploy, name: deploy, where: { register_right: true } }
+      - { resource: host, name: compute-1, where: { retired: true } }
+    hints:
+      - "One line to add, with the number that the machine gives: `ssh compute-3 dmidecode -s system-serial-number`. One line to remove. `nano servers.csv`"
+
+  - id: vms
+    text: "`shop` and `db` never stop."
+    keep: true
+    check:
+      - { resource: server, name: shop, where: { status: ACTIVE, interrupted: false, reachable: icmp } }
+      - { resource: server, name: db, where: { status: ACTIVE, interrupted: false } }
+    hints: []
+
+solution:
+  - calendar next
+  - ipmitool -H compute-2-bmc sel list
+  - openstack compute service set --disable --disable-reason "Memory DIMM_A2" compute-2 nova-compute
+  - for id in $(openstack server list --all-projects --host compute-2 -f value -c ID); do openstack server migrate --live-migration $id; done
+  - sleep 20
+  - ssh compute-2 poweroff || true
+  - remote-hands memory compute-2 DIMM_A2
+  - ipmitool -H compute-2-bmc power on
+  - sleep 60
+  - ipmitool -H compute-2-bmc sel clear
+  - openstack compute service set --enable compute-2 nova-compute
+  - calendar next
+  - openstack compute service set --disable --disable-reason "New system disk" compute-1 nova-compute
+  - for id in $(openstack server list --all-projects --host compute-1 -f value -c ID); do openstack server migrate --live-migration $id; done
+  - sleep 20
+  - ssh compute-1 poweroff || true
+  - remote-hands reinstall compute-1
+  - ssh-keygen -R compute-1
+  - ssh compute-1 uptime
+  - kolla-ansible bootstrap-servers -i multinode --limit compute-1 > boot.txt
+  - kolla-ansible pull -i multinode --limit compute-1 > pull.txt
+  - kolla-ansible deploy -i multinode --limit compute-1 > deploy.txt
+  - sleep 40
+  - openstack compute service set --enable compute-1 nova-compute
+  - calendar next
+  - sed -i '/^compute-2/a compute-3' multinode
+  - kolla-ansible bootstrap-servers -i multinode --limit compute-3 > boot.txt
+  - kolla-ansible pull -i multinode --limit compute-3 > pull.txt
+  - kolla-ansible deploy -i multinode --limit compute-3 > deploy.txt
+  - sleep 40
+  - echo "compute-3,Harbour R360,$(ssh compute-3 dmidecode -s system-serial-number)" >> servers.csv
+  - calendar next
+  - openstack compute service set --disable --disable-reason "End of life" compute-1 nova-compute
+  - for id in $(openstack server list --all-projects --host compute-1 -f value -c ID); do openstack server migrate --live-migration $id; done
+  - sleep 20
+  - kolla-ansible stop -i multinode --yes-i-really-really-mean-it --limit compute-1 > stop.txt
+  - sed -i '/^compute-1/d' multinode
+  - openstack network agent delete $(openstack network agent list --host compute-1 -f value -c ID)
+  - openstack compute service delete $(openstack compute service list --host compute-1 -f value -c ID)
+  - ipmitool -H compute-1-bmc power off
+  - remote-hands retire compute-1
+  - sed -i '/^compute-1/d' servers.csv
+  - calendar
+  - ping -c 2 203.0.113.150
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: the years pass and nobody works
+    commands:
+      - calendar next
+      - calendar next
+      - calendar next
+      - calendar next
+    open: [memory, disk, arrival, goodbye, register, vms]
+  - name: the old server leaves before its time
+    commands:
+      - for id in $(openstack server list --all-projects --host compute-1 -f value -c ID); do openstack server migrate --live-migration $id; done
+      - sleep 20
+      - ipmitool -H compute-1-bmc power off
+      - remote-hands retire compute-1 || true
+    open: [memory, disk, arrival, goodbye, register]
+
+learn_more:
+  - { title: "Moving instances off a host for maintenance", url: "https://academy.ozarland.com/runbooks/migration/moving-instances-off-a-host-for-maintenance/" }
+  - { title: "Removing or replacing a compute node in a Kolla-Ansible deployment", url: "https://academy.ozarland.com/deploy/operations/removing-or-replacing-a-compute-node/" }

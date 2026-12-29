@@ -10,6 +10,7 @@ import { lookUp, reach, reachFrom } from '../engine/path.ts';
 import type { CloudState } from '../engine/types.ts';
 import { HostShell } from './host-shell.ts';
 import { ipmitool } from './host-tools.ts';
+import { calendar, remoteHands } from './hardware-tools.ts';
 import type { Machine } from './host-tools.ts';
 import { NO_NAME, fail, nc, out, ping, ssh } from './network-tools.ts';
 import type { Destination, NetworkHost } from './network-tools.ts';
@@ -31,6 +32,18 @@ export const VENV = `${HOME}/kolla-venv`;
 const KOLLA_PROGRAMS = ['kolla-ansible', 'kolla-genpwd', 'ansible', 'ansible-inventory', 'ansible-vault'];
 /** What the learner's files may weigh when they travel to the client and to the saved progress. */
 const FILES_LIMIT = 256 * 1024;
+
+/** What the real one says when the keys of a server are not those that it remembers. */
+const strangeKey = (name: string) => `@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @
+@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+IT IS POSSIBLE THAT SOMEONE IS DOING SOMETHING NASTY!
+It is also possible that a host key has just been changed.
+Offending ED25519 key in ${HOME}/.ssh/known_hosts
+  remove with:
+  ssh-keygen -f '${HOME}/.ssh/known_hosts' -R '${name}'
+Host key for ${name} has changed and you have requested strict checking.
+Host key verification failed.`;
 
 export interface ShellHost {
   runClient(request: RunRequest): Promise<RunResult>;
@@ -78,7 +91,7 @@ export class Shell {
     /** Only the administrator has a way to the compute hosts. */
     const find = (name: string) => {
       const state = host.state();
-      return state.users.some((u) => u.admin) ? state.hosts.find((h) => h.name === name) : undefined;
+      return state.users.some((u) => u.admin) ? state.hosts.find((h) => h.name === name && !h.away) : undefined;
     };
     const machine = (name: string): Machine | undefined => {
       const found = find(name);
@@ -155,8 +168,20 @@ export class Shell {
         const state = host.state();
         const name = state.hosts.find((h) => find(h.name) && hostAddress(state, h) === address)?.name;
         if (!name) return vm(address);
+        const key = state.hosts.find((h) => h.name === name)!;
+        if (key.ssh_key === 'changed') return { login: async () => fail(strangeKey(name), 255) };
         const open = () => new HostShell(name, () => machine(name)!, sleep, { ...outside, reach: async (to, protocol, port) => (isHost(to) ? outside.reach(to, protocol, port) : 'lost'), passage: (to, size) => (!isHost(to) ? 'unknown' : size > 1500 ? { limit: 1500 } : size > road(host.state()) ? 'lost' : 'passes') });
-        return { login: (command) => login(host.state().deployment?.hosts[name]?.docker ? `${name} with Docker` : name, open, command, `You are root on ${name}. "exit" brings you back.`) };
+        // Each system has files of its own.
+        const system = [name, key.installs ?? 0, ...(state.deployment?.hosts[name]?.docker ? ['with Docker'] : [])].join(' ');
+        const enter = (command: string) => login(system, open, command, `You are root on ${name}. "exit" brings you back.`);
+        if (!key.ssh_key) return { login: enter };
+        return {
+          async login(command) {
+            await host.operate(name, 'key-accept');
+            const answer = await enter(command);
+            return { ...answer, stderr: `Warning: Permanently added '${name}' (ED25519) to the list of known hosts.\n${answer.stderr}` };
+          },
+        };
       },
     };
     const absent = (name: string) =>
@@ -213,7 +238,15 @@ export class Shell {
       defineCommand('uname', async (args) => (args.length === 1 && args[0] === '-m' ? out('x86_64\n') : fail('uname: only "uname -m" is simulated here.', 1))),
       ls(),
       defineCommand('curl', (args, context) => curl(args, context, host.state())),
-      defineCommand('ssh-keygen', sshKeygen),
+      defineCommand('ssh-keygen', (args, context) =>
+        sshKeygen(args, context, async (name) => {
+          const known = find(name);
+          if (known) await host.operate(name, 'key-forget');
+          return Boolean(known);
+        }),
+      ),
+      defineCommand('remote-hands', (args) => remoteHands(args, () => host.state(), machine)),
+      defineCommand('calendar', (args) => calendar(args, () => host.state(), now, () => host.operate('', 'calendar-next'))),
       defineCommand('openssl', (args, context) => openssl(args, context, host.state())),
       defineCommand('hostname', async () => out('deploy\n')),
       defineCommand('chown', async (args, { fs, cwd }) => {

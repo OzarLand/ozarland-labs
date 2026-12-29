@@ -10,6 +10,8 @@ import type { Cloud } from './cloud.ts';
 import { stableId } from './ids.ts';
 import { changeDisk, groupOf } from './lvm.ts';
 import type { LvmAction } from './lvm.ts';
+import { handle, nextEvent } from './hardware.ts';
+import type { HandsAction } from './hardware.ts';
 import { DATABASE, databaseStarted, databaseStopped } from './database.ts';
 import { RESERVED, TIME_SERVICE, loadFiles, runningNova, setting } from './deployed.ts';
 import { switchAgentStarted, unplugCard } from './switches.ts';
@@ -18,6 +20,9 @@ import type { CloudState, Helper, Host, LogLine, Server } from './types.ts';
 /** What someone can do to a host without the API: on the host itself, or to its power. */
 export type HostAction =
   | LvmAction
+  | HandsAction
+  /** On no host in particular: the calendar goes to its next event. */
+  | 'calendar-next'
   | 'unit-start'
   | 'unit-stop'
   | 'unit-restart'
@@ -407,7 +412,7 @@ function tellReserved(state: CloudState, host: Host, at: number): void {
   host.reserved_ram = Number(asked);
 }
 
-function cutPower(state: CloudState, host: Host, now: number): void {
+export function cutPower(state: CloudState, host: Host, now: number): void {
   const found = domains(state, host);
   host.clean_restart = !found.length && !host.enabled;
   const running = found.filter((d) => d.running);
@@ -447,7 +452,9 @@ export function operate(cloud: Cloud, name: string, action: HostAction, containe
   cloud.settle();
   const now = cloud.now();
   const { state } = cloud;
+  if (action === 'calendar-next') return nextEvent(cloud);
   const host = state.hosts.find((h) => h.name === name)!;
+  if (/^(hands|events|key)-/.test(action)) return handle(cloud, host, action as HandsAction, container);
   if (action === 'lvm-pv' || action === 'lvm-vg') return changeDisk(state.deployment!, name, action, container!, now);
   if (container === TIME_SERVICE) {
     state.deployment!.hosts[name]!.clock = action === 'unit-stop' ? 'stopped' : 'running';
@@ -522,10 +529,12 @@ export function operate(cloud: Cloud, name: string, action: HostAction, containe
   }
 }
 
-function powerOn(state: CloudState, host: Host, now: number): void {
+export function powerOn(state: CloudState, host: Host, now: number): void {
   host.power = 'on';
   host.booted_at = now + BOOT;
   host.off_since ??= now;
+  // A new system, where Kolla-Ansible has not come back yet.
+  if (state.deployment?.in_service && !(agentOf(host).container in state.deployment.hosts[host.name]!.containers)) return;
   host.agent.unit_active = true;
   for (const name of Object.keys(state.deployment?.hosts[host.name]?.containers ?? {})) loadFiles(state, host, name);
   for (const [name, helper] of Object.entries(host.helpers)) {

@@ -1,0 +1,89 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 62
+title: Know your servers
+summary: A register, a label and a log. Find the error in the register, and the part that will fail next.
+level: beginner
+minutes: 10
+releases: ["2026.1"]
+cloud: island
+changes:
+  hardware:
+    - { name: control-1, model: Harbour R220, serial: HR22-C014, bought_days_ago: 730, warranty_days_left: 1095, memory: [{ slot: DIMM_A1, size_gb: 8 }, { slot: DIMM_B1, size_gb: 8 }] }
+    - { name: compute-1, model: Harbour R220, serial: HR21-K307, bought_days_ago: 1700, warranty_days_left: 125, memory: [{ slot: DIMM_A1, size_gb: 8 }, { slot: DIMM_B1, size_gb: 8 }] }
+    - name: compute-2
+      model: Harbour R340
+      serial: HR24-K112
+      bought_days_ago: 600
+      warranty_days_left: 1225
+      memory: [{ slot: DIMM_A1, size_gb: 8 }, { slot: DIMM_A2, size_gb: 8 }, { slot: DIMM_B1, size_gb: 8 }, { slot: DIMM_B2, size_gb: 8 }]
+      faults: [{ part: memory, slot: DIMM_B1 }]
+  deploy_host:
+    files:
+      servers.csv: |
+        name,model,serial,warranty (months left)
+        control-1,Harbour R220,HR22-C014,36
+        compute-1,Harbour R220,HR21-K370,4
+        compute-2,Harbour R340,HR24-K112,40
+
+objectives:
+  - id: register
+    text: "The file `servers.csv` has the right serial number for each server."
+    check: { resource: deploy, name: deploy, where: { register_right: true } }
+    hints:
+      - "Ask each server for its number, and compare it with the file: `ssh compute-1 dmidecode -s system-serial-number`, then the same for the two others."
+      - "Two digits changed places on the line of `compute-1`. Correct it with `nano servers.csv`, or `sed -i 's/HR21-K370/HR21-K307/' servers.csv`."
+
+  - id: warning
+    text: "Which part will probably fail next?"
+    question:
+      choices:
+        - text: "The memory module DIMM_B1 of `compute-2`"
+          correct: true
+          why: "Its BMC wrote `Correctable ECC` three times. The memory repaired itself each time, and no VM noticed. It is a warning: one day, it cannot repair itself, and the whole server stops."
+        - text: "A part of `compute-1`: it is the oldest"
+          why: "It is the oldest, but its log is empty. Age tells you what to plan. The log tells you what to do this week."
+        - text: "Nothing: every service is up"
+          why: "Nova looks at `nova-compute`, never at the metal. `openstack compute service list` stays green until the server stops."
+      shown_by: "for s in control-1 compute-1 compute-2; do echo $s; ipmitool -H $s-bmc sel list; done"
+      shows: "Memory DIMM_B1 | Correctable ECC"
+    hints:
+      - "Each server has a small computer of its own, the BMC, which keeps a log of the parts. Read the three of them: `ipmitool -H compute-2-bmc sel list`"
+
+  - id: touched
+    text: "To change a part of `compute-2`, you must stop it. Which VM must leave it first?"
+    question:
+      choices:
+        - text: "`db`"
+          correct: true
+          why: "It is the only VM there. And `shop` needs it, so the shop would stop too."
+        - text: "`shop`"
+          why: "It runs on `compute-1`. The list of all the VMs does not say where they are: add `--host compute-2`."
+        - text: "None"
+          why: "Ask Nova: `openstack server list --all-projects --host compute-2`. A server that stops takes its VMs with it."
+      shown_by: "openstack server list --all-projects --host compute-2 -f value -c Name"
+      shows: db
+    hints:
+      - "`openstack server list --all-projects --host compute-2`"
+
+solution:
+  - cat servers.csv
+  - for s in control-1 compute-1 compute-2; do echo "$s $(ssh $s dmidecode -s system-serial-number)"; done
+  - sed -i 's/HR21-K370/HR21-K307/' servers.csv
+  - for s in control-1 compute-1 compute-2; do echo $s; ipmitool -H $s-bmc sel list; done
+  - openstack server list --all-projects --host compute-2
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: the numbers are read and not corrected
+    commands:
+      - ssh compute-1 dmidecode -s system-serial-number
+    open: [register, warning, touched]
+  - name: the line is removed
+    commands:
+      - sed -i '/compute-1/d' servers.csv
+    open: [register, warning, touched]
+
+learn_more:
+  - { title: "Moving instances off a host for maintenance", url: "https://academy.ozarland.com/runbooks/migration/moving-instances-off-a-host-for-maintenance/" }

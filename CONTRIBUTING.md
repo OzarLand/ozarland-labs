@@ -76,6 +76,10 @@ them (`src/engine/switches.ts`). `outside` is on the second card of the servers.
 and `more_cards` adds a card to a server. A network with a `physical_network`, and a `vlan`, is on a cable. `road_mtu` is the biggest packet that the switch between
 the servers lets pass (`src/engine/mtu.ts`).
 
+`hardware` gives the machines behind the hosts: a serial number, memory modules, and `faults` that their BMC writes in its log
+(`src/engine/hardware.ts`). The learner calls `remote-hands` to change a part, install a system again or replace a server by one of the `spares`.
+`timeline` lists events, days apart: `calendar next` goes to the next one. A part that gave a warning and that nobody changed fails 60 days later.
+
 A file of `paths/` puts labs in an order. The home page shows the paths, and each has its own page. Every lab belongs to one,
 the playground excepted. A step without `lab` is one to come.
 

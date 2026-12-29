@@ -76,6 +76,8 @@ export interface DeployView {
   clear_passwords: number;
   /** Passwords that `prechecks` refuses because they are empty. */
   empty_passwords: number;
+  /** `servers.csv` has one line for each server of the rack, with its right serial number, and none for those that left. */
+  register_right: boolean;
 }
 
 export const INVENTORY = 'multinode';
@@ -127,6 +129,15 @@ function internalAddress(state: CloudState, value: unknown): DeployView['interna
   return TAKEN.includes(value) || state.deployment?.strangers.includes(value) || state.hosts.some((h) => hostAddress(state, h) === value) ? 'taken' : 'free';
 }
 
+function registerRight({ hosts }: CloudState, register = ''): boolean {
+  const lines = register.split('\n').map((l) => l.split(/[,;]/).map((cell) => cell.trim()));
+  const real = hosts.filter((h) => h.hardware);
+  return real.length > 0 && real.every(({ name, away, hardware }) => {
+    const mine = lines.filter(([first]) => first === name);
+    return away ? !mine.length : mine.length === 1 && mine[0]!.includes(hardware!.serial);
+  });
+}
+
 export function deployView(state: CloudState, files: Files, home = '/home/learner'): DeployView {
   const paths = Object.keys(files);
   const inventory = files[`${home}/${INVENTORY}`];
@@ -171,5 +182,6 @@ export function deployView(state: CloudState, files: Files, home = '/home/learne
     clear_passwords: Object.values(files).filter((text) => /^database_password: *\S/m.test(text)).length,
     // The same search as the task "Checking empty passwords" of the role prechecks.
     empty_passwords: (files[`${ETC}/passwords.yml`] ?? '').split('\n').filter((l) => /^[^#].*:\s*$/.test(l) && !l.includes('ssh_key')).length,
+    register_right: registerRight(state, files[`${home}/servers.csv`]),
   };
 }
