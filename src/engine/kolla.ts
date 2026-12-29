@@ -15,6 +15,7 @@ import { BACKUPS, BACKUP_TEXT, allCards, folderOf, hasAgents, hasRead, loadFiles
 import { agentOf, agentRuns, helperRuns, hostAddress, isUp, operate, stopTime } from './hosts.ts';
 import { stableId } from './ids.ts';
 import { askContainers, askServices, firstSteps, inRegistry, keepImage, portAnswers, prepare } from './services.ts';
+import { isReachable, networkFacts } from './node.ts';
 import { SYSTEM, askSystem, getent, unit } from './system.ts';
 import { computes } from './placement.ts';
 import type { DeployedContainer, Deployment, Host } from './types.ts';
@@ -111,6 +112,7 @@ function facts({ cloud, deployment, host }: Call): Answer {
     user_id: 'root',
     user_gid: 0,
     user_uid: 0,
+    ...networkFacts(cloud.state, host),
   };
   return factsOf(known);
 }
@@ -474,7 +476,7 @@ export function runModule(cloud: Cloud, name: string, module: string, args: Args
   if (name === 'localhost' && module === 'ping') return { changed: false, ping: 'pong' };
   if (!deployment || !host) return { unreachable: true, msg: `Failed to connect to the host via ssh: ssh: Could not resolve hostname ${name}: Name or service not known` };
   const gone = deployment.leaving?.host === name && deployment.leaving.after-- <= 0;
-  if (gone || !isUp(host, cloud.now())) {
+  if (gone || !isUp(host, cloud.now()) || !isReachable(cloud.state, host)) {
     return { unreachable: true, msg: `Failed to connect to the host via ssh: ssh: connect to host ${name} port 22: No route to host` };
   }
   // The real one would ask for a key that it does not know, and wait. Here, nobody hears the question.

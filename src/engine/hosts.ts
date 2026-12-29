@@ -12,6 +12,7 @@ import { changeDisk, groupOf } from './lvm.ts';
 import type { LvmAction } from './lvm.ts';
 import { handle, nextEvent } from './hardware.ts';
 import type { HandsAction } from './hardware.ts';
+import { actOnNode } from './node.ts';
 import { DATABASE, databaseStarted, databaseStopped } from './database.ts';
 import { RESERVED, TIME_SERVICE, loadFiles, runningNova, setting } from './deployed.ts';
 import { switchAgentStarted, unplugCard } from './switches.ts';
@@ -23,6 +24,8 @@ export type HostAction =
   | HandsAction
   /** On no host in particular: the calendar goes to its next event. */
   | 'calendar-next'
+  /** The system of a server: the rest is a `NodeAction`, in JSON. */
+  | 'node'
   | 'unit-start'
   | 'unit-stop'
   | 'unit-restart'
@@ -454,6 +457,7 @@ export function operate(cloud: Cloud, name: string, action: HostAction, containe
   const { state } = cloud;
   if (action === 'calendar-next') return nextEvent(cloud);
   const host = state.hosts.find((h) => h.name === name)!;
+  if (action === 'node') return actOnNode(cloud, host, JSON.parse(container!));
   if (/^(hands|events|key)-/.test(action)) return handle(cloud, host, action as HandsAction, container);
   if (action === 'lvm-pv' || action === 'lvm-vg') return changeDisk(state.deployment!, name, action, container!, now);
   if (container === TIME_SERVICE) {

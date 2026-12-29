@@ -1,0 +1,80 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 95
+title: Memory set aside for the big VMs
+summary: Give 16 GB of a compute host to huge pages, with an option of the kernel. A change is done when it has survived a restart.
+level: intermediate
+minutes: 25
+releases: ["2026.1"]
+cloud: racked-servers
+
+objectives:
+  - id: huge
+    text: "After a restart, `compute-2` has 16 huge pages of 1 GB."
+    check: { resource: host, name: compute-2, where: { huge_gb: 16, lasting: true, answers: true } }
+    hints:
+      - "The kernel must hear it when it starts, before the memory is in use. Its options are in `/etc/default/grub`, on the line `GRUB_CMDLINE_LINUX_DEFAULT`."
+      - "Three words, between the quotes: `default_hugepagesz=1G hugepagesz=1G hugepages=16`."
+      - "`update-grub` prepares the next start with this file. Then `reboot`, and wait: `sleep 60`."
+      - "Check with `ssh compute-2 cat /proc/cmdline` and `ssh compute-2 grep Huge /proc/meminfo`."
+
+  - id: price
+    text: "16 GB of `compute-2` are now in huge pages. Who can use them?"
+    question:
+      shown_by: "ssh compute-2 'sysctl -w vm.nr_hugepages=8192; grep HugePages_Free /proc/meminfo; free -h'"
+      shows: "HugePages_Free: 8192"
+      choices:
+        - text: "Everybody, when nobody needs huge pages"
+          why: "`free -h` counts them as `used` although no VM runs: the kernel never lends them."
+        - text: "Only the programs that ask for huge pages"
+          correct: true
+          why: "`HugePages_Free` says that they are empty, and `free -h` says that this memory is `used`. A VM asks for them with its flavor. The usual VMs have to live with the rest."
+        - text: "Only the system"
+          why: "The system does not ask for them. They wait for VMs that do."
+    hints:
+      - "Look at `free -h` before and after. No VM runs, and the column `used` has changed."
+
+  - id: control
+    keep: true
+    text: "`control-1` has none: its databases need all its memory."
+    check: { resource: host, name: control-1, where: { huge_gb: 0, answers: true } }
+    hints:
+      - "Empty the line `GRUB_CMDLINE_LINUX_DEFAULT` of `control-1`, then `update-grub` and `reboot`."
+
+solution:
+  - ssh compute-2 grep Huge /proc/meminfo
+  - ssh compute-2 "sed -i 's/^GRUB_CMDLINE_LINUX_DEFAULT=.*/GRUB_CMDLINE_LINUX_DEFAULT=\"default_hugepagesz=1G hugepagesz=1G hugepages=16\"/' /etc/default/grub"
+  - ssh compute-2 update-grub
+  - ssh compute-2 reboot || true
+  - sleep 60
+  - ssh compute-2 cat /proc/cmdline
+  - ssh compute-2 grep Huge /proc/meminfo
+  - ssh compute-2 free -h
+
+wrong_attempts:
+  - name: the memory is set aside until the next restart only
+    commands:
+      - ssh compute-2 sysctl -w vm.nr_hugepages=8192
+      - ssh compute-2 reboot || true
+      - sleep 60
+    open: [huge, price]
+  - name: nobody ran update-grub
+    commands:
+      - ssh compute-2 "sed -i 's/^GRUB_CMDLINE_LINUX_DEFAULT=.*/GRUB_CMDLINE_LINUX_DEFAULT=\"default_hugepagesz=1G hugepagesz=1G hugepages=16\"/' /etc/default/grub"
+      - ssh compute-2 reboot || true
+      - sleep 60
+    open: [huge, price]
+  - name: nobody restarted the server
+    commands:
+      - ssh compute-2 "sed -i 's/^GRUB_CMDLINE_LINUX_DEFAULT=.*/GRUB_CMDLINE_LINUX_DEFAULT=\"default_hugepagesz=1G hugepagesz=1G hugepages=16\"/' /etc/default/grub"
+      - ssh compute-2 update-grub
+    open: [huge, price]
+  - name: every server gets them
+    commands:
+      - "for h in control-1 compute-2; do ssh $h \"sed -i 's/^GRUB_CMDLINE_LINUX_DEFAULT=.*/GRUB_CMDLINE_LINUX_DEFAULT=\\\"hugepagesz=1G hugepages=16\\\"/' /etc/default/grub; update-grub; reboot\"; done || true"
+      - sleep 60
+    open: [price, control]
+
+learn_more:
+  - { title: "Nova: huge pages", url: "https://docs.openstack.org/nova/2026.1/admin/huge-pages.html" }

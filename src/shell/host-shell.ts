@@ -11,6 +11,9 @@ import { dmidecode } from './hardware-tools.ts';
 import { AGENT, agentErrors } from '../engine/switches.ts';
 import { stableId } from '../engine/ids.ts';
 import { ETC, hasAgents } from '../engine/deployed.ts';
+import type { CustomCommand } from 'just-bash';
+import { isReachable, nodeOf } from '../engine/node.ts';
+import { NodeSystem } from './node-tools.ts';
 import { RemoteShell, filesUnder, replaceFiles } from './remote-shell.ts';
 
 /** On a real host, a link to a volume of Docker. Here, the folder itself. */
@@ -26,8 +29,15 @@ export class HostShell extends RemoteShell {
   /** What the cloud has in `/etc/kolla` on this host. */
   private config: Record<string, string> = {};
 
-  constructor(name: string, machine: () => Machine, sleep: (seconds: number) => Promise<void>, network: NetworkHost) {
+  /** Only in the labs about the system of the servers. */
+  private readonly system: NodeSystem | undefined;
+  /** It came by the BMC, and needs no network. */
+  readonly console: boolean;
+
+  constructor(name: string, machine: () => Machine, sleep: (seconds: number) => Promise<void>, network: NetworkHost, { console = false, editors = [] }: { console?: boolean; editors?: CustomCommand[] } = {}) {
     const { state } = machine();
+    const system = nodeOf(state, name) ? new NodeSystem(machine) : undefined;
+    const withSystem = (commands: CustomCommand[]) => (system ? system.commands([...commands, ...editors]) : commands);
     const bare = state.deployment?.hosts[name]?.bare ?? false;
     const serves = state.deployment?.in_service ?? false;
     const log = agentOf(machine().host).log;
@@ -37,7 +47,7 @@ export class HostShell extends RemoteShell {
         user: 'root',
         home: '/root',
         files: bare ? { ...bareFiles, ...(serves ? { [log]: '', ...otherLogs(machine()) } : {}) } : { [log]: '', ...extraFiles(machine()) },
-        commands: [
+        commands: withSystem([
           ...(bare
             ? bareCommands(machine)
             : [
@@ -56,7 +66,7 @@ export class HostShell extends RemoteShell {
           defineCommand('reboot', (args) => restart('reboot', args, machine())),
           defineCommand('shutdown', (args) => restart('shutdown', args, machine())),
           defineCommand('poweroff', (args) => restart('poweroff', args, machine())),
-        ],
+        ]),
         elsewhere: [...(bare ? ['apt-get', ...(serves ? [] : ['journalctl']), 'df', 'lscpu'] : ['free']), 'nano', 'vi', 'vim', 'openstack', 'kolla-ansible', 'ssh', 'nc', 'ipmitool', 'virsh', 'dmesg', 'top', 'ps', 'pgrep', 'ss', 'uname', 'dnf', 'apt'],
         advice: 'on a host of the cloud. Go back to your computer with "exit".',
       },
@@ -64,14 +74,23 @@ export class HostShell extends RemoteShell {
     );
     this.machine = machine;
     this.log = log;
+    this.system = system;
+    this.console = console;
   }
 
   get connected(): boolean {
-    const { host, now } = this.machine();
-    return isUp(host, now);
+    const { host, now, state } = this.machine();
+    return isUp(host, now) && (this.console || isReachable(state, host));
+  }
+
+  /** It runs, and its network is gone. */
+  get cutOff(): boolean {
+    const { host, now, state } = this.machine();
+    return isUp(host, now) && !this.console && !isReachable(state, host);
   }
 
   protected override async refresh(): Promise<void> {
+    await this.system?.refresh(this.bash.fs);
     const { host, now, state } = this.machine();
     const bare = state.deployment?.hosts[host.name]?.bare ?? false;
     const lines = bare && !state.deployment!.in_service ? [] : host.log.filter((l) => l.at <= now);
@@ -102,6 +121,7 @@ export class HostShell extends RemoteShell {
   }
 
   protected override async report(): Promise<void> {
+    await this.system?.report(this.bash.fs);
     const { state, host } = this.machine();
     if (!state.deployment || !hasAgents(state.deployment, host.name)) return;
     // The files of the other services are only there to be read.
