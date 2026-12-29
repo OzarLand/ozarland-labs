@@ -17,9 +17,10 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["title", "summary", "labs"],
+        "required": ["title", "stage", "summary", "labs"],
         "properties": {
           "title": { "type": "string", "minLength": 1 },
+          "stage": { "enum": ["understand", "use", "deploy", "operate", "repair", "advanced"], "description": "The stage of the OzarLand path that it belongs to." },
           "summary": { "type": "string", "minLength": 1 },
           "labs": {
             "type": "array",

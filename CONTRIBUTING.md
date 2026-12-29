@@ -97,8 +97,14 @@ database and the queues need a majority, and a router stays where it is. The `fa
 `turned-off-and-on`. An objective looks at the resource `control`: who has the `address`, how many servers answer in the `database` and for the
 `queues`, and what was `lost` at least once (`api`, `messages`, `router`).
 
-A file of `paths/` puts labs in an order. The home page shows the paths, and each has its own page. Every lab belongs to one,
-the playground excepted. A step without `lab` is one to come.
+A file of `paths/` puts labs in an order. Each has its own page. Every lab belongs to one, the playground excepted. A step
+without `lab` is one to come. The `stage` of a part is its stage in [the path of OzarLand](https://ozarland.com/#path): the
+home page shows the labs stage by stage.
+
+The path crosses the five sites and mixes labs with pages to read. It is `src/web/path.json`, a copy of
+[`site/path.json`](https://github.com/OzarLand/ozarland/blob/main/site/path.json) of OzarLand/ozarland, as `src/web/bar.css` is
+of its bar. To give a new lab its place, change the original, then copy it here. Until then, the lab only knows its neighbours
+in its file of `paths/`.
 
 **A diagram** says in one look what a paragraph says slowly. It is a block of code named `diagram` in `start.en.md` or `end.en.md`, in
 YAML: rows of boxes and arrows, from top to bottom. A row can hold several boxes side by side, and a box can hold rows. Its shape is

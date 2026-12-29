@@ -65,9 +65,9 @@ async function type(command: string): Promise<void> {
 try {
   await page.goto(url);
   await shot('0-home');
-  assert.equal(await page.locator('.way').count(), 2);
+  assert.equal(await page.locator('.way').count(), 5);
   assert.equal(await overflow(), 0);
-  await page.click(`a[href="${beginners}"]`);
+  await page.click(`a[href^="${beginners}"]`);
   await page.waitForSelector('[data-lab="first-vm"]');
   await shot('0-path');
   assert.equal(await overflow(), 0);
@@ -121,7 +121,7 @@ try {
 
   // Questions: a wrong answer says why and leaves the others open.
   await page.goto(url);
-  assert.match(await page.innerText(`a[href="${beginners}"]`), /1 of \d+ done/);
+  assert.match(await page.innerText(`a[href^="${beginners}"]`), /1 of \d+ done/);
   await page.goto(url + beginners);
   assert.match(await page.innerText('[data-lab="first-vm"]'), /Done/);
   await page.click('[data-lab="look-around"]');
@@ -210,7 +210,7 @@ try {
 
   // The path about Kolla-Ansible. First lab: three empty servers, and questions.
   await page.goto(url);
-  await page.click(`a[href="${kolla}"]`);
+  await page.click(`a[href="${kolla}#deploy"]`);
   await page.waitForSelector('[data-lab="kolla-open"]');
   await shot('8-path');
   assert.equal(await overflow(), 0);

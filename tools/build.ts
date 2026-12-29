@@ -8,6 +8,7 @@ import type { Metafile } from 'esbuild';
 import { homeBody, labBody, layout, movedTo, pathBody } from '../src/web/page.ts';
 import { MOVED } from '../src/web/progress.ts';
 import { llms, robots, sitemap } from '../src/web/engines.ts';
+import { placeInPath } from '../src/web/stages.ts';
 import { ROOT, readLabs, readPaths } from './content.ts';
 import type { Lab } from './content.ts';
 import { DAILY } from '../src/engine/deployed.ts';
@@ -173,7 +174,7 @@ for (const lab of labs) {
       place: `labs/${lab.id}/`,
       title: `${lab.title} · OzarLand labs`,
       description: lab.summary,
-      body: labBody({ ...lab, ...placeOf(lab), program, drawing: empty && !lab.cloud.deploy_host?.deployed ? 'Your servers' : 'Your cloud', megabytes: megabytes(files), data }),
+      body: labBody({ ...lab, ...placeOf(lab), place: placeInPath(lab.id), program, drawing: empty && !lab.cloud.deploy_host?.deployed ? 'Your servers' : 'Your cloud', megabytes: megabytes(files), data }),
       bodyClass: 'page-lab',
       styles: [built(styles.metafile, 'xterm'), style],
       scripts: [built(app.metafile, 'lab')],

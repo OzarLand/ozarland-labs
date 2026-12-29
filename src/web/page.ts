@@ -1,4 +1,6 @@
 /** The HTML around the labs. Used by the build only. */
+import { STAGES, bar, turn } from './stages.ts';
+import type { Place } from './stages.ts';
 
 export const escape = (text: string) =>
   text.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
@@ -87,18 +89,6 @@ export const facts = (lab: LabSummary) =>
   (lab.level === 'playground' ? 'no exercise' : `${lab.level} · about ${lab.minutes} minutes`) +
   ` · OpenStack ${lab.releases.join(', ')}`;
 
-/** `root` leads to the root of the site, `home` is where the name of the site leads. */
-const top = (root: string, home: string, more: string) =>
-  `<header class="top"><div class="wrap"><a class="brand" href="${home}"><img src="${root}assets/favicon.svg" alt="" width="26" height="26">OzarLand labs</a><span class="tag">Beta</span>${more}</div></header>`;
-
-const SITES = `<nav class="sites" aria-label="The other sites of OzarLand">
-<a href="https://ozarland.com/">OzarLand</a>
-<a href="https://academy.ozarland.com/">Academy</a>
-<a href="https://academy.ozarland.com/runbooks/">Runbooks</a>
-<a href="https://book.ozarland.com/">Book</a>
-<a href="https://ai.ozarland.com/">AI</a>
-</nav>`;
-
 /** A path as its page shows it. */
 export interface PathSummary {
   id: string;
@@ -108,14 +98,14 @@ export interface PathSummary {
   summary: string;
   intro: string;
   real: string;
-  parts: { title: string; summary: string; labs: { number: number; title: string; lab?: string }[] }[];
+  parts: { title: string; stage: string; summary: string; labs: { number: number; title: string; lab?: string }[] }[];
 }
 
-const written = (path: PathSummary) => path.parts.flatMap((p) => p.labs.flatMap(({ lab }) => (lab ? [lab] : [])));
+const labsOf = (parts: PathSummary['parts']) => parts.flatMap((p) => p.labs.flatMap(({ lab }) => (lab ? [lab] : [])));
 
-/** How many labs a path has. The script of the page adds how many are done. */
-const size = (path: PathSummary) => {
-  const labs = written(path);
+/** How many labs there are. The script of the page adds how many are done. */
+const size = (parts: PathSummary['parts']) => {
+  const labs = labsOf(parts);
   return `<p class="facts" data-labs="${labs.join(' ')}">${labs.length} labs</p>`;
 };
 
@@ -127,26 +117,33 @@ const card = (lab: LabSummary, root = '', number = '') => `<li><a class="card" d
 
 /** `art` gives the address of a picture of the site. */
 export function homeBody(all: LabSummary[], paths: PathSummary[], art: (name: string) => string): string {
-  const ways = paths.map((path) => `<li><a class="way" href="paths/${path.id}/">
-<p class="for">${escape(path.for)}</p>
-<h3>${escape(path.title)}</h3>
-<p>${escape(path.summary)}</p>
-<ol>${path.parts.map((part) => `<li>${escape(part.title)}</li>`).join('')}</ol>
-${size(path)}
-</a></li>`);
+  const ways = STAGES.flatMap(({ id, name, can, number }) =>
+    paths.flatMap((path) => {
+      const parts = path.parts.filter((part) => part.stage === id);
+      if (!parts.length) return [];
+      return `<li><a class="way" href="paths/${path.id}/#${id}">
+<p class="for">Stage ${number}</p>
+<h3>${name}</h3>
+<p>${escape(can)}</p>
+<ol>${parts.map((part) => `<li>${escape(part.title)}</li>`).join('')}</ol>
+${size(parts)}
+</a></li>`;
+    }),
+  );
   const free = all.filter((lab) => lab.level === 'playground').map((lab) => card(lab));
-  return `${top('', './', SITES)}
+  return `${bar('')}
 <main class="home wrap prose">
 <div class="hero">
 <div>
 <h1>Practise OpenStack in your browser</h1>
 <p class="lead">Type real <code>openstack</code> commands on a small cloud that lives in this page. Nothing to install, no
-account, no bill.</p>
+account, no bill. The labs are in beta.</p>
 </div>
 <img src="${art('services')}" alt="The services of OpenStack, such as Nova, Neutron and Keystone, linked by lines of light above a dark data centre, with four compute servers below." width="1300" height="866">
 </div>
 <section>
-<h2>Choose your path</h2>
+<h2>The labs, stage by stage</h2>
+<p>They follow <a href="https://ozarland.com/#path">the path of OzarLand</a>. Start with the first one if you are new to OpenStack.</p>
 <ul class="ways">
 ${ways.join('\n')}
 </ul>
@@ -180,21 +177,28 @@ export function pathBody(path: PathSummary, labs: LabSummary[]): string {
     const found = labs.find((l) => l.id === lab);
     return found ? card(found, root, `${number}. `) : `<li class="soon"><h3>${number}. ${escape(title)}</h3>\n<p class="facts">Not written yet</p></li>`;
   };
-  const parts = path.parts.map(
-    (part) => `<section>
-<h2>${escape(part.title)}</h2>
+  const sections = STAGES.flatMap(({ id, name, number, url }) => {
+    const parts = path.parts.filter((part) => part.stage === id);
+    if (!parts.length) return [];
+    const inside = parts.map(
+      (part) => `<h3>${escape(part.title)}</h3>
 <p>${escape(part.summary)}</p>
-${part.labs.length ? `<ul class="cards">\n${part.labs.map(step).join('\n')}\n</ul>` : ''}
-</section>`,
-  );
-  return `${top(root, root, SITES)}
+${part.labs.length ? `<ul class="cards">\n${part.labs.map(step).join('\n')}\n</ul>` : ''}`,
+    );
+    return `<section id="${id}">
+<h2>${name}</h2>
+<p><a href="${url}">Stage ${number} of the path</a>: these labs, with the pages to read between them.</p>
+${inside.join('\n')}
+</section>`;
+  });
+  return `${bar(root, new Set(path.parts.map((part) => part.stage)).size === 1 ? path.parts[0]!.stage : undefined)}
 <main class="home wrap prose">
-<p class="crumb"><a href="${root}">All the paths</a></p>
+<p class="crumb"><a href="${root}">All the labs</a></p>
 <h1>${escape(path.title)}</h1>
-${size(path)}
+${size(path.parts)}
 <div class="intro">
 ${path.intro}</div>
-${parts.join('\n')}
+${sections.join('\n')}
 <section>
 <h2>What is real, and what is not</h2>
 <div class="truth">
@@ -205,6 +209,7 @@ ${path.real}</div>
 }
 
 const links = (root: string) => `<div class="links">
+<a href="${root || './'}">All the labs</a>
 <a href="${REPOSITORY}">Source and issues</a>
 <a href="${root}licences.txt">Licences of the software used</a>
 <span>OzarLand is a community project, not affiliated with the OpenInfra Foundation.</span>
@@ -221,6 +226,8 @@ export interface LabPage extends LabSummary {
   next: LabSummary | undefined;
   /** The path that it belongs to, and its place there. */
   path?: { id: string; title: string; number: number };
+  /** Its place in the path of OzarLand. */
+  place?: Place;
   /** What the terminal starts. */
   program: string;
   /** Title of the drawing. */
@@ -243,7 +250,9 @@ function exercise(lab: LabPage): string {
     : lab.solution.length
       ? commands(lab.solution)
       : '';
-  const next = lab.next
+  const next = lab.place
+    ? `<p class="next">Next: <a href="${escape(lab.place.after.url)}">${escape(lab.place.after.title)}</a></p>`
+    : lab.next
     ? `<p class="next">Next: <a href="../${lab.next.id}/">${escape(lab.next.title)}</a></p>`
     : lab.path
       ? `<p class="next">The next lab is not written yet. <a href="../../paths/${lab.path.id}/">Back to the path</a></p>`
@@ -274,10 +283,11 @@ export function labBody(lab: LabPage): string {
   const tabs =
     '<nav class="tabs"><button type="button" data-show="lab">Lab</button><button type="button" data-show="terminal">Terminal</button></nav>';
   const erase = (id: string, text: string) => `<button type="button" class="link" id="${id}">${text}</button>`;
-  return `${top(root, root, tabs)}
+  return `${bar(root, lab.place?.stage.id)}
+${tabs}
 <main class="lab">
 <article class="text prose">
-${lab.path ? `<p class="crumb"><a href="${root}paths/${lab.path.id}/">${escape(lab.path.title)}</a> · lab ${lab.path.number}</p>` : ''}
+${lab.place ? `<p class="crumb"><a href="${lab.place.stage.url}">Stage ${lab.place.stage.number}, ${lab.place.stage.name}</a>${lab.place.subject ? ` · ${escape(lab.place.subject)}` : ''} · step ${lab.place.step} of ${lab.place.of}${lab.path ? ` · lab ${lab.path.number}` : ''}</p>` : lab.path ? `<p class="crumb"><a href="${root}paths/${lab.path.id}/">${escape(lab.path.title)}</a> · lab ${lab.path.number}</p>` : ''}
 <h1>${escape(lab.title)}</h1>
 <p class="facts">${escape(facts(lab))}</p>
 ${lab.start}
@@ -286,6 +296,7 @@ ${lab.objectives.length ? exercise(lab) : ''}
 <span id="sure" hidden>Erase this cloud and your progress?
 ${lab.causes.length ? `${erase('sure-yes', 'Yes, with the same cause')} ${erase('sure-other', 'Yes, with another cause')}` : erase('sure-yes', 'Yes, erase')}
 ${erase('sure-no', 'No')}</span></p>
+${lab.place ? turn(lab.place) : ''}
 <footer>${links(root)}</footer>
 </article>
 <section class="bench" aria-label="Terminal and cloud">
