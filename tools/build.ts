@@ -6,6 +6,7 @@ import { gzipSync } from 'node:zlib';
 import { build } from 'esbuild';
 import type { Metafile } from 'esbuild';
 import { homeBody, labBody, layout, pathBody } from '../src/web/page.ts';
+import { llms, robots, sitemap } from '../src/web/engines.ts';
 import { ROOT, readLabs, readPaths } from './content.ts';
 import type { Lab } from './content.ts';
 import { DAILY } from '../src/engine/deployed.ts';
@@ -98,6 +99,7 @@ write(
   'index.html',
   layout({
     root: '',
+    place: '',
     title: 'OzarLand labs: OpenStack in your browser',
     description: 'Practise OpenStack with the real client on a simulated cloud, in your browser.',
     body: homeBody(labs, paths, art),
@@ -111,6 +113,7 @@ for (const way of paths) {
     `paths/${way.id}/index.html`,
     layout({
       root: '../../',
+      place: `paths/${way.id}/`,
       title: `${way.title} · OzarLand labs`,
       description: way.summary,
       body: pathBody(way, labs),
@@ -166,6 +169,7 @@ for (const lab of labs) {
     `labs/${lab.id}/index.html`,
     layout({
       root: '../../',
+      place: `labs/${lab.id}/`,
       title: `${lab.title} · OzarLand labs`,
       description: lab.summary,
       body: labBody({ ...lab, ...placeOf(lab), program, drawing: empty && !lab.cloud.deploy_host?.deployed ? 'Your servers' : 'Your cloud', megabytes: megabytes(files), data }),
@@ -220,5 +224,8 @@ function licences(): string {
   return [intro, ...parts].join('\n\n\n');
 }
 write('licences.txt', licences());
+write('robots.txt', robots());
+write('sitemap.xml', sitemap(['', ...paths.map((way) => `paths/${way.id}/`), ...labs.map((lab) => `labs/${lab.id}/`)]));
+write('llms.txt', llms(labs, paths));
 write('.nojekyll', '');
 console.log(`site/: ${labs.length} lab(s), client ${runtime}, about ${megabytes(runtimeFiles)} MB for a first visit, ${megabytes(allFiles)} MB with kolla-ansible`);

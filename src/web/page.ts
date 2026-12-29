@@ -3,11 +3,16 @@
 export const escape = (text: string) =>
   text.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
+/** Where the site is published: search engines want whole addresses. */
+export const ADDRESS = 'https://labs.ozarland.com/';
+
 const REPOSITORY = 'https://github.com/OzarLand/ozarland-labs';
 
 export interface Layout {
   /** From the page to the root of the site, such as `../../`. */
   root: string;
+  /** The page from the root of the site, such as `labs/first-vm/`; empty for the home page. */
+  place: string;
   title: string;
   description: string;
   body: string;
@@ -29,16 +34,21 @@ const POLICY = [
   "form-action 'none'",
 ].join('; ');
 
-export function layout({ root, title, description, body, bodyClass, styles, scripts }: Layout): string {
+export function layout({ root, place, title, description, body, bodyClass, styles, scripts }: Layout): string {
   return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="${POLICY}">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex">
 <title>${escape(title)}</title>
 <meta name="description" content="${escape(description)}">
+<link rel="canonical" href="${ADDRESS}${place}">
+<meta property="og:site_name" content="OzarLand labs">
+<meta property="og:type" content="website">
+<meta property="og:title" content="${escape(title)}">
+<meta property="og:description" content="${escape(description)}">
+<meta property="og:url" content="${ADDRESS}${place}">
 <link rel="icon" href="${root}assets/favicon.svg" type="image/svg+xml">
 ${styles.map((s) => `<link rel="stylesheet" href="${root}${s}">`).join('\n')}
 ${scripts.map((s) => `<script type="module" src="${root}${s}"></script>`).join('\n')}
