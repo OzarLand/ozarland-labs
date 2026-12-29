@@ -12,6 +12,7 @@ import { changeDisk, groupOf } from './lvm.ts';
 import type { LvmAction } from './lvm.ts';
 import { handle, nextEvent } from './hardware.ts';
 import type { HandsAction } from './hardware.ts';
+import { actOnNode } from './node.ts';
 import { changeQueues, controls, databaseRestarted, settleCluster } from './cluster.ts';
 import type { QueueAction } from './cluster.ts';
 import { DATABASE, databaseStarted, databaseStopped } from './database.ts';
@@ -26,6 +27,8 @@ export type HostAction =
   | QueueAction
   /** On no host in particular: the calendar goes to its next event. */
   | 'calendar-next'
+  /** The system of a server: the rest is a `NodeAction`, in JSON. */
+  | 'node'
   | 'unit-start'
   | 'unit-stop'
   | 'unit-restart'
@@ -475,6 +478,7 @@ function act(cloud: Cloud, name: string, action: HostAction, container?: string)
   const { state } = cloud;
   if (action === 'calendar-next') return nextEvent(cloud);
   const host = state.hosts.find((h) => h.name === name)!;
+  if (action === 'node') return actOnNode(cloud, host, JSON.parse(container!));
   if (/^(hands|events|key)-/.test(action)) return handle(cloud, host, action as HandsAction, container);
   if (action === 'queues-forget' || action === 'queues-grow' || action === 'queues-shrink') return changeQueues(state, action, container!);
   if (action === 'lvm-pv' || action === 'lvm-vg') return changeDisk(state.deployment!, name, action, container!, now);

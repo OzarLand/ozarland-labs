@@ -92,10 +92,20 @@ parts:
       - { number: 50, lab: servers-reinstall }
       - { number: 51, lab: servers-replace }
       - { number: 52, lab: servers-years }
+  - title: Under the cloud
+    summary: Kolla-Ansible installs OpenStack on servers that someone prepared. Prepare their system and their network yourself.
+    labs:
+      - { number: 53, lab: system-roles }
+      - { number: 54, lab: system-clock }
+      - { number: 55, lab: system-bond }
+      - { number: 56, lab: system-vlans }
+      - { number: 57, lab: system-mtu }
+      - { number: 58, lab: system-hugepages }
+      - { number: 59, lab: system-cut-off }
   - title: Three control servers
     summary: The head of the cloud on three servers. Lose one, repair two, replace one, and start again after a night without power.
     labs:
-      - { number: 53, lab: control-three }
-      - { number: 54, lab: control-maintenance }
-      - { number: 55, lab: control-replace }
-      - { number: 56, lab: control-blackout }
+      - { number: 60, lab: control-three }
+      - { number: 61, lab: control-maintenance }
+      - { number: 62, lab: control-replace }
+      - { number: 63, lab: control-blackout }

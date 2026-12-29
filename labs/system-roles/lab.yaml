@@ -1,0 +1,89 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 90
+title: Same rack, different jobs
+summary: A control host and a compute host do not need the same things. Compare them, and find the server that cannot run VMs.
+level: beginner
+minutes: 15
+releases: ["2026.1"]
+cloud: racked-servers
+changes:
+  nodes:
+    - { name: compute-2, virtualization: false }
+
+objectives:
+  - id: kvm
+    text: "The processor of a compute host must help it to run VMs. On which server is this help missing?"
+    question:
+      shown_by: "for h in control-1 compute-1 compute-2; do ssh $h \"hostname; lscpu | grep Virtualization || echo nothing\"; done"
+      shows: "compute-2\nnothing"
+      choices:
+        - { text: control-1, why: "`lscpu` shows `Virtualization: VT-x` there. And no VM will run on it." }
+        - { text: compute-1, why: "`lscpu` shows `Virtualization: VT-x` there, and `/dev/kvm` exists." }
+        - { text: compute-2, correct: true, why: "`lscpu` has no line `Virtualization`, and `/dev/kvm` does not exist. `ssh compute-2 dmesg` gives the reason: `disabled by BIOS`. The processor can do it, and the firmware says no." }
+    hints:
+      - "`lscpu` describes the processor. Look for the line `Virtualization` on each server."
+      - "`ssh compute-1 ls /dev/kvm`, then the same on `compute-2`. This file is the door to the help of the processor."
+
+  - id: firmware
+    text: "`compute-2` is ready to run VMs: `/dev/kvm` is there, and the server answers."
+    check: { resource: host, name: compute-2, where: { kvm: true, answers: true } }
+    hints:
+      - "No command of Linux can change this setting: it is in the firmware of the machine. Someone must open it while the server starts."
+      - "`remote-hands` calls the person in the server room. The server must be off first: `ssh compute-2 poweroff`."
+      - "`remote-hands virtualization compute-2`. Then give the server a minute: `sleep 60`."
+
+  - id: control
+    text: "Would you do the same for `control-1`, if its virtualization was off?"
+    question:
+      shown_by: grep -v "^#" multinode | head -14
+      shows: "[compute]\ncompute-1\ncompute-2"
+      choices:
+        - text: "Yes, the services of the cloud run in VMs"
+          why: "They run in containers. A container uses the kernel of its server, and needs no virtualization."
+        - text: "No, no VM runs there"
+          correct: true
+          why: "In the inventory, `control-1` is not in the group `compute`. It runs databases, queues and APIs, in containers. What it needs is memory, and a disk that writes fast."
+        - text: "Yes, Kolla-Ansible refuses a server without it"
+          why: "Kolla-Ansible 22.2.0 does not look at it, on any server. This is why you do."
+    hints:
+      - "`multinode` says the job of each server. Look at the group `compute`."
+
+  - id: kernel
+    text: "HAProxy, on `control-1`, must be able to listen on an address that the server does not have yet. The kernel refuses it today: `net.ipv4.ip_nonlocal_bind` is `0`. Who changes it?"
+    question:
+      shown_by: ssh control-1 sysctl net.ipv4.ip_nonlocal_bind
+      shows: "net.ipv4.ip_nonlocal_bind = 0"
+      choices:
+        - text: "You, on each server, before the deployment"
+          why: "You could, and nothing would break. But Kolla-Ansible does it: its role `loadbalancer` sets this value where HAProxy runs."
+        - text: "Kolla-Ansible, when it deploys"
+          correct: true
+          why: "Each role sets the values that its service needs, only on the servers that run it. The network, the clock, the firmware and the huge pages are yours: Kolla-Ansible uses what it finds."
+        - text: "Nobody, the kernel guesses it"
+          why: "The kernel keeps `0` until someone writes something else."
+    hints:
+      - "`ssh control-1 sysctl net.ipv4.ip_nonlocal_bind` shows the value of today. This server is new: nothing was deployed there."
+
+solution:
+  - ssh compute-2 lscpu
+  - ssh compute-2 "dmesg | grep VMX"
+  - ssh compute-2 poweroff || true
+  - remote-hands virtualization compute-2
+  - sleep 60
+  - ssh compute-2 ls /dev/kvm
+
+wrong_attempts:
+  - name: the server is only restarted
+    commands:
+      - ssh compute-2 reboot || true
+      - sleep 60
+    open: [kvm, firmware, control, kernel]
+  - name: the server stays off
+    commands:
+      - ssh compute-2 poweroff || true
+    open: [kvm, firmware, control, kernel]
+
+learn_more:
+  - { title: "Nova: the KVM hypervisor", url: "https://docs.openstack.org/nova/2026.1/admin/configuration/hypervisor-kvm.html" }

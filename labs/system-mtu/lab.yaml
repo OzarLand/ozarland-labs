@@ -1,0 +1,118 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 94
+title: Nine thousand bytes, everywhere or nowhere
+summary: Bigger packets on the cards of the servers leave room for the tunnels. One server was forgotten, and only half of the tests see it.
+level: intermediate
+minutes: 25
+releases: ["2026.1"]
+cloud: racked-servers
+changes:
+  nodes:
+    - name: compute-2
+      files:
+        /etc/netplan/60-island.yaml: |
+          # The network of compute-2
+          network:
+            version: 2
+            ethernets:
+              ens3: {}
+              ens4: {}
+              ens5: {}
+            bonds:
+              bond0:
+                interfaces: [ens3, ens5]
+                addresses: [192.0.2.12/24]
+                routes:
+                  - to: default
+                    via: 192.0.2.1
+                parameters:
+                  mode: active-backup
+                  mii-monitor-interval: 100
+            vlans:
+              bond0.20:
+                id: 20
+                link: bond0
+                mtu: 9000
+                addresses: [10.20.0.12/24]
+              bond0.30:
+                id: 30
+                link: bond0
+                mtu: 9000
+                addresses: [10.30.0.12/24]
+
+objectives:
+  - id: data
+    text: "A packet of 9000 bytes must not be cut. How many bytes of data do you ask with `ping -s`?"
+    question:
+      shown_by: ssh control-1 ping -c 1 -M do -s 8972 10.20.0.11
+      shows: "8972(9000) bytes of data"
+      choices:
+        - { text: "9000", why: "`-s` counts only the data. The packet would have 9028 bytes, and the server would refuse to send it: `message too long`." }
+        - { text: "8972", correct: true, why: "The header of IP takes 20 bytes, and the one of ICMP 8. 9000 less 28 is 8972. `ping` shows both numbers: `8972(9000) bytes of data`." }
+        - { text: "8950", why: "50 bytes is what a tunnel takes. This `ping` goes from a server to another, without a tunnel." }
+    hints:
+      - "`ping` adds its headers: 20 bytes for IP, and 8 for ICMP."
+
+  - id: silent
+    text: "From `control-1`, a big packet to `compute-2` gets no answer and no error. From `compute-2` to `control-1`, there is an error at once. Why?"
+    question:
+      shown_by: "ssh compute-2 'ping -c 1 -M do -s 8972 10.20.0.13 2>&1 || true'"
+      shows: "message too long, mtu=1500"
+      choices:
+        - text: "The cable of `compute-2` works in one direction only"
+          why: "Small packets go and come back: `ssh control-1 ping -c 2 10.20.0.12`."
+        - text: "A server knows its own limit, and not the one of the others"
+          correct: true
+          why: "`compute-2` knows that its interface takes 1500 bytes, and refuses before it sends. `control-1` believes that 9000 is fine, sends, and `compute-2` throws the packet away without a word."
+        - text: "The switch refuses big packets"
+          why: "Between `control-1` and `compute-1`, they pass, and it is the same switch."
+    hints:
+      - "Do it in both directions: `ssh control-1 ping -c 2 -M do -s 8972 10.20.0.12`, then `ssh compute-2 ping -c 2 -M do -s 8972 10.20.0.13`."
+
+  - id: jumbo
+    text: "Packets of 9000 bytes go between all the servers, in both directions, in the network of the tunnels. A restart will not change it."
+    check:
+      - { resource: host, name: compute-2, where: { jumbo: true, lasting: true, answers: true } }
+      - { resource: host, name: compute-1, where: { jumbo: true, lasting: true } }
+      - { resource: host, name: control-1, where: { jumbo: true, lasting: true } }
+    hints:
+      - "`ssh compute-2 ip link` shows the size of each interface: look at the number after `mtu`."
+      - "The file asks for 9000 on `bond0.20`, and the kernel gives 1500. What is under `bond0.20`?"
+      - "`bond0` has no `mtu:` in the file of `compute-2`. Compare with `ssh compute-1 cat /etc/netplan/60-island.yaml`. Then `netplan apply`."
+
+  - id: enough
+    text: "The network team can only give you a little more than 1500. What is the smallest size, on the servers, that lets the VMs have a full 1500 in their VXLAN tunnels?"
+    question:
+      shown_by: "ssh control-1 ping -c 1 -M do -s 1522 10.20.0.11"
+      shows: "1522(1550) bytes of data"
+      choices:
+        - { text: "1528", why: "28 bytes are the headers of a `ping`. A VXLAN tunnel takes more." }
+        - { text: "1550", correct: true, why: "The tunnel puts 50 bytes around the packet of the VM. 1500 and 50 is 1550. 9000 is a habit, not a need: with it, the VMs could go up to 8950." }
+        - { text: "9000", why: "It works, and it is not the smallest. Count what the tunnel adds." }
+    hints:
+      - "The tunnel puts another packet around the one of the VM, with 50 bytes of headers."
+
+solution:
+  - ssh control-1 ping -c 2 -M do -s 8972 10.20.0.11
+  - "ssh control-1 ping -c 2 -M do -s 8972 10.20.0.12 || true"
+  - "ssh compute-2 ping -c 2 -M do -s 8972 10.20.0.13 || true"
+  - ssh compute-2 ip link
+  - 'ssh compute-2 "sed -i ''s/^      parameters:/      mtu: 9000\n      parameters:/'' /etc/netplan/60-island.yaml"'
+  - ssh compute-2 netplan generate
+  - ssh compute-2 netplan apply
+  - ssh control-1 ping -c 2 -M do -s 8972 10.20.0.12
+
+wrong_attempts:
+  - name: the file is right, and nobody applies it
+    commands:
+      - 'ssh compute-2 "sed -i ''s/^      parameters:/      mtu: 9000\n      parameters:/'' /etc/netplan/60-island.yaml"'
+    open: [data, silent, jumbo, enough]
+  - name: everything goes back to 1500
+    commands:
+      - "for h in control-1 compute-1 compute-2; do ssh $h \"sed -i 's/mtu: 9000/mtu: 1500/' /etc/netplan/60-island.yaml; netplan apply\"; done"
+    open: [data, silent, jumbo, enough]
+
+learn_more:
+  - { title: "Neutron: MTU considerations", url: "https://docs.openstack.org/neutron/2026.1/admin/config-mtu.html" }

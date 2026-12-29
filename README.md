@@ -82,10 +82,17 @@ The labs follow two paths, and a [playground](labs/playground/) has the same clo
 | 50. [Install a server again](labs/servers-reinstall/) | A new disk under the same name, and what the cloud remembers of the old one |
 | 51. [The server that does not come back](labs/servers-replace/) | An evacuation, then another machine in the same place |
 | 52. [Five years in the racks](labs/servers-years/) | A calendar brings the events: repairs, an arrival, a departure, and the VMs never stop |
-| 53. [Three control servers](labs/control-three/) | Turn one off, and see what moves alone, what holds, and what does not |
-| 54. [One control server at a time](labs/control-maintenance/) | Repair two of them in one day, and the cloud answers all the time |
-| 55. [A control server is dead](labs/control-replace/) | Give the shop its road, then put a new machine in the group |
-| 56. [The night without power](labs/control-blackout/) | The three were turned off with care, and the cloud does not start |
+| 53. [Same rack, different jobs](labs/system-roles/) | What a control host and a compute host need, and a processor that cannot run VMs |
+| 54. [Three servers, two times](labs/system-clock/) | A clock that says it is right, and follows the wrong time server |
+| 55. [Pull the cable, and nothing stops](labs/system-bond/) | Two cables that act as one, tested with a cable in the hand |
+| 56. [Three networks on one bond](labs/system-vlans/) | VLANs for the tunnels and for the VMs that move, then a deployment that uses them |
+| 57. [Nine thousand bytes, everywhere or nowhere](labs/system-mtu/) | Jumbo frames, and the server that loses them in silence |
+| 58. [Memory set aside for the big VMs](labs/system-hugepages/) | Huge pages, the options of the kernel, and a restart to prove it |
+| 59. [The server that nobody can reach](labs/system-cut-off/) | A network change went wrong: enter by the console, and repair |
+| 60. [Three control servers](labs/control-three/) | Turn one off, and see what moves alone, what holds, and what does not |
+| 61. [One control server at a time](labs/control-maintenance/) | Repair two of them in one day, and the cloud answers all the time |
+| 62. [A control server is dead](labs/control-replace/) | Give the shop its road, then put a new machine in the group |
+| 63. [The night without power](labs/control-blackout/) | The three were turned off with care, and the cloud does not start |
 
 ## How it works
 

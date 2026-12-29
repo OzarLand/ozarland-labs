@@ -1,0 +1,294 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 96
+title: The server that nobody can reach
+summary: Someone changed the network of a server on Friday evening, and went home. Enter by the other door, find the mistake, repair it.
+level: advanced
+minutes: 30
+releases: ["2026.1"]
+cloud: racked-servers
+changes:
+  nodes:
+    - name: control-1
+      files:
+        /etc/netplan/60-island.yaml: |
+          # The network of control-1
+          network:
+            version: 2
+            ethernets:
+              ens3: {}
+              ens4: {}
+              ens5: {}
+            bonds:
+              bond0:
+                interfaces: [ens3, ens5]
+                addresses: [192.0.2.13/24]
+                routes:
+                  - to: default
+                    via: 192.0.2.1
+                parameters:
+                  mode: active-backup
+                  mii-monitor-interval: 100
+    - name: compute-2
+      files:
+        /etc/netplan/60-island.yaml: |
+          # The network of compute-2
+          network:
+            version: 2
+            ethernets:
+              ens3: {}
+              ens4: {}
+              ens5: {}
+            bonds:
+              bond0:
+                interfaces: [ens3, ens5]
+                addresses: [192.0.2.12/24]
+                routes:
+                  - to: default
+                    via: 192.0.2.1
+                parameters:
+                  mode: active-backup
+                  mii-monitor-interval: 100
+
+objectives:
+  - id: back
+    text: "`compute-1` answers at `192.0.2.11`, on `bond0`, and will still answer after a restart."
+    check: { resource: host, name: compute-1, where: { answers: true, lasting: true, holds: "bond0 192.0.2.11/24", bond: "bond0: ens3 ens5", bond_mode: active-backup, bond_watches: true } }
+    hints:
+      - "The server runs, and `ssh` cannot reach it. The BMC can: `ipmitool -I lanplus -H compute-1-bmc sol activate`."
+      - "Look before you change: `ip -br a`, `ip route`, `cat /proc/net/bonding/bond0`, `cat /etc/netplan/60-island.yaml`."
+      - "`compute-2` works, and has almost the same file. Before you open the console: `ssh compute-2 cat /etc/netplan/60-island.yaml`. Compare each line."
+      - "`netplan apply` does not change the mode, the interval nor the number of what exists. From the console: `ip link delete bond0`, then `netplan apply`. Or restart the server."
+
+  - id: proof
+    text: "Proof: the cable of `ens3` was pulled out, the server went on answering, and both cables are back."
+    check: { resource: host, name: compute-1, where: { survived: ens3, cables_ok: true, answers: true } }
+    hints:
+      - "`remote-hands unplug compute-1 ens3`, then `ssh compute-1 hostname`, then `remote-hands plug compute-1 ens3`."
+      - "If the cable of `ens3` is already dead, ask for a good one first, with `plug`."
+
+causes:
+  - id: address
+    label: The address has a wrong number
+    changes:
+      nodes:
+        - name: compute-1
+          files:
+            /etc/netplan/60-island.yaml: |
+              # The network of compute-1
+              network:
+                version: 2
+                ethernets:
+                  ens3: {}
+                  ens4: {}
+                  ens5: {}
+                bonds:
+                  bond0:
+                    interfaces: [ens3, ens5]
+                    addresses: [192.0.3.11/24]
+                    routes:
+                      - to: default
+                        via: 192.0.2.1
+                    parameters:
+                      mode: active-backup
+                      mii-monitor-interval: 100
+    explain: |
+      1. On the console, `ip -br a` showed `bond0` with `192.0.3.11/24`. The network of the servers is `192.0.2.0/24`.
+      2. All the rest was right: the cards, the bond, the cables. `ping control-1` said `Network is unreachable`: this address knows no way to `192.0.2.13`.
+      3. One character in `/etc/netplan/60-island.yaml`, then `netplan apply`.
+
+      **The lesson:** `netplan generate` checks the grammar. It does not know your addresses.
+    solution:
+      - ssh compute-2 cat /etc/netplan/60-island.yaml
+      - ipmitool -I lanplus -H compute-1-bmc sol activate
+      - ip -br a
+      - sed -i 's/192.0.3.11/192.0.2.11/' /etc/netplan/60-island.yaml
+      - netplan apply
+      - ping -c 2 control-1
+      - exit
+      - remote-hands unplug compute-1 ens3
+      - ssh compute-1 hostname
+      - remote-hands plug compute-1 ens3
+
+  - id: card
+    label: The bond holds the wrong card
+    changes:
+      nodes:
+        - name: compute-1
+          files:
+            /etc/netplan/60-island.yaml: |
+              # The network of compute-1
+              network:
+                version: 2
+                ethernets:
+                  ens3: {}
+                  ens4: {}
+                  ens5: {}
+                bonds:
+                  bond0:
+                    interfaces: [ens4]
+                    addresses: [192.0.2.11/24]
+                    routes:
+                      - to: default
+                        via: 192.0.2.1
+                    parameters:
+                      mode: active-backup
+                      mii-monitor-interval: 100
+    explain: |
+      1. `ip -br a` showed the right address on `bond0`, and everything `UP`.
+      2. `cat /proc/net/bonding/bond0` showed one card, `ens4`. This one goes to the outside of the VMs, and not to the switch of the servers.
+      3. `ens3` and `ens5` took its place in the list `interfaces`, then `netplan apply`.
+
+      **The lesson:** `UP` says that a cable is plugged in. It does not say where the cable goes. Keep a table of the cards, their cables and the ports of the switch.
+    solution:
+      - ssh compute-2 cat /etc/netplan/60-island.yaml
+      - ipmitool -I lanplus -H compute-1-bmc sol activate
+      - cat /proc/net/bonding/bond0
+      - "sed -i 's/interfaces: .*/interfaces: [ens3, ens5]/' /etc/netplan/60-island.yaml"
+      - netplan apply
+      - ping -c 2 control-1
+      - exit
+      - remote-hands unplug compute-1 ens3
+      - ssh compute-1 hostname
+      - remote-hands plug compute-1 ens3
+
+  - id: number
+    label: The address is in a VLAN that the switch does not know
+    changes:
+      nodes:
+        - name: compute-1
+          files:
+            /etc/netplan/60-island.yaml: |
+              # The network of compute-1
+              network:
+                version: 2
+                ethernets:
+                  ens3: {}
+                  ens4: {}
+                  ens5: {}
+                bonds:
+                  bond0:
+                    interfaces: [ens3, ens5]
+                    parameters:
+                      mode: active-backup
+                      mii-monitor-interval: 100
+                vlans:
+                  bond0.10:
+                    id: 10
+                    link: bond0
+                    addresses: [192.0.2.11/24]
+                    routes:
+                      - to: default
+                        via: 192.0.2.1
+    explain: |
+      1. `ip -br a` showed the right address, on `bond0.10`, and not on `bond0`.
+      2. `ip -d link show bond0.10` gave the number that its packets carry: 10. The other servers send theirs without a number, and the switch does not let 10 pass.
+      3. The address and the route went back under `bond0`, and the block `vlans:` went away.
+
+      **The lesson:** to put the main network in a VLAN is a good idea, for all the servers and the switch on the same day. For one server alone, it is a way out of the network.
+    solution:
+      - ssh compute-2 cat /etc/netplan/60-island.yaml
+      - ipmitool -I lanplus -H compute-1-bmc sol activate
+      - ip -br a
+      - |-
+          cat > /etc/netplan/60-island.yaml << 'END'
+          network:
+            version: 2
+            ethernets:
+              ens3: {}
+              ens4: {}
+              ens5: {}
+            bonds:
+              bond0:
+                interfaces: [ens3, ens5]
+                addresses: [192.0.2.11/24]
+                routes:
+                  - to: default
+                    via: 192.0.2.1
+                parameters:
+                  mode: active-backup
+                  mii-monitor-interval: 100
+          END
+      - netplan apply
+      - ping -c 2 control-1
+      - exit
+      - remote-hands unplug compute-1 ens3
+      - ssh compute-1 hostname
+      - remote-hands plug compute-1 ens3
+
+  - id: blind
+    label: A cable is dead, and the bond does not see it
+    changes:
+      nodes:
+        - name: compute-1
+          cards:
+            - { name: ens3, plug: servers, broken: true }
+            - { name: ens4, plug: outside }
+            - { name: ens5, plug: servers }
+          files:
+            /etc/netplan/60-island.yaml: |
+              # The network of compute-1
+              network:
+                version: 2
+                ethernets:
+                  ens3: {}
+                  ens4: {}
+                  ens5: {}
+                bonds:
+                  bond0:
+                    interfaces: [ens3, ens5]
+                    addresses: [192.0.2.11/24]
+                    routes:
+                      - to: default
+                        via: 192.0.2.1
+                    parameters:
+                      mode: active-backup
+    explain: |
+      1. `ip -br a` showed the right address on `bond0`, and `ens3` was `DOWN`: its cable was dead.
+      2. The bond has a second card, with a good cable, and did not use it. `cat /proc/net/bonding/bond0` said why: `MII Polling Interval (ms): 0`. It never looks at its cables.
+      3. `mii-monitor-interval: 100` went into the file. `netplan apply` alone changes nothing to a bond that exists: `ip link delete bond0` first, or a restart.
+      4. The cable of `ens3` needed the person in the server room.
+
+      **The lesson:** the change of Friday had worked, because both cables were good. A bond that nobody tested is not a bond.
+    solution:
+      - ssh compute-2 cat /etc/netplan/60-island.yaml
+      - ipmitool -I lanplus -H compute-1-bmc sol activate
+      - cat /proc/net/bonding/bond0
+      - "sed -i 's/^        mode: active-backup/        mode: active-backup\\n        mii-monitor-interval: 100/' /etc/netplan/60-island.yaml"
+      - ip link delete bond0
+      - netplan apply
+      - ping -c 2 control-1
+      - exit
+      - remote-hands plug compute-1 ens3
+      - remote-hands unplug compute-1 ens3
+      - ssh compute-1 hostname
+      - remote-hands plug compute-1 ens3
+
+wrong_attempts:
+  - name: a restart reads the same file again
+    cause: address
+    commands:
+      - ipmitool -H compute-1-bmc chassis power cycle
+      - sleep 60
+    open: [back, proof]
+  - name: the address is given in the file, and nobody applies it
+    cause: address
+    commands:
+      - ipmitool -I lanplus -H compute-1-bmc sol activate
+      - sed -i 's/192.0.3.11/192.0.2.11/' /etc/netplan/60-island.yaml
+    open: [back, proof]
+  - name: a new cable, and the bond stays blind
+    cause: blind
+    commands:
+      - remote-hands plug compute-1 ens3
+    open: [back, proof]
+  - name: the interval is in the file, and the bond keeps what it was made with
+    cause: blind
+    commands:
+      - remote-hands plug compute-1 ens3
+      - "ssh compute-1 \"sed -i 's/^        mode: active-backup/        mode: active-backup\\n        mii-monitor-interval: 100/' /etc/netplan/60-island.yaml; netplan apply\""
+    open: [back, proof]
+
+learn_more:
+  - { title: "Kolla-Ansible: the network of a cloud in production", url: "https://docs.openstack.org/kolla-ansible/2026.1/admin/production-architecture-guide.html" }

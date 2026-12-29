@@ -9,6 +9,7 @@ import { ApiError, CLOUD_URL, errorResponse } from './http.ts';
 import type { ApiRequest, ApiResponse, Service } from './http.ts';
 import { identity } from './identity.ts';
 import { settleHosts } from './hosts.ts';
+import { settleNodes } from './node.ts';
 import { settleCluster } from './cluster.ts';
 import { settleSwitches } from './switches.ts';
 import { settleDhcp } from './dhcp.ts';
@@ -61,6 +62,7 @@ export class Cloud {
   settle(): void {
     settleCluster(this);
     settleHosts(this);
+    settleNodes(this);
     settleSwitches(this);
     settleDhcp(this);
     settleServers(this);

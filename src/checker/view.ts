@@ -18,6 +18,8 @@ import { ROUTER_GATEWAY, interfacesOf } from '../engine/network.ts';
 import { clusterView } from '../engine/cluster.ts';
 import type { ClusterView } from '../engine/cluster.ts';
 import { isHealthy } from '../engine/hardware.ts';
+import { nodeView } from '../engine/node.ts';
+import type { NodeView } from '../engine/node.ts';
 import { countsRight } from '../engine/placement.ts';
 import { servesNewPorts } from '../engine/dhcp.ts';
 import { believes, networkMtu } from '../engine/mtu.ts';
@@ -70,7 +72,7 @@ export interface CloudView {
   /** What the project holds, by names in one line: the check of a lab where something must go away. */
   project: { name: string; servers: string; volumes: string; floating_ips: string; networks: string; routers: string; security_groups: string }[];
   /** Compute hosts, which only the administrator sees. `counted_right`: Placement counts there the VMs that are there. `restarted`: containers, besides the main one. */
-  host: {
+  host: ({
     name: string;
     power: 'on' | 'off';
     /** What Neutron, on this host, gives to a new network of a project. */
@@ -156,7 +158,7 @@ export interface CloudView {
     retired: boolean;
     /** The deploy host may log in: it knows the keys of its system. */
     known: boolean;
-  }[];
+  } & NodeView)[];
   /** The computer of the learner, in a lab with Kolla-Ansible. */
   deploy: DeployView[];
   /** What the control hosts hold together, when there are several. Its name is `control`. */
@@ -327,6 +329,7 @@ export function viewOf(state: CloudState, files: Files = {}, now = Date.now() + 
     control: state.cluster ? [clusterView(state, now)] : [],
     host: state.hosts.map((h) => ({
       name: h.name,
+      ...nodeView(state, h, now),
       power: h.power === 'on' ? 'on' : 'off',
       enabled: h.enabled,
       service: serviceUp(h, now) ? 'up' : 'down',
