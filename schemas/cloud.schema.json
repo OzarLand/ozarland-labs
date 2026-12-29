@@ -71,7 +71,7 @@
     },
     "new_servers": {
       "type": "array",
-      "description": "Servers that joined the island since the last deployment: nothing is on them yet. With in_service.",
+      "description": "Servers that joined the city since the last deployment: nothing is on them yet. With in_service.",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -222,7 +222,7 @@
           "type": "object",
           "additionalProperties": false,
           "required": ["address", "tags"],
-          "description": "A registry of the island, with a tag for each delivery, from the oldest to the newest.",
+          "description": "A registry of the city, with a tag for each delivery, from the oldest to the newest.",
           "properties": {
             "address": { "type": "string" },
             "tags": { "type": "array", "items": { "type": "string" }, "minItems": 1 },

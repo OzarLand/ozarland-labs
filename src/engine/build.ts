@@ -122,7 +122,7 @@ export interface CloudDescription {
   storage_hosts?: { name: string; fault?: HostFault }[];
   /** The host of the APIs and of the databases. The computer of the learner is then the deploy host, with `kolla-ansible`. */
   control_hosts?: { name: string; vcpus?: number; ram_mb?: number; disk_gb?: number; fault?: 'no-power' | 'turned-off-and-on' }[];
-  /** Servers that joined the island since the last deployment: nothing is on them yet. */
+  /** Servers that joined the city since the last deployment: nothing is on them yet. */
   new_servers?: { name: string; vcpus: number; ram_mb: number; disk_gb: number }[];
   /** The machines behind the hosts, by the name of the host: their parts, their age, what wears out. */
   hardware?: HardwareDescription[];

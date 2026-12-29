@@ -32,10 +32,10 @@ enable_cinder_backend_lvm: "yes"
 enable_cinder_backup: "no"
 ```
 
-The last one matters: the backups of the volumes are on by default, and they go to Ceph, a storage system that the island does not have.
+The last one matters: the backups of the volumes are on by default, and they go to Ceph, a storage system that the city does not have.
 
 **This change is for a quiet hour.** It also restarts the containers of Nova, Glance and HAProxy: for some seconds, nobody can create
-a VM. The VMs that run do not feel it. Say it to the island first.
+a VM. The VMs that run do not feel it. Say it to the city first.
 
 The long runs write a lot. Send them to a file, and read the end:
 

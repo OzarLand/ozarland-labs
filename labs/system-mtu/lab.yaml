@@ -12,7 +12,7 @@ changes:
   nodes:
     - name: compute-2
       files:
-        /etc/netplan/60-island.yaml: |
+        /etc/netplan/60-city.yaml: |
           # The network of compute-2
           network:
             version: 2
@@ -80,7 +80,7 @@ objectives:
     hints:
       - "`ssh compute-2 ip link` shows the size of each interface: look at the number after `mtu`."
       - "The file asks for 9000 on `bond0.20`, and the kernel gives 1500. What is under `bond0.20`?"
-      - "`bond0` has no `mtu:` in the file of `compute-2`. Compare with `ssh compute-1 cat /etc/netplan/60-island.yaml`. Then `netplan apply`."
+      - "`bond0` has no `mtu:` in the file of `compute-2`. Compare with `ssh compute-1 cat /etc/netplan/60-city.yaml`. Then `netplan apply`."
 
   - id: enough
     text: "The network team can only give you a little more than 1500. What is the smallest size, on the servers, that lets the VMs have a full 1500 in their VXLAN tunnels?"
@@ -99,7 +99,7 @@ solution:
   - "ssh control-1 ping -c 2 -M do -s 8972 10.20.0.12 || true"
   - "ssh compute-2 ping -c 2 -M do -s 8972 10.20.0.13 || true"
   - ssh compute-2 ip link
-  - 'ssh compute-2 "sed -i ''s/^      parameters:/      mtu: 9000\n      parameters:/'' /etc/netplan/60-island.yaml"'
+  - 'ssh compute-2 "sed -i ''s/^      parameters:/      mtu: 9000\n      parameters:/'' /etc/netplan/60-city.yaml"'
   - ssh compute-2 netplan generate
   - ssh compute-2 netplan apply
   - ssh control-1 ping -c 2 -M do -s 8972 10.20.0.12
@@ -107,11 +107,11 @@ solution:
 wrong_attempts:
   - name: the file is right, and nobody applies it
     commands:
-      - 'ssh compute-2 "sed -i ''s/^      parameters:/      mtu: 9000\n      parameters:/'' /etc/netplan/60-island.yaml"'
+      - 'ssh compute-2 "sed -i ''s/^      parameters:/      mtu: 9000\n      parameters:/'' /etc/netplan/60-city.yaml"'
     open: [data, silent, jumbo, enough]
   - name: everything goes back to 1500
     commands:
-      - "for h in control-1 compute-1 compute-2; do ssh $h \"sed -i 's/mtu: 9000/mtu: 1500/' /etc/netplan/60-island.yaml; netplan apply\"; done"
+      - "for h in control-1 compute-1 compute-2; do ssh $h \"sed -i 's/mtu: 9000/mtu: 1500/' /etc/netplan/60-city.yaml; netplan apply\"; done"
     open: [data, silent, jumbo, enough]
 
 learn_more:

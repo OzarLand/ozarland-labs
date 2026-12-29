@@ -7,7 +7,7 @@ summary: The VMs are running, and nothing answers. Nova sees no problem. Find wh
 level: advanced
 minutes: 25
 releases: ["2026.1"]
-cloud: island-ceph
+cloud: city-ceph
 changes:
   ceph:
     used_gb: { images: 30, volumes: 260, vms: 90 }
@@ -39,7 +39,7 @@ objectives:
     check: { resource: ceph, name: ceph, where: { health: HEALTH_OK } }
     hints:
       - "`ssh ceph-1 ceph health detail` says why nobody can write. `ssh ceph-1 ceph df` says which pool grew."
-      - "Which objects are in this pool? `ssh ceph-1 rados -p backups ls`. The island keeps the backups of the last two months, and forgot to remove the older ones."
+      - "Which objects are in this pool? `ssh ceph-1 rados -p backups ls`. The city keeps the backups of the last two months, and forgot to remove the older ones."
       - "Ceph holds all the changes when it is full, and a removal is a change. `ssh ceph-1 rados -p backups rm dump-2026-09 --force-full` passes."
 
   - id: kept

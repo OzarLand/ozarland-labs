@@ -1,5 +1,5 @@
 **Heat** builds groups of VMs from a file. Kolla-Ansible installs it by default, so it has been running since the first day. Nobody on the
-island uses it. Jo says:
+city uses it. Jo says:
 
 > A service that nobody uses is a service that nobody watches. Please take it away.
 

@@ -7,7 +7,7 @@ summary: OpenStack does not make its own place in Ceph. Give it three pools, and
 level: intermediate
 minutes: 20
 releases: ["2026.1"]
-cloud: island
+cloud: city
 changes:
   ceph: {}
 
@@ -38,7 +38,7 @@ objectives:
     text: "A thief finds the key of `client.glance` on a server. What can this thief open?"
     question:
       choices:
-        - text: "All the disks of the island: a key is a key"
+        - text: "All the disks of the city: a key is a key"
           why: "It would be so with osd 'allow *', which many old guides show. Your user has a profile on one pool, and Ceph refuses the others."
         - text: "The images, and nothing else"
           correct: true

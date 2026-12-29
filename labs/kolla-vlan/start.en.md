@@ -1,5 +1,5 @@
-The town hall wants VMs that people reach on **its own network**, and not on the outside of everyone. Kest looks after the switch of the
-island:
+The town hall wants VMs that people reach on **its own network**, and not on the outside of everyone. Karim looks after the switch of the
+city:
 
 > No new cable needed. The network of the town hall now arrives on the cable that you already have, as **VLAN 120**. I wrote the rest in
 > `town.txt`.
@@ -13,7 +13,7 @@ rows:
     - { box: The town hall, note: "`172.16.120.0/24`", kind: group }
   - - { arrow: no number, way: both }
     - { arrow: number 120, way: both }
-  - { box: The switch of the island, kind: network }
+  - { box: The switch of the city, kind: network }
   - { arrow: one cable, way: both }
   - box: "`control-1`"
     kind: server

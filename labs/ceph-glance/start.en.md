@@ -1,4 +1,4 @@
-An image is the model of a disk. On the island, Glance keeps the images as files, on `control-1` only. If the disk of `control-1` dies,
+An image is the model of a disk. In the city, Glance keeps the images as files, on `control-1` only. If the disk of `control-1` dies,
 nobody can create a VM any more.
 
 Ceph is ready: the pools and the users are there. You start with **Glance**, because it is the easiest: no VM depends on it to run.

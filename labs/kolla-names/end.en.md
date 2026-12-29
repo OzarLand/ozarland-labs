@@ -1,7 +1,7 @@
 **The VMs of the market find the names**, and you touched neither the VMs nor their network.
 
 ```diagram
-alt: "The till asks the DHCP service of its network, on control-1. This service used to ask 1.1.1.1, which the island cannot reach. Now it asks 192.0.2.53, which answers."
+alt: "The till asks the DHCP service of its network, on control-1. This service used to ask 1.1.1.1, which the city cannot reach. Now it asks 192.0.2.53, which answers."
 rows:
   - { box: "`till`", note: on `market-net`, kind: vm }
   - { arrow: "who is `mirror.example.com`?" }
@@ -9,7 +9,7 @@ rows:
   - - { arrow: "before", way: cut }
     - { arrow: "now" }
   - - { box: "`1.1.1.1` and two others", note: out of reach, kind: fault }
-    - { box: "`192.0.2.53`", note: the DNS server of the island, kind: service }
+    - { box: "`192.0.2.53`", note: the DNS server of the city, kind: service }
 ```
 
 **The subnet speaks first.** With `--dns-nameserver` on the subnet, the VM asks this server directly. Without it, the VM asks the DHCP

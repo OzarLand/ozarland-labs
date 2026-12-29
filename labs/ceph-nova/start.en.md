@@ -1,6 +1,6 @@
-The images and the volumes of the island are in Ceph. One thing is left.
+The images and the volumes of the city are in Ceph. One thing is left.
 
-A VM has a first disk, with its system inside: the *root disk*. On the island, it is a file in the compute server where the VM runs.
+A VM has a first disk, with its system inside: the *root disk*. In the city, it is a file in the compute server where the VM runs.
 
 If this server dies, the file is out of reach. You can build the VM again elsewhere, but from its image: an empty shop, on its first day.
 

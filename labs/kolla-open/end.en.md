@@ -1,4 +1,4 @@
-**The island has its cloud, and you built it.** You started with three empty servers. Now a VM answers from outside, on a cloud
+**The city has its cloud, and you built it.** You started with three empty servers. Now a VM answers from outside, on a cloud
 whose every step you know.
 
 | What you used | What it is for |

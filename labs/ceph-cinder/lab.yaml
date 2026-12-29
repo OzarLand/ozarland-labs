@@ -7,7 +7,7 @@ summary: Add Cinder to the cloud, with its volumes in Ceph. No compute server ha
 level: advanced
 minutes: 35
 releases: ["2026.1"]
-cloud: island
+cloud: city
 changes:
   ceph: { prepared: true }
 

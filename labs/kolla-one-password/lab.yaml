@@ -7,7 +7,7 @@ summary: The password that Glance uses for its database was shown to a whole roo
 level: intermediate
 minutes: 20
 releases: ["2026.1"]
-cloud: island
+cloud: city
 
 objectives:
   - id: genpwd

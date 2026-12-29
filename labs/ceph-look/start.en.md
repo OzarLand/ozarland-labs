@@ -1,6 +1,6 @@
-On the island, the disk of a VM is a file in one server. The day this server dies, the file dies with it.
+In the city, the disk of a VM is a file in one server. The day this server dies, the file dies with it.
 
-So the island bought three more servers, full of disks, and Jo installed **Ceph** on them. Ceph makes one big store out of many disks.
+So the city bought three more servers, full of disks, and Jo installed **Ceph** on them. Ceph makes one big store out of many disks.
 It has one strong habit: **it writes everything three times, on three servers.**
 
 ```diagram

@@ -19,8 +19,8 @@ rows:
 On Ubuntu, the network of a server is described in `/etc/netplan/`. Compare the two compute hosts:
 
 ```
-ssh compute-1 cat /etc/netplan/60-island.yaml
-ssh compute-2 cat /etc/netplan/60-island.yaml
+ssh compute-1 cat /etc/netplan/60-city.yaml
+ssh compute-2 cat /etc/netplan/60-city.yaml
 ```
 
 **You are going to change the road on which you stand.** One mistake, and `ssh` no longer answers. So take the other door first: the

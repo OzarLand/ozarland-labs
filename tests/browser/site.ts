@@ -329,12 +329,12 @@ try {
   assert.equal(await overflow(), 0);
 
   // Several faults at once.
-  await openLab('island-down');
-  await shot('11-island-down-text');
+  await openLab('after-the-storm');
+  await shot('11-after-the-storm-text');
   for (const command of await page.locator('#solution .command code').allTextContents()) await type(command);
   await page.waitForFunction(() => document.querySelectorAll('#objectives li:not(.met)').length === 0, null, { timeout: 60_000 });
   await page.waitForTimeout(1500);
-  await shot('11-island-down');
+  await shot('11-after-the-storm');
   assert.equal(await overflow(), 0);
 
   // Two accounts in the playground.

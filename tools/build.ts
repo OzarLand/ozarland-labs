@@ -5,7 +5,8 @@ import path from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { build } from 'esbuild';
 import type { Metafile } from 'esbuild';
-import { homeBody, labBody, layout, pathBody } from '../src/web/page.ts';
+import { homeBody, labBody, layout, movedTo, pathBody } from '../src/web/page.ts';
+import { MOVED } from '../src/web/progress.ts';
 import { llms, robots, sitemap } from '../src/web/engines.ts';
 import { ROOT, readLabs, readPaths } from './content.ts';
 import type { Lab } from './content.ts';
@@ -73,7 +74,7 @@ const styles = await build({
   ...common,
   entryPoints: { 'assets/style': from('src/web/style.css'), 'assets/xterm': from('node_modules/@xterm/xterm/css/xterm.css') },
   entryNames: '[dir]/[name]-[hash]',
-  loader: { '.webp': 'file' },
+  loader: { '.woff2': 'file' },
   assetNames: 'assets/[name]-[hash]',
 });
 await build({
@@ -103,7 +104,7 @@ write(
     title: 'OzarLand labs: OpenStack in your browser',
     description: 'Practise OpenStack with the real client on a simulated cloud, in your browser.',
     body: homeBody(labs, paths, art),
-    bodyClass: 'page-home',
+    bodyClass: 'page-home page-front',
     styles: [style],
     scripts: [built(app.metafile, 'home')],
   }),
@@ -180,6 +181,8 @@ for (const lab of labs) {
   );
 }
 
+for (const [old, now] of Object.entries(MOVED)) write(`labs/${old}/index.html`, movedTo(now));
+
 /** The licence of every npm package that ends up in the site. The Python ones are inside `client.zip` and `kolla.zip`. */
 function licences(): string {
   const inputs = [...Object.keys(app.metafile.inputs), ...Object.keys(styles.metafile.inputs)];
@@ -220,6 +223,10 @@ function licences(): string {
     'https://github.com/openstack/ansible-collection-kolla, whose licence is the same.',
     '',
     ...pinned('client/kolla-requirements.txt'),
+    '',
+    'The fonts of the pages:',
+    '',
+    readFileSync(from('src/web/fonts/LICENSE.txt'), 'utf8').trim(),
   ].join('\n');
   return [intro, ...parts].join('\n\n\n');
 }

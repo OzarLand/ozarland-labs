@@ -3,7 +3,7 @@ import type { Answers } from '../checker/check.ts';
 import type { CloudState } from '../engine/types.ts';
 
 /** Raise it when the shape of the state or of the progress changes: what was saved before is then dropped. */
-const FORMAT = 18;
+const FORMAT = 19;
 
 export interface Progress {
   state: CloudState;
@@ -21,6 +21,8 @@ export interface Progress {
 
 const PREFIX = 'ozarland-labs:';
 const DONE = `${PREFIX}done`;
+/** Labs that changed their name, from the old one to the new one. The build leaves a page at the old address. */
+export const MOVED: Record<string, string> = { 'island-down': 'after-the-storm' };
 
 /** Private browsing or a full store: the lab still works, it only forgets. */
 function quietly<T>(action: () => T): T | null {
@@ -48,7 +50,7 @@ export function clearProgress(lab: string): void {
 }
 
 /** The labs finished at least once. Starting one over does not take it out. */
-export const doneLabs = (): string[] => read(DONE) ?? [];
+export const doneLabs = (): string[] => (read(DONE) ?? []).map((lab: string) => MOVED[lab] ?? lab);
 
 export function markDone(lab: string): void {
   write(DONE, [...new Set([...doneLabs(), lab])]);

@@ -11,7 +11,7 @@ import { readNetplan } from '../../src/engine/netplan.ts';
 import { Shell } from '../../src/shell/shell.ts';
 
 const NOW = Date.now();
-const FILE = '/etc/netplan/60-island.yaml';
+const FILE = '/etc/netplan/60-city.yaml';
 const racked = parse(readFileSync(new URL('../../clouds/racked-servers.yaml', import.meta.url), 'utf8')) as CloudDescription;
 const names = ['compute-1', 'compute-2', 'control-1'];
 let cloud: Cloud;

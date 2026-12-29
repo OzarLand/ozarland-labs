@@ -1,4 +1,4 @@
-**The village is open again.** Four things were broken:
+**The city is online again.** Four things were broken:
 
 | What | How you see it | The repair |
 | --- | --- | --- |

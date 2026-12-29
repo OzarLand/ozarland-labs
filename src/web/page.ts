@@ -30,6 +30,7 @@ const POLICY = [
   "connect-src 'self'",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self'",
+  "font-src 'self'",
   "base-uri 'none'",
   "form-action 'none'",
 ].join('; ');
@@ -44,6 +45,7 @@ export function layout({ root, place, title, description, body, bodyClass, style
 <title>${escape(title)}</title>
 <meta name="description" content="${escape(description)}">
 <link rel="canonical" href="${ADDRESS}${place}">
+<meta name="theme-color" content="#04101e">
 <meta property="og:site_name" content="OzarLand labs">
 <meta property="og:type" content="website">
 <meta property="og:title" content="${escape(title)}">
@@ -59,6 +61,18 @@ ${body}
 </html>
 `;
 }
+
+/** What stays at the old address of a lab. */
+export const movedTo = (lab: string) => `<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>This lab has moved · OzarLand labs</title>
+<meta name="robots" content="noindex">
+<link rel="canonical" href="${ADDRESS}labs/${lab}/">
+<meta http-equiv="refresh" content="0; url=../${lab}/">
+<p><a href="../${lab}/">This lab has moved.</a></p>
+</html>
+`;
 
 export interface LabSummary {
   id: string;
@@ -113,7 +127,7 @@ const card = (lab: LabSummary, root = '', number = '') => `<li><a class="card" d
 
 /** `art` gives the address of a picture of the site. */
 export function homeBody(all: LabSummary[], paths: PathSummary[], art: (name: string) => string): string {
-  const ways = paths.map((path) => `<li class="way-${path.order}"><a class="way" href="paths/${path.id}/">
+  const ways = paths.map((path) => `<li><a class="way" href="paths/${path.id}/">
 <p class="for">${escape(path.for)}</p>
 <h3>${escape(path.title)}</h3>
 <p>${escape(path.summary)}</p>
@@ -124,13 +138,12 @@ ${size(path)}
   return `${top('', './', SITES)}
 <main class="home wrap prose">
 <div class="hero">
-<div class="plate">
-<h1>OpenStack labs</h1>
-<p class="tagline">The island's workshop, in your browser.</p>
+<div>
+<h1>Practise OpenStack in your browser</h1>
 <p class="lead">Type real <code>openstack</code> commands on a small cloud that lives in this page. Nothing to install, no
 account, no bill.</p>
 </div>
-<img src="${art('workshop')}" alt="The workshop of the island, open on the sea: LUMO holds a sheet of paper while three people work around." width="1100" height="733">
+<img src="${art('services')}" alt="The services of OpenStack, such as Nova, Neutron and Keystone, linked by lines of light above a dark data centre, with four compute servers below." width="1300" height="866">
 </div>
 <section>
 <h2>Choose your path</h2>
@@ -138,7 +151,7 @@ account, no bill.</p>
 ${ways.join('\n')}
 </ul>
 </section>
-<section class="level-playground">
+<section>
 <h2>Or do as you like</h2>
 <ul class="cards">
 ${free.join('\n')}
@@ -157,7 +170,6 @@ there is no system inside to log in to.</li>
 <p>Your progress stays in this browser. The page sends nothing about you to anyone.</p>
 </section>
 </main>
-<div class="colophon"><img src="${art('colophon')}" alt="" loading="lazy"></div>
 <footer class="home-footer"><div class="wrap">${links('')}</div></footer>`;
 }
 
@@ -169,7 +181,7 @@ export function pathBody(path: PathSummary, labs: LabSummary[]): string {
     return found ? card(found, root, `${number}. `) : `<li class="soon"><h3>${number}. ${escape(title)}</h3>\n<p class="facts">Not written yet</p></li>`;
   };
   const parts = path.parts.map(
-    (part) => `<section class="way-${path.order}">
+    (part) => `<section>
 <h2>${escape(part.title)}</h2>
 <p>${escape(part.summary)}</p>
 ${part.labs.length ? `<ul class="cards">\n${part.labs.map(step).join('\n')}\n</ul>` : ''}

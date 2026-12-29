@@ -1,4 +1,4 @@
-The harbour has its own network, with its own switch. This morning, Kest pulled a **second cable** to `control-1`. It is in the card `ens5`,
+The harbour has its own network, with its own switch. This morning, Karim pulled a **second cable** to `control-1`. It is in the card `ens5`,
 and nothing uses it yet. The rest is in `harbour.txt`.
 
 The first VM of the harbour is ready: `crane`. The people of the harbour must reach it at one of **their** addresses.

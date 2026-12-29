@@ -65,7 +65,7 @@ the real `kolla-ansible`. The build deploys Nova once on the hosts of the lab, a
 `kolla_ansible: venv` lets the learner install it, `active` finds it installed; `inventory` and `configuration` are absent,
 the examples, or ready. `clouds/three-servers.yaml` is the start of the path about Kolla-Ansible.
 
-`clouds/island.yaml` is the same cloud in use, with VMs: `in_service` runs `deploy` and `post-deploy`, and all the labs on
+`clouds/city.yaml` is the same cloud in use, with VMs: `in_service` runs `deploy` and `post-deploy`, and all the labs on
 this cloud share the result. A lab then adds what happened since: `files` that wait on the deploy host, a file `edited` on a
 server, `new_builds` in the registry, `new_disks` in a server, a `certificate` that ends soon, a `past` (files and commands of
 colleagues, which the real `kolla-ansible` plays when the site is built), `containers` that someone stopped, the `fault` of a host. `new_servers` are bare servers that wait beside the cloud, and that
@@ -83,16 +83,16 @@ the servers lets pass (`src/engine/mtu.ts`).
 `ceph` puts a Ceph cluster beside the cloud, on three servers of its own or more (`src/engine/ceph.ts`): with `prepared`, the pools and the users
 of OpenStack are there, and `faults` says what went wrong before the learner came. `array` puts a storage array there (`src/engine/array.ts`).
 The array and its program `array` are invented, because each maker has its own. Glance, Cinder and Nova use them only as far as the files that
-Kolla-Ansible wrote say so (`src/engine/backends.ts`). `clouds/island-ceph.yaml` is the island with its storage in Ceph, and
-`clouds/island-storage.yaml` adds the array.
+Kolla-Ansible wrote say so (`src/engine/backends.ts`). `clouds/city-ceph.yaml` is the city with its storage in Ceph, and
+`clouds/city-storage.yaml` adds the array.
 
 `nodes` gives the system and the network under the servers (`src/engine/node.ts`, `clouds/racked-servers.yaml`): `cards` with the switch
-at the end of their cable (`plug: servers` or `outside`, `broken` for a dead cable), `files` such as `/etc/netplan/60-island.yaml`,
+at the end of their cable (`plug: servers` or `outside`, `broken` for a dead cable), `files` such as `/etc/netplan/60-city.yaml`,
 `/etc/default/grub` or `/etc/sysctl.conf`, a `drift` of the clock, `virtualization: false` for a firmware that hides it. The files make the network, as `netplan`
 does (`src/engine/netplan.ts`): what it cannot simulate is refused. The learner enters by `ssh`, or by the console when the network is gone
 (`ipmitool -I lanplus -H compute-1-bmc sol activate`), and pulls cables with `remote-hands unplug`. Kolla-Ansible then finds the interfaces that the learner made.
 
-`clouds/three-controllers.yaml` is the island with three hosts in `control_hosts` (`src/engine/cluster.ts`): one has the shared address, the
+`clouds/three-controllers.yaml` is the city with three hosts in `control_hosts` (`src/engine/cluster.ts`): one has the shared address, the
 database and the queues need a majority, and a router stays where it is. The `fault` of one of them is `no-power` (it is dead) or
 `turned-off-and-on`. An objective looks at the resource `control`: who has the `address`, how many servers answer in the `database` and for the
 `queues`, and what was `lost` at least once (`api`, `messages`, `router`).

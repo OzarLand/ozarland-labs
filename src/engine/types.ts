@@ -566,7 +566,7 @@ export interface Deployment {
   in_service: boolean;
   /** The images that have a new build in the registry, by the last part of their name. */
   new_builds: string[];
-  /** The registry of the island: where its images are, their tags from the oldest to the newest, and the images that do not work. */
+  /** The registry of the city: where its images are, their tags from the oldest to the newest, and the images that do not work. */
   registry?: { address: string; tags: string[]; broken?: string[] };
   /** The two network interfaces of each host: the first has its address, the second has none. */
   interfaces: [string, string];

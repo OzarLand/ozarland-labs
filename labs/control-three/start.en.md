@@ -1,4 +1,4 @@
-Until now, the island had one control server. The day it stops, nobody can ask anything to the cloud. So Jo has added two others, and a run of
+Until now, the city had one control server. The day it stops, nobody can ask anything to the cloud. So Jo has added two others, and a run of
 Kolla-Ansible made **three servers that do the same work**.
 
 ```

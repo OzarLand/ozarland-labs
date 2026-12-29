@@ -2,7 +2,7 @@ It is 3 in the morning. `compute-2` lost its power supply, and `db` was running 
 
 A month ago, the disk of `db` was a file inside `compute-2`. You would have built the VM again from its image, without its data.
 
-Today, all the storage of the island is in Ceph.
+Today, all the storage of the city is in Ceph.
 
 ```diagram
 alt: "compute-2 is dead. The root disk of db and its volume orders are in Ceph, which works. compute-1 works too, and can open them."

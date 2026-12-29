@@ -5,9 +5,9 @@
 import { textOf } from './deployed.ts';
 import type { Certificate, CloudState, Deployment } from './types.ts';
 
-export const CURRENT = 'island-1';
-export const RENEWED = 'island-2';
-const AUTHORITY = 'island-authority';
+export const CURRENT = 'city-1';
+export const RENEWED = 'city-2';
+const AUTHORITY = 'city-authority';
 const DAY = 86_400_000;
 
 const block = (kind: string, name: string) => {
@@ -21,7 +21,7 @@ const key = (name: string) => block('PRIVATE KEY', name);
 export const deployedCertificates = () => ({
   'haproxy.pem': certificate(CURRENT) + key(CURRENT),
   'haproxy-internal.pem': certificate(CURRENT) + key(CURRENT),
-  'ca/island.crt': certificate(AUTHORITY),
+  'ca/city.crt': certificate(AUTHORITY),
 });
 /** What the authority sends. */
 export const renewedCertificate = () => ({ 'cloud.crt': certificate(RENEWED), 'cloud.key': key(RENEWED) });
@@ -29,7 +29,7 @@ export const renewedCertificate = () => ({ 'cloud.crt': certificate(RENEWED), 'c
 /** `left`: in how many days the one in use ends. */
 export function certificatesOf(now: number, left: number): Record<string, Certificate> {
   const from = (days: number) => Math.floor(now / 1000) * 1000 + days * DAY;
-  const issuer = 'CN = The authority of the island';
+  const issuer = 'CN = The authority of the city';
   return {
     [CURRENT]: { subject: 'CN = 192.0.2.5', issuer, from: from(left - 365), to: from(left) },
     [RENEWED]: { subject: 'CN = 192.0.2.5', issuer, from: from(-1), to: from(364) },

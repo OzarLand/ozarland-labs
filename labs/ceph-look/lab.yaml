@@ -3,17 +3,17 @@ format: 1
 version: 1
 order: 67
 title: Three copies of everything
-summary: The island bought three servers full of disks. Look at how Ceph keeps data, then silence a disk and read your letter anyway.
+summary: The city bought three servers full of disks. Look at how Ceph keeps data, then silence a disk and read your letter anyway.
 level: intermediate
 minutes: 20
 releases: ["2026.1"]
-cloud: island
+cloud: city
 changes:
   ceph: {}
 
 objectives:
   - id: space
-    text: "The cluster has nine disks of 500 GB. How much can the VMs of the island really store?"
+    text: "The cluster has nine disks of 500 GB. How much can the VMs of the city really store?"
     question:
       choices:
         - text: "About 4.4 TiB: nine disks of 500 GB"

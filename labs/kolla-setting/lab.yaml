@@ -9,7 +9,7 @@ minutes: 25
 releases: ["2026.1"]
 cloud: small-cloud
 changes:
-  title: The cloud of the island, and its deploy host
+  title: The cloud of the city, and its deploy host
   admin: true
   control_hosts:
     - { name: control-1 }

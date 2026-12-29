@@ -7,7 +7,7 @@ summary: A closed box full of fast disks arrives. Give Cinder its address, its t
 level: advanced
 minutes: 35
 releases: ["2026.1"]
-cloud: island
+cloud: city
 changes:
   array: {}
 

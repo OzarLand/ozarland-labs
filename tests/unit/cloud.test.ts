@@ -46,7 +46,7 @@ beforeEach(() => {
   // A clock that only moves when the test says so.
   const now = Date.parse('2026-06-01T10:00:00Z');
   cloud = new Cloud(buildCloud({ ...description, admin: true }, now), () => now);
-  signIn('learner', 'island');
+  signIn('learner', 'city');
 });
 
 describe('sign in', () => {
@@ -302,7 +302,7 @@ describe('the administrator', () => {
       const body = { status: 'disabled', disabled_reason: 'test' };
       expect(call('PUT', `/compute/v2.1/os-services/${id}`, body).body.service.disabled_reason).toBe('test');
     }
-    signIn('learner', 'island');
+    signIn('learner', 'city');
     const { id } = create().body.server;
     cloud.advance(10);
     expect(show(id).fault.message).toBe('No valid host was found. ');

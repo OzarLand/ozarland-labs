@@ -7,7 +7,7 @@ summary: Four looks at the cloud, each morning, in the same order. Today one con
 level: intermediate
 minutes: 20
 releases: ["2026.1"]
-cloud: island
+cloud: city
 
 objectives:
   - id: healthy

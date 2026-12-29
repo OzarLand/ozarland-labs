@@ -7,7 +7,7 @@ ipmitool -H compute-2-bmc sel list
 `Predictive Failure`: the disk of the system says that it will soon stop. You change it, and **everything on it goes away**: Ubuntu,
 Docker, the containers, the files of Kolla-Ansible. The machine is the same. The system is new, and it keeps its name and its address.
 
-What does the rest of the island know of all this? **Nothing.** Four memories of `compute-2` are elsewhere:
+What does the rest of the city know of all this? **Nothing.** Four memories of `compute-2` are elsewhere:
 
 ```diagram
 alt: "The disk of compute-2 is new and empty. Four memories of it are elsewhere: its line in Nova and Neutron, its line in the inventory, and its old SSH key on your computer."

@@ -208,7 +208,7 @@ describe('a cloud that the learner deployed', () => {
 });
 
 describe('a cloud in service', () => {
-  const island = parse(readFileSync(new URL('../../clouds/island.yaml', import.meta.url), 'utf8')) as CloudDescription;
+  const city = parse(readFileSync(new URL('../../clouds/city.yaml', import.meta.url), 'utf8')) as CloudDescription;
   const NOVA_CONF = (address: string) => `[DEFAULT]\ntransport_url = rabbit://openstack:lab@${address}:5672//\n`;
   const start = () => {
     const d = newDeployment(['control-1', 'compute-1', 'compute-2']);
@@ -227,7 +227,7 @@ describe('a cloud in service', () => {
   };
   const make = (changes: Record<string, unknown>) => {
     let now = NOW;
-    cloud = new Cloud(buildCloud(changeCloud(island, changes), NOW, start()), () => now);
+    cloud = new Cloud(buildCloud(changeCloud(city, changes), NOW, start()), () => now);
     return { later: (seconds: number) => (now += seconds * 1000) };
   };
   const host = (name: string) => cloud.state.hosts.find((h) => h.name === name)!;
@@ -462,8 +462,8 @@ describe('a cloud in HTTPS', () => {
   };
 
   it('serves the certificate that HAProxy has loaded', () => {
-    expect(served({ deployment: loaded(current) })).toBe('island-1');
-    expect(served({ deployment: loaded(crt + key) })).toBe('island-2');
+    expect(served({ deployment: loaded(current) })).toBe('city-1');
+    expect(served({ deployment: loaded(crt + key) })).toBe('city-2');
   });
 
   it('needs the right key beside it', () => {

@@ -1,4 +1,4 @@
-**The part was changed in the day, and the island saw nothing.** The same six steps work for every part that needs the server to be off:
+**The part was changed in the day, and the city saw nothing.** The same six steps work for every part that needs the server to be off:
 memory, a processor, a card, a power supply that cannot be changed while it runs.
 
 | If you forget | What happens |

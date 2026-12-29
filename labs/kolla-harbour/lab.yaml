@@ -7,7 +7,7 @@ summary: A colleague plugged the second cable and made its network. All looks ri
 level: advanced
 minutes: 35
 releases: ["2026.1"]
-cloud: island
+cloud: city
 changes:
   cables:
     - { name: harbour, card: ens5, cidr: 172.16.50.0/24, gateway: 172.16.50.1 }

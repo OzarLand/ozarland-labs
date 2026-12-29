@@ -16,7 +16,7 @@ changes:
         - { name: ens4, plug: outside }
         - { name: ens5, plug: servers, broken: true }
       files:
-        /etc/netplan/60-island.yaml: |
+        /etc/netplan/60-city.yaml: |
           # The network of control-1
           network:
             version: 2
@@ -36,7 +36,7 @@ changes:
                   mii-monitor-interval: 100
     - name: compute-1
       files:
-        /etc/netplan/60-island.yaml: |
+        /etc/netplan/60-city.yaml: |
           # The network of compute-1
           network:
             version: 2
@@ -49,7 +49,7 @@ changes:
               ens4: {}
     - name: compute-2
       files:
-        /etc/netplan/60-island.yaml: |
+        /etc/netplan/60-city.yaml: |
           # The network of compute-2
           network:
             version: 2
@@ -75,8 +75,8 @@ objectives:
       - { resource: host, name: compute-1, where: { bond: "bond0: ens3 ens5", bond_mode: active-backup, bond_watches: true, answers: true, lasting: true } }
       - { resource: host, name: compute-1, where: { holds: "bond0 192.0.2.11/24" } }
     hints:
-      - "`compute-2` already has the right network: `ssh compute-2 cat /etc/netplan/60-island.yaml`. Read what differs, besides the address."
-      - "Open the console first: `ipmitool -I lanplus -H compute-1-bmc sol activate`. Then `nano /etc/netplan/60-island.yaml`, `netplan generate` to check the file, and `netplan apply`."
+      - "`compute-2` already has the right network: `ssh compute-2 cat /etc/netplan/60-city.yaml`. Read what differs, besides the address."
+      - "Open the console first: `ipmitool -I lanplus -H compute-1-bmc sol activate`. Then `nano /etc/netplan/60-city.yaml`, `netplan generate` to check the file, and `netplan apply`."
       - "The address and the route leave `ens3` and go under `bond0`. `ens5` must be in the list `ethernets` too, with `{}`."
       - "If `/proc/net/bonding/bond0` does not show what your file says, the bond keeps what it was made with. From the console: `ip link delete bond0`, then `netplan apply`."
 
@@ -106,10 +106,10 @@ objectives:
       - "`remote-hands plug control-1`, then the name of the card."
 
 solution:
-  - ssh compute-2 cat /etc/netplan/60-island.yaml
+  - ssh compute-2 cat /etc/netplan/60-city.yaml
   - ipmitool -I lanplus -H compute-1-bmc sol activate
   - |-
-          cat > /etc/netplan/60-island.yaml << 'END'
+          cat > /etc/netplan/60-city.yaml << 'END'
           network:
             version: 2
             ethernets:
@@ -142,7 +142,7 @@ wrong_attempts:
     commands:
       - ipmitool -I lanplus -H compute-1-bmc sol activate
       - |-
-          cat > /etc/netplan/60-island.yaml << 'END'
+          cat > /etc/netplan/60-city.yaml << 'END'
           network:
             version: 2
             ethernets:
@@ -168,7 +168,7 @@ wrong_attempts:
     commands:
       - ipmitool -I lanplus -H compute-1-bmc sol activate
       - |-
-          cat > /etc/netplan/60-island.yaml << 'END'
+          cat > /etc/netplan/60-city.yaml << 'END'
           network:
             version: 2
             ethernets:
@@ -187,7 +187,7 @@ wrong_attempts:
           END
       - netplan apply
       - |-
-          cat > /etc/netplan/60-island.yaml << 'END'
+          cat > /etc/netplan/60-city.yaml << 'END'
           network:
             version: 2
             ethernets:
@@ -210,7 +210,7 @@ wrong_attempts:
     open: [bond, test, dead, repair]
   - name: the card of the outside is in the bond
     commands:
-      - ssh compute-1 "sed -i 's/ens4/ens5/' /etc/netplan/60-island.yaml"
+      - ssh compute-1 "sed -i 's/ens4/ens5/' /etc/netplan/60-city.yaml"
       - remote-hands unplug control-1 ens3
     open: [bond, test, dead, repair]
 

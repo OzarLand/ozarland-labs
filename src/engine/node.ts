@@ -24,7 +24,7 @@ export interface NodeDescription {
   files: Record<string, string>;
   /** `false`: the firmware keeps the virtualization of the processor switched off. */
   virtualization?: boolean;
-  /** How far its clock is when it follows another time server than the one of the island, in seconds. */
+  /** How far its clock is when it follows another time server than the one of the city, in seconds. */
   drift?: number;
 }
 
@@ -66,7 +66,7 @@ export const SYSCTL = '/etc/sysctl.conf';
 export const isManaged = (path: string) => /^\/etc\/(netplan\/|sysctl\.d\/|systemd\/timesyncd\.conf|sysctl\.conf$|default\/grub$)/.test(path);
 export const MANAGED = ['/etc/netplan', '/etc/sysctl.d', '/etc/systemd', '/etc/default'];
 
-/** The time server of the island: its router. */
+/** The time server of the city: its router. */
 export const TIME_SERVER = '192.0.2.1';
 const ROUTER = '192.0.2.1';
 /** The computer of the learner. */

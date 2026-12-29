@@ -7,7 +7,7 @@ summary: A server goes back to Jo, and VMs run on it. Five steps, and their orde
 level: advanced
 minutes: 25
 releases: ["2026.1"]
-cloud: island
+cloud: city
 changes:
   servers:
     - { name: report, image: cirros, flavor: m1.tiny, network: demo-net, address: 10.0.0.30, host: compute-2, status: ACTIVE }
@@ -31,7 +31,7 @@ objectives:
     hints:
       - "`kolla-ansible stop -i multinode --yes-i-really-really-mean-it --limit compute-2`. Read it twice before you press Enter: without `--limit compute-2`, it stops the whole cloud."
       - "`no hosts matched`? `compute-2` is no longer in your inventory, so `--limit` finds nobody. Put the line back under `[compute]`, stop the server, then remove the line."
-      - "The whole cloud is down? This is what the long option warns about. On a real cloud, you would bring it back with `kolla-ansible deploy-containers`, and explain yourself to the island. Here, use \"Start over\"."
+      - "The whole cloud is down? This is what the long option warns about. On a real cloud, you would bring it back with `kolla-ansible deploy-containers`, and explain yourself to the city. Here, use \"Start over\"."
 
   - id: inventory
     text: "`compute-2` is no longer in your inventory."

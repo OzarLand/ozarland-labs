@@ -1,7 +1,7 @@
 # A small fictional cloud: two compute hosts, one project, one private network with a way out.
 title: Small cloud
 release: "2026.1"
-project: island
+project: city
 user: learner
 
 quota:

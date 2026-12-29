@@ -1,7 +1,7 @@
-# The path about Kolla-Ansible, once the cloud is in use: what the learner deployed, and the VMs of the island.
-title: The cloud of the island
+# The path about Kolla-Ansible, once the cloud is in use: what the learner deployed, and the VMs of the city.
+title: The cloud of the city
 release: "2026.1"
-project: island
+project: city
 user: learner
 admin: true
 

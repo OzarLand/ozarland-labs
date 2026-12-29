@@ -7,7 +7,7 @@ summary: The server of the database is dead. Its disk and its volume are in Ceph
 level: advanced
 minutes: 20
 releases: ["2026.1"]
-cloud: island-ceph
+cloud: city-ceph
 changes:
   hosts:
     - { name: compute-2, fault: no-power }

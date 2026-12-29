@@ -17,7 +17,7 @@ and no network. Kolla-Ansible comes with a script that adds a first set, for a d
 *once*, because it refuses to work twice.
 
 **Read before you run.** The script must know the network that the cable of the outside leads to. It has values of its own, and
-they are not those of your island. Jo wrote the real ones in `outside.txt`:
+they are not those of your city. Jo wrote the real ones in `outside.txt`:
 
 ```
 cat outside.txt

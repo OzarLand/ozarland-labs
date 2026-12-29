@@ -116,7 +116,7 @@ export function keepImage(call: Call): boolean {
   return !known;
 }
 
-/** A registry of the island has only its deliveries. The public one has the usual tag. */
+/** A registry of the city has only its deliveries. The public one has the usual tag. */
 export function inRegistry({ deployment: { registry }, args: { image } }: Call): boolean {
   return !registry || image === usualImage(shortName(image)) || registry.tags.some((tag) => image === `${registry.address}/${shortName(image)}:${tag}`);
 }

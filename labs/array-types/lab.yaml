@@ -3,11 +3,11 @@ format: 1
 version: 1
 order: 77
 title: A disk for the system, a disk for the data
-summary: The island has two storages. Let people choose one by a simple name, then build a VM that uses both.
+summary: The city has two storages. Let people choose one by a simple name, then build a VM that uses both.
 level: intermediate
 minutes: 20
 releases: ["2026.1"]
-cloud: island-storage
+cloud: city-storage
 
 objectives:
   - id: default
