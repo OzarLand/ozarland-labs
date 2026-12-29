@@ -121,6 +121,8 @@ try {
 
   // Questions: a wrong answer says why and leaves the others open.
   await page.goto(url);
+  assert.match(await page.innerText(`a[href="${beginners}"]`), /1 of \d+ done/);
+  await page.goto(url + beginners);
   assert.match(await page.innerText('[data-lab="first-vm"]'), /Done/);
   await page.click('[data-lab="look-around"]');
   assert.match(await page.innerText('.bench'), /appears when you have finished/i);
