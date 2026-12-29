@@ -45,10 +45,15 @@ export interface Lab {
 /** One lab after the other, from the first command to daily work. */
 export interface LabPath {
   id: string;
+  order: number;
   title: string;
+  /** Who it is for. */
+  for: string;
   summary: string;
   /** In HTML. */
   intro: string;
+  /** What is real in its labs, and what is not. In HTML. */
+  real: string;
   /** Without `lab`, it is not written yet. */
   parts: { title: string; summary: string; labs: { number: number; title: string; lab?: string }[] }[];
 }
@@ -137,7 +142,7 @@ function checkNames(cloud: CloudDescription, wrong: (reason: string) => Error): 
   }
 }
 
-/** All the labs, in the order of the home page. */
+/** All the labs, by their `order`. */
 export function readLabs(): Lab[] {
   return readdirSync(path.join(ROOT, 'labs'), { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
@@ -147,7 +152,7 @@ export function readLabs(): Lab[] {
 
 /** The paths, each with labs that exist. */
 export function readPaths(labs: Lab[]): LabPath[] {
-  return readdirSync(path.join(ROOT, 'paths')).map((name) => {
+  const paths = readdirSync(path.join(ROOT, 'paths')).map((name) => {
     const file = `paths/${name}`;
     const text = parse(read(file)) as Omit<LabPath, 'id'>;
     check(file, text, 'path.schema.json');
@@ -159,6 +164,13 @@ export function readPaths(labs: Lab[]): LabPath[] {
         return { ...step, title: lab?.title ?? step.title };
       }),
     }));
-    return { ...text, id: name.replace(/\.yaml$/, ''), intro: markdown.render(text.intro), parts };
+    return { ...text, id: name.replace(/\.yaml$/, ''), intro: markdown.render(text.intro), real: markdown.render(text.real), parts };
   });
+  // Nobody would find a lab that is neither in a path nor on the home page.
+  for (const lab of labs) {
+    if (lab.level !== 'playground' && !paths.some((p) => p.parts.some((part) => part.labs.some((s) => s.lab === lab.id)))) {
+      throw new Error(`labs/${lab.id}: no file of paths/ names it`);
+    }
+  }
+  return paths.sort((a, b) => a.order - b.order);
 }

@@ -128,8 +128,7 @@ function placeOf(lab: Lab) {
     if (at < 0) continue;
     return { path: { id, title, number: steps[at]!.number }, next: labs.find((l) => l.id === steps[at + 1]?.lab) };
   }
-  const free = labs.filter((l) => !paths.some((p) => p.parts.some((part) => part.labs.some((s) => s.lab === l.id))));
-  return { next: free[free.indexOf(lab) + 1] };
+  return { next: undefined };
 }
 
 const commands = JSON.parse(readFileSync(from('.cache/client/commands.json'), 'utf8'));

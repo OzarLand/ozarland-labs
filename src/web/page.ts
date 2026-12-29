@@ -63,14 +63,6 @@ export const facts = (lab: LabSummary) =>
   (lab.level === 'playground' ? 'no exercise' : `${lab.level} · about ${lab.minutes} minutes`) +
   ` · OpenStack ${lab.releases.join(', ')}`;
 
-/** Titles of the home page, in order. */
-const LEVELS: Record<string, string> = {
-  beginner: 'Start here',
-  intermediate: 'Something is broken',
-  advanced: 'For experienced operators',
-  playground: 'Do as you like',
-};
-
 /** `root` leads to the root of the site, `home` is where the name of the site leads. */
 const top = (root: string, home: string, more: string) =>
   `<header class="top"><div class="wrap"><a class="brand" href="${home}"><img src="${root}assets/favicon.svg" alt="" width="26" height="26">OzarLand labs</a><span class="tag">Beta</span>${more}</div></header>`;
@@ -86,13 +78,22 @@ const SITES = `<nav class="sites" aria-label="The other sites of OzarLand">
 /** A path as its page shows it. */
 export interface PathSummary {
   id: string;
+  order: number;
   title: string;
+  for: string;
   summary: string;
   intro: string;
+  real: string;
   parts: { title: string; summary: string; labs: { number: number; title: string; lab?: string }[] }[];
 }
 
 const written = (path: PathSummary) => path.parts.flatMap((p) => p.labs.flatMap(({ lab }) => (lab ? [lab] : [])));
+
+/** How many labs a path has. The script of the page adds how many are done. */
+const size = (path: PathSummary) => {
+  const labs = written(path);
+  return `<p class="facts" data-labs="${labs.join(' ')}">${labs.length} labs</p>`;
+};
 
 const card = (lab: LabSummary, root = '', number = '') => `<li><a class="card" data-lab="${lab.id}" href="${root}labs/${lab.id}/">
 <h3>${number}${escape(lab.title)}</h3>
@@ -102,17 +103,14 @@ const card = (lab: LabSummary, root = '', number = '') => `<li><a class="card" d
 
 /** `art` gives the address of a picture of the site. */
 export function homeBody(all: LabSummary[], paths: PathSummary[], art: (name: string) => string): string {
-  const inPaths = paths.flatMap(written);
-  const labs = all.filter((lab) => !inPaths.includes(lab.id));
-  const ways = paths.map((path) => `<li><a class="card" href="paths/${path.id}/">
+  const ways = paths.map((path) => `<li class="way-${path.order}"><a class="way" href="paths/${path.id}/">
+<p class="for">${escape(path.for)}</p>
 <h3>${escape(path.title)}</h3>
 <p>${escape(path.summary)}</p>
-<p class="facts" data-labs="${written(path).join(' ')}">${written(path).length} labs, more to come</p>
+<ol>${path.parts.map((part) => `<li>${escape(part.title)}</li>`).join('')}</ol>
+${size(path)}
 </a></li>`);
-  const groups = Object.entries(LEVELS).flatMap(([level, title]) => {
-    const cards = labs.filter((lab) => lab.level === level).map((lab) => card(lab));
-    return cards.length ? [`<section class="level-${level}">\n<h2>${title}</h2>\n<ul class="cards">\n${cards.join('\n')}\n</ul>\n</section>`] : [];
-  });
+  const free = all.filter((lab) => lab.level === 'playground').map((lab) => card(lab));
   return `${top('', './', SITES)}
 <main class="home wrap prose">
 <div class="hero">
@@ -124,13 +122,18 @@ account, no bill.</p>
 </div>
 <img src="${art('workshop')}" alt="The workshop of the island, open on the sea: LUMO holds a sheet of paper while three people work around." width="1100" height="733">
 </div>
-<section class="level-path">
-<h2>A path to follow</h2>
-<ul class="cards">
+<section>
+<h2>Choose your path</h2>
+<ul class="ways">
 ${ways.join('\n')}
 </ul>
 </section>
-${groups.join('\n')}
+<section class="level-playground">
+<h2>Or do as you like</h2>
+<ul class="cards">
+${free.join('\n')}
+</ul>
+</section>
 <section>
 <h2>What is real, and what is not</h2>
 <ul class="truth">
@@ -156,7 +159,7 @@ export function pathBody(path: PathSummary, labs: LabSummary[]): string {
     return found ? card(found, root, `${number}. `) : `<li class="soon"><h3>${number}. ${escape(title)}</h3>\n<p class="facts">Not written yet</p></li>`;
   };
   const parts = path.parts.map(
-    (part) => `<section class="level-path">
+    (part) => `<section class="way-${path.order}">
 <h2>${escape(part.title)}</h2>
 <p>${escape(part.summary)}</p>
 ${part.labs.length ? `<ul class="cards">\n${part.labs.map(step).join('\n')}\n</ul>` : ''}
@@ -164,21 +167,16 @@ ${part.labs.length ? `<ul class="cards">\n${part.labs.map(step).join('\n')}\n</u
   );
   return `${top(root, root, SITES)}
 <main class="home wrap prose">
-<p class="crumb"><a href="${root}">All the labs</a></p>
+<p class="crumb"><a href="${root}">All the paths</a></p>
 <h1>${escape(path.title)}</h1>
-<p class="facts" data-labs="${written(path).join(' ')}">${written(path).length} labs, more to come</p>
+${size(path)}
 <div class="intro">
 ${path.intro}</div>
 ${parts.join('\n')}
 <section>
 <h2>What is real, and what is not</h2>
-<ul class="truth">
-<li><strong>Kolla-Ansible is real.</strong> Its commands, its playbooks and its files are those of the release 22.2.0, for
-OpenStack 2026.1.</li>
-<li><strong>The servers are simulated.</strong> What they answer is written from the code of Kolla-Ansible, or by hand for
-commands such as <code>ip</code> and <code>free</code>. It has not been compared with real servers yet.</li>
-<li><strong>Nothing is installed or downloaded for real.</strong> What <code>pip</code> says here is a copy of its manners.</li>
-</ul>
+<div class="truth">
+${path.real}</div>
 </section>
 </main>
 <footer class="home-footer"><div class="wrap">${links(root)}</div></footer>`;

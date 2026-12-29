@@ -3,11 +3,14 @@
   "title": "A path: labs in an order",
   "type": "object",
   "additionalProperties": false,
-  "required": ["title", "summary", "intro", "parts"],
+  "required": ["order", "title", "for", "summary", "intro", "real", "parts"],
   "properties": {
+    "order": { "type": "integer", "minimum": 1, "description": "Its place on the home page." },
     "title": { "type": "string", "minLength": 1 },
+    "for": { "type": "string", "minLength": 1, "description": "Who it is for, in a few words." },
     "summary": { "type": "string", "minLength": 1 },
     "intro": { "type": "string", "minLength": 1, "description": "Markdown." },
+    "real": { "type": "string", "minLength": 1, "description": "What is real in its labs, and what is not. Markdown." },
     "parts": {
       "type": "array",
       "minItems": 1,

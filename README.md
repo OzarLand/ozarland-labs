@@ -7,30 +7,20 @@ account, no server.
 messages read in the code of OpenStack 2026.1. It has not been compared with a real cloud yet:
 [a recording of yours](CONTRIBUTING.md#record-a-real-cloud) would help.
 
+The labs follow two paths, and a [playground](labs/playground/) has the same cloud without an exercise.
+
+**[Use OpenStack](paths/use-openstack.yaml)**, for people who are new to it:
+
 | Lab | What you do |
 | --- | --- |
-| [Look around a cloud](labs/look-around/) | Answer five questions about a cloud you have never seen |
-| [Create your first VM](labs/first-vm/) | A key pair, a VM, and what the cloud did for you |
-| [Create a private network and its router](labs/private-network/) | A network, its addresses and its way out |
-| [Reach a VM from outside](labs/floating-ip/) | A floating IP and the security group rules that go with it |
-| [A VM that nobody can reach](labs/unreachable-vm/) | Follow the packet; the page hides one of three faults |
-| [No valid host was found](labs/no-valid-host/) | As the administrator; one of three faults again |
-| [A compute host is down](labs/compute-down/) | On the host itself: containers, services, logs. One of three faults, and one of them needs an evacuation |
-| [Every VM of one host is silent](labs/silent-host/) | Nova finds the host well. Do its VMs run, and who carries their packets? One of two faults |
-| [Empty a host before its maintenance](labs/drain-host/) | Live migration, cold migration, a restart, and back in service. One of three situations |
-| [Restart two services, and cut nobody](labs/restart-services/) | Read what a service carries before you restart it. One of two situations |
-| [A VM that will not go away](labs/stuck-delete/) | A delete that never ends, and why asking again is a trap. One of two faults |
-| [Every new VM fails](labs/failed-builds/) | `Exceeded maximum number of retries`: the hosts that tried know why. One of two faults |
-| [New VMs get no address](labs/no-address/) | From the console of a VM to the DHCP agent, on the network host. One of three faults |
-| [A new VM refuses your key](labs/refused-key/) | From `Permission denied` to the metadata service, on the network host. One of two faults |
-| [A VM that cannot reach the Internet](labs/no-internet/) | Inside the VM: test the way out link by link. One of three faults |
-| [A volume stuck in detaching](labs/stuck-volume/) | Cinder, Nova and the hypervisor disagree. Find who is right, then repair. One of three faults |
-| [The cloud says it is full](labs/ghost-allocations/) | A host is almost empty and gets no VM: Placement counts one that is not there. One of two faults |
-| [The island is down](labs/island-down/) | After a storm, four things are broken at once. Look at everything, then repair in the right order |
-| [Playground](labs/playground/) | The same cloud, without an exercise |
+| 1. [Look around a cloud](labs/look-around/) | Answer five questions about a cloud you have never seen |
+| 2. [Create your first VM](labs/first-vm/) | A key pair, a VM, and what the cloud did for you |
+| 3. [Create a private network and its router](labs/private-network/) | A network, its addresses and its way out |
+| 4. [Reach a VM from outside](labs/floating-ip/) | A floating IP and the security group rules that go with it |
+| 5. [A VM that nobody can reach](labs/unreachable-vm/) | Follow the packet; the page hides one of three faults |
+| 6. [No valid host was found](labs/no-valid-host/) | As the administrator; one of three faults again |
 
-**A path: [Kolla Ansible, step by step](paths/kolla-ansible.yaml).** From three empty servers to a cloud in daily use, one lab
-after the other. These are written; the rest is on the way.
+**[Deploy and run OpenStack](paths/kolla-ansible.yaml)**, for those who look after the servers. It uses Kolla-Ansible:
 
 | Lab | What you do |
 | --- | --- |
@@ -60,6 +50,18 @@ after the other. These are written; the rest is on the way.
 | 24. [Go back to the last image](labs/kolla-go-back/) | A bad build of Glance, a registry with dated tags, and one line |
 | 25. [Take a service away](labs/kolla-remove-service/) | One word in `globals.yml` removes nothing: stop first, then forget |
 | 26. [Lock the passwords](labs/kolla-vault/) | `ansible-vault`, a key, and a copy that somebody forgot |
+| 27. [A compute host is down](labs/compute-down/) | On the host itself: containers, services, logs. One of three faults, and one of them needs an evacuation |
+| 28. [Every VM of one host is silent](labs/silent-host/) | Nova finds the host well. Do its VMs run, and who carries their packets? One of two faults |
+| 29. [Restart two services, and cut nobody](labs/restart-services/) | Read what a service carries before you restart it. One of two situations |
+| 30. [Empty a host before its maintenance](labs/drain-host/) | Live migration, cold migration, a restart, and back in service. One of three situations |
+| 31. [Every new VM fails](labs/failed-builds/) | `Exceeded maximum number of retries`: the hosts that tried know why. One of two faults |
+| 32. [A VM that will not go away](labs/stuck-delete/) | A delete that never ends, and why asking again is a trap. One of two faults |
+| 33. [New VMs get no address](labs/no-address/) | From the console of a VM to the DHCP agent, on the network host. One of three faults |
+| 34. [A new VM refuses your key](labs/refused-key/) | From `Permission denied` to the metadata service, on the network host. One of two faults |
+| 35. [A VM that cannot reach the Internet](labs/no-internet/) | Inside the VM: test the way out link by link. One of three faults |
+| 36. [A volume stuck in detaching](labs/stuck-volume/) | Cinder, Nova and the hypervisor disagree. Find who is right, then repair. One of three faults |
+| 37. [The cloud says it is full](labs/ghost-allocations/) | A host is almost empty and gets no VM: Placement counts one that is not there. One of two faults |
+| 38. [The island is down](labs/island-down/) | After a storm, four things are broken at once. Look at everything, then repair in the right order |
 
 ## How it works
 
