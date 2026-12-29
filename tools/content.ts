@@ -57,7 +57,7 @@ export interface LabPath {
   /** What is real in its labs, and what is not. In HTML. */
   real: string;
   /** Without `lab`, it is not written yet. */
-  parts: { title: string; summary: string; labs: { number: number; title: string; lab?: string }[] }[];
+  parts: { title: string; stage: string; summary: string; labs: { number: number; title: string; lab?: string }[] }[];
 }
 
 /** A lab as its file describes it. */

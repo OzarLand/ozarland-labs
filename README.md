@@ -7,7 +7,8 @@ account, no server.
 messages read in the code of OpenStack 2026.1. It has not been compared with a real cloud yet:
 [a recording of yours](CONTRIBUTING.md#record-a-real-cloud) would help.
 
-The labs follow two paths, and a [playground](labs/playground/) has the same cloud without an exercise.
+The labs follow [the path of OzarLand](https://ozarland.com/#path), in stages: Use, then Deploy, Operate, Repair, and
+Advanced. Two files put them in order, and a [playground](labs/playground/) has the same cloud without an exercise.
 
 **[Use OpenStack](paths/use-openstack.yaml)**, for people who are new to it:
 
@@ -47,54 +48,54 @@ The labs follow two paths, and a [playground](labs/playground/) has the same clo
 | 15. [The certificate ends in five days](labs/kolla-certificate/) | Put a new certificate in HAProxy, and look at the one that is served |
 | 16. [One more compute](labs/kolla-add-compute/) | A new server joins a cloud in use, and `--limit` does not mean what it seems |
 | 17. [One compute less](labs/kolla-remove-compute/) | Empty it, stop it, forget it, in this order |
-| 18. [Stopped in the middle](labs/kolla-half/) | A first deployment that did not end: read why, repair one thing, run it again. One of two faults |
-| 19. [The change that does not arrive](labs/kolla-no-effect/) | Two runs without an error, and no effect: follow a setting to the service |
-| 20. [The database is down](labs/kolla-database/) | Every service complains, and one is sick. One of two faults |
-| 21. [A week without Jo](labs/kolla-week/) | Four jobs alone, in the right order, while the shop sells |
-| 22. [See before you change](labs/kolla-preview/) | `--check --diff`: what the next run would change, before it writes |
-| 23. [One server is different](labs/kolla-one-server/) | An exception for one compute host, and which file wins |
-| 24. [Go back to the last image](labs/kolla-go-back/) | A bad build of Glance, a registry with dated tags, and one line |
-| 25. [Take a service away](labs/kolla-remove-service/) | One word in `globals.yml` removes nothing: stop first, then forget |
-| 26. [Lock the passwords](labs/kolla-vault/) | `ansible-vault`, a key, and a copy that somebody forgot |
-| 27. [Try on one server first](labs/kolla-first-step/) | `--limit`: a mistake stays on one server, and only its log tells you |
-| 28. [Change one password](labs/kolla-one-password/) | The same password in three places, and one service that restarts |
-| 29. [The way of a packet](labs/kolla-packet/) | Bridges, tunnels and a router: follow the answer of a VM from server to server |
-| 30. [The names do not answer](labs/kolla-names/) | Whom does a VM ask for a name? One setting for all the networks |
-| 31. [One cable, two networks](labs/kolla-vlan/) | A VLAN on the cable that you have, and what Neutron must know first |
-| 32. [A second cable](labs/kolla-second-cable/) | A bridge, a card and a physical network: two roles, and two tags |
-| 33. [A VM on the cable](labs/kolla-cable-vm/) | No router: each compute host gets its own bridge |
-| 34. [Small packets pass, big ones do not](labs/kolla-mtu/) | The size of a packet, a tunnel around it, and a switch that says nothing |
-| 35. [The harbour is silent](labs/kolla-harbour/) | The exam of the network: one of three faults, link by link |
-| 36. [Three copies of everything](labs/ceph-look/) | Ceph writes everything three times. Silence a disk, and read your letter anyway |
-| 37. [Prepare Ceph for OpenStack](labs/ceph-prepare/) | Three pools and two users, each with the rights that it needs and nothing more |
-| 38. [Put the images in Ceph](labs/ceph-glance/) | New images in Ceph, the old ones still readable: two traps, and one makes no noise |
-| 39. [Volumes that no server owns](labs/ceph-cinder/) | Cinder makes the disks, Nova opens them, and no compute server keeps them |
-| 40. [The first disk of a VM, in Ceph](labs/ceph-nova/) | The root disk of the VMs in Ceph, one empty server at a time |
-| 41. [A server dies, the disk stays](labs/ceph-evacuate/) | A server is dead. Its VM starts elsewhere, with all its data |
-| 42. [Replace a dead disk](labs/ceph-disk/) | Find the dead disk, tell Ceph, change it, and leave no ghost |
-| 43. [Stop a storage server, and move nothing](labs/ceph-maintenance/) | `noout`: a server of storage stops for half an hour, and nothing is copied |
-| 44. [The storage is full](labs/ceph-full/) | All the VMs are `ACTIVE`, and all wait: make room, and they wake up alone |
-| 45. [Connect a storage array](labs/array-connect/) | A token, an address, a library: Cinder gives orders to a storage array |
-| 46. [A disk for the system, a disk for the data](labs/array-types/) | Types of volumes: the system of a VM in Ceph, its data in the array |
-| 47. [Two ways to the same disk](labs/array-controller/) | `multipathd`: the controllers of the array restart, and the VM feels nothing |
-| 48. [No new VM, and nobody knows why](labs/storage-silent/) | The exam of the storage: every new VM fails. One of three faults |
-| 49. [A compute host is down](labs/compute-down/) | On the host itself: containers, services, logs. One of three faults, and one of them needs an evacuation |
-| 50. [Every VM of one host is silent](labs/silent-host/) | Nova finds the host well. Do its VMs run, and who carries their packets? One of two faults |
-| 51. [Restart two services, and cut nobody](labs/restart-services/) | Read what a service carries before you restart it. One of two situations |
-| 52. [Empty a host before its maintenance](labs/drain-host/) | Live migration, cold migration, a restart, and back in service. One of three situations |
-| 53. [Every new VM fails](labs/failed-builds/) | `Exceeded maximum number of retries`: the hosts that tried know why. One of two faults |
-| 54. [A VM that will not go away](labs/stuck-delete/) | A delete that never ends, and why asking again is a trap. One of two faults |
-| 55. [New VMs get no address](labs/no-address/) | From the console of a VM to the DHCP agent, on the network host. One of three faults |
-| 56. [A new VM refuses your key](labs/refused-key/) | From `Permission denied` to the metadata service, on the network host. One of two faults |
-| 57. [A VM that cannot reach the Internet](labs/no-internet/) | Inside the VM: test the way out link by link. One of three faults |
-| 58. [A volume stuck in detaching](labs/stuck-volume/) | Cinder, Nova and the hypervisor disagree. Find who is right, then repair. One of three faults |
-| 59. [The cloud says it is full](labs/ghost-allocations/) | A host is almost empty and gets no VM: Placement counts one that is not there. One of two faults |
-| 60. [After the storm](labs/after-the-storm/) | The power went off for a moment, and four things are broken at once. Look at everything, then repair in the right order |
-| 61. [Know your servers](labs/servers-register/) | A register, a label and the log of the BMC: which machine is it, and which part fails next |
-| 62. [Change a memory module](labs/servers-memory/) | Empty a server, turn it off, change a part, and put it back to work |
-| 63. [Install a server again](labs/servers-reinstall/) | A new disk under the same name, and what the cloud remembers of the old one |
-| 64. [The server that does not come back](labs/servers-replace/) | An evacuation, then another machine in the same place |
-| 65. [Five years in the racks](labs/servers-years/) | A calendar brings the events: repairs, an arrival, a departure, and the VMs never stop |
+| 18. [See before you change](labs/kolla-preview/) | `--check --diff`: what the next run would change, before it writes |
+| 19. [One server is different](labs/kolla-one-server/) | An exception for one compute host, and which file wins |
+| 20. [Go back to the last image](labs/kolla-go-back/) | A bad build of Glance, a registry with dated tags, and one line |
+| 21. [Take a service away](labs/kolla-remove-service/) | One word in `globals.yml` removes nothing: stop first, then forget |
+| 22. [Lock the passwords](labs/kolla-vault/) | `ansible-vault`, a key, and a copy that somebody forgot |
+| 23. [Try on one server first](labs/kolla-first-step/) | `--limit`: a mistake stays on one server, and only its log tells you |
+| 24. [Change one password](labs/kolla-one-password/) | The same password in three places, and one service that restarts |
+| 25. [Know your servers](labs/servers-register/) | A register, a label and the log of the BMC: which machine is it, and which part fails next |
+| 26. [Change a memory module](labs/servers-memory/) | Empty a server, turn it off, change a part, and put it back to work |
+| 27. [Install a server again](labs/servers-reinstall/) | A new disk under the same name, and what the cloud remembers of the old one |
+| 28. [The server that does not come back](labs/servers-replace/) | An evacuation, then another machine in the same place |
+| 29. [Five years in the racks](labs/servers-years/) | A calendar brings the events: repairs, an arrival, a departure, and the VMs never stop |
+| 30. [Stopped in the middle](labs/kolla-half/) | A first deployment that did not end: read why, repair one thing, run it again. One of two faults |
+| 31. [The change that does not arrive](labs/kolla-no-effect/) | Two runs without an error, and no effect: follow a setting to the service |
+| 32. [The database is down](labs/kolla-database/) | Every service complains, and one is sick. One of two faults |
+| 33. [A week without Jo](labs/kolla-week/) | Four jobs alone, in the right order, while the shop sells |
+| 34. [A compute host is down](labs/compute-down/) | On the host itself: containers, services, logs. One of three faults, and one of them needs an evacuation |
+| 35. [Every VM of one host is silent](labs/silent-host/) | Nova finds the host well. Do its VMs run, and who carries their packets? One of two faults |
+| 36. [Restart two services, and cut nobody](labs/restart-services/) | Read what a service carries before you restart it. One of two situations |
+| 37. [Empty a host before its maintenance](labs/drain-host/) | Live migration, cold migration, a restart, and back in service. One of three situations |
+| 38. [Every new VM fails](labs/failed-builds/) | `Exceeded maximum number of retries`: the hosts that tried know why. One of two faults |
+| 39. [A VM that will not go away](labs/stuck-delete/) | A delete that never ends, and why asking again is a trap. One of two faults |
+| 40. [New VMs get no address](labs/no-address/) | From the console of a VM to the DHCP agent, on the network host. One of three faults |
+| 41. [A new VM refuses your key](labs/refused-key/) | From `Permission denied` to the metadata service, on the network host. One of two faults |
+| 42. [A VM that cannot reach the Internet](labs/no-internet/) | Inside the VM: test the way out link by link. One of three faults |
+| 43. [A volume stuck in detaching](labs/stuck-volume/) | Cinder, Nova and the hypervisor disagree. Find who is right, then repair. One of three faults |
+| 44. [The cloud says it is full](labs/ghost-allocations/) | A host is almost empty and gets no VM: Placement counts one that is not there. One of two faults |
+| 45. [After the storm](labs/after-the-storm/) | The power went off for a moment, and four things are broken at once. Look at everything, then repair in the right order |
+| 46. [The way of a packet](labs/kolla-packet/) | Bridges, tunnels and a router: follow the answer of a VM from server to server |
+| 47. [The names do not answer](labs/kolla-names/) | Whom does a VM ask for a name? One setting for all the networks |
+| 48. [One cable, two networks](labs/kolla-vlan/) | A VLAN on the cable that you have, and what Neutron must know first |
+| 49. [A second cable](labs/kolla-second-cable/) | A bridge, a card and a physical network: two roles, and two tags |
+| 50. [A VM on the cable](labs/kolla-cable-vm/) | No router: each compute host gets its own bridge |
+| 51. [Small packets pass, big ones do not](labs/kolla-mtu/) | The size of a packet, a tunnel around it, and a switch that says nothing |
+| 52. [The harbour is silent](labs/kolla-harbour/) | The exam of the network: one of three faults, link by link |
+| 53. [Three copies of everything](labs/ceph-look/) | Ceph writes everything three times. Silence a disk, and read your letter anyway |
+| 54. [Prepare Ceph for OpenStack](labs/ceph-prepare/) | Three pools and two users, each with the rights that it needs and nothing more |
+| 55. [Put the images in Ceph](labs/ceph-glance/) | New images in Ceph, the old ones still readable: two traps, and one makes no noise |
+| 56. [Volumes that no server owns](labs/ceph-cinder/) | Cinder makes the disks, Nova opens them, and no compute server keeps them |
+| 57. [The first disk of a VM, in Ceph](labs/ceph-nova/) | The root disk of the VMs in Ceph, one empty server at a time |
+| 58. [A server dies, the disk stays](labs/ceph-evacuate/) | A server is dead. Its VM starts elsewhere, with all its data |
+| 59. [Replace a dead disk](labs/ceph-disk/) | Find the dead disk, tell Ceph, change it, and leave no ghost |
+| 60. [Stop a storage server, and move nothing](labs/ceph-maintenance/) | `noout`: a server of storage stops for half an hour, and nothing is copied |
+| 61. [The storage is full](labs/ceph-full/) | All the VMs are `ACTIVE`, and all wait: make room, and they wake up alone |
+| 62. [Connect a storage array](labs/array-connect/) | A token, an address, a library: Cinder gives orders to a storage array |
+| 63. [A disk for the system, a disk for the data](labs/array-types/) | Types of volumes: the system of a VM in Ceph, its data in the array |
+| 64. [Two ways to the same disk](labs/array-controller/) | `multipathd`: the controllers of the array restart, and the VM feels nothing |
+| 65. [No new VM, and nobody knows why](labs/storage-silent/) | The exam of the storage: every new VM fails. One of three faults |
 | 66. [Same rack, different jobs](labs/system-roles/) | What a control host and a compute host need, and a processor that cannot run VMs |
 | 67. [Three servers, two times](labs/system-clock/) | A clock that says it is right, and follows the wrong time server |
 | 68. [Pull the cable, and nothing stops](labs/system-bond/) | Two cables that act as one, tested with a cable in the hand |

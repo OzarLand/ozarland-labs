@@ -20,6 +20,7 @@ real: |
   - **Nothing is installed or downloaded for real.** What `pip` says here is a copy of its manners.
 parts:
   - title: Deploy
+    stage: deploy
     summary: From three empty servers to the first VM.
     labs:
       - { number: 1, lab: kolla-servers }
@@ -31,6 +32,7 @@ parts:
       - { number: 7, lab: kolla-deploy }
       - { number: 8, lab: kolla-open }
   - title: Every day
+    stage: operate
     summary: The cloud runs. Change it without breaking it.
     labs:
       - { number: 9, lab: kolla-morning }
@@ -42,73 +44,80 @@ parts:
       - { number: 15, lab: kolla-certificate }
       - { number: 16, lab: kolla-add-compute }
       - { number: 17, lab: kolla-remove-compute }
-  - title: When it breaks
-    summary: A run fails, or a service does not come back.
-    labs:
-      - { number: 18, lab: kolla-half }
-      - { number: 19, lab: kolla-no-effect }
-      - { number: 20, lab: kolla-database }
-      - { number: 21, lab: kolla-week }
   - title: Go further
+    stage: operate
     summary: Habits of people who run a cloud for years. Each lab stands alone, in any order.
     labs:
-      - { number: 22, lab: kolla-preview }
-      - { number: 23, lab: kolla-one-server }
-      - { number: 24, lab: kolla-go-back }
-      - { number: 25, lab: kolla-remove-service }
-      - { number: 26, lab: kolla-vault }
-      - { number: 27, lab: kolla-first-step }
-      - { number: 28, lab: kolla-one-password }
-  - title: The network
-    summary: Change the network of the cloud with Neutron and Kolla-Ansible, while the VMs use it.
-    labs:
-      - { number: 29, lab: kolla-packet }
-      - { number: 30, lab: kolla-names }
-      - { number: 31, lab: kolla-vlan }
-      - { number: 32, lab: kolla-second-cable }
-      - { number: 33, lab: kolla-cable-vm }
-      - { number: 34, lab: kolla-mtu }
-      - { number: 35, lab: kolla-harbour }
-  - title: The storage
-    summary: Put the images, the volumes and the disks of the VMs in Ceph, live with it, then connect a storage array.
-    labs:
-      - { number: 36, lab: ceph-look }
-      - { number: 37, lab: ceph-prepare }
-      - { number: 38, lab: ceph-glance }
-      - { number: 39, lab: ceph-cinder }
-      - { number: 40, lab: ceph-nova }
-      - { number: 41, lab: ceph-evacuate }
-      - { number: 42, lab: ceph-disk }
-      - { number: 43, lab: ceph-maintenance }
-      - { number: 44, lab: ceph-full }
-      - { number: 45, lab: array-connect }
-      - { number: 46, lab: array-types }
-      - { number: 47, lab: array-controller }
-      - { number: 48, lab: storage-silent }
-  - title: On call
-    summary: The phone rings. You have the hosts, their logs and the openstack client. Most of these labs hide one fault among several.
-    labs:
-      - { number: 49, lab: compute-down }
-      - { number: 50, lab: silent-host }
-      - { number: 51, lab: restart-services }
-      - { number: 52, lab: drain-host }
-      - { number: 53, lab: failed-builds }
-      - { number: 54, lab: stuck-delete }
-      - { number: 55, lab: no-address }
-      - { number: 56, lab: refused-key }
-      - { number: 57, lab: no-internet }
-      - { number: 58, lab: stuck-volume }
-      - { number: 59, lab: ghost-allocations }
-      - { number: 60, lab: after-the-storm }
+      - { number: 18, lab: kolla-preview }
+      - { number: 19, lab: kolla-one-server }
+      - { number: 20, lab: kolla-go-back }
+      - { number: 21, lab: kolla-remove-service }
+      - { number: 22, lab: kolla-vault }
+      - { number: 23, lab: kolla-first-step }
+      - { number: 24, lab: kolla-one-password }
   - title: The life of the servers
+    stage: operate
     summary: Machines wear out, get repaired and leave. The cloud stays. Follow them for years.
     labs:
-      - { number: 61, lab: servers-register }
-      - { number: 62, lab: servers-memory }
-      - { number: 63, lab: servers-reinstall }
-      - { number: 64, lab: servers-replace }
-      - { number: 65, lab: servers-years }
+      - { number: 25, lab: servers-register }
+      - { number: 26, lab: servers-memory }
+      - { number: 27, lab: servers-reinstall }
+      - { number: 28, lab: servers-replace }
+      - { number: 29, lab: servers-years }
+  - title: When it breaks
+    stage: repair
+    summary: A run fails, or a service does not come back.
+    labs:
+      - { number: 30, lab: kolla-half }
+      - { number: 31, lab: kolla-no-effect }
+      - { number: 32, lab: kolla-database }
+      - { number: 33, lab: kolla-week }
+  - title: On call
+    stage: repair
+    summary: The phone rings. You have the hosts, their logs and the openstack client. Most of these labs hide one fault among several.
+    labs:
+      - { number: 34, lab: compute-down }
+      - { number: 35, lab: silent-host }
+      - { number: 36, lab: restart-services }
+      - { number: 37, lab: drain-host }
+      - { number: 38, lab: failed-builds }
+      - { number: 39, lab: stuck-delete }
+      - { number: 40, lab: no-address }
+      - { number: 41, lab: refused-key }
+      - { number: 42, lab: no-internet }
+      - { number: 43, lab: stuck-volume }
+      - { number: 44, lab: ghost-allocations }
+      - { number: 45, lab: after-the-storm }
+  - title: The network
+    stage: advanced
+    summary: Change the network of the cloud with Neutron and Kolla-Ansible, while the VMs use it.
+    labs:
+      - { number: 46, lab: kolla-packet }
+      - { number: 47, lab: kolla-names }
+      - { number: 48, lab: kolla-vlan }
+      - { number: 49, lab: kolla-second-cable }
+      - { number: 50, lab: kolla-cable-vm }
+      - { number: 51, lab: kolla-mtu }
+      - { number: 52, lab: kolla-harbour }
+  - title: The storage
+    stage: advanced
+    summary: Put the images, the volumes and the disks of the VMs in Ceph, live with it, then connect a storage array.
+    labs:
+      - { number: 53, lab: ceph-look }
+      - { number: 54, lab: ceph-prepare }
+      - { number: 55, lab: ceph-glance }
+      - { number: 56, lab: ceph-cinder }
+      - { number: 57, lab: ceph-nova }
+      - { number: 58, lab: ceph-evacuate }
+      - { number: 59, lab: ceph-disk }
+      - { number: 60, lab: ceph-maintenance }
+      - { number: 61, lab: ceph-full }
+      - { number: 62, lab: array-connect }
+      - { number: 63, lab: array-types }
+      - { number: 64, lab: array-controller }
+      - { number: 65, lab: storage-silent }
   - title: Under the cloud
+    stage: advanced
     summary: Kolla-Ansible installs OpenStack on servers that someone prepared. Prepare their system and their network yourself.
     labs:
       - { number: 66, lab: system-roles }
@@ -119,6 +128,7 @@ parts:
       - { number: 71, lab: system-hugepages }
       - { number: 72, lab: system-cut-off }
   - title: Three control servers
+    stage: advanced
     summary: The head of the cloud on three servers. Lose one, repair two, replace one, and start again after a night without power.
     labs:
       - { number: 73, lab: control-three }

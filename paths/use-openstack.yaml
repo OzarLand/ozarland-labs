@@ -17,6 +17,7 @@ real: |
     log in to.
 parts:
   - title: First steps
+    stage: use
     summary: From a cloud that you have never seen to a VM that the world can reach.
     labs:
       - { number: 1, lab: look-around }
@@ -24,6 +25,7 @@ parts:
       - { number: 3, lab: private-network }
       - { number: 4, lab: floating-ip }
   - title: Everyday work
+    stage: use
     summary: The disks, the doors, the limits, and the cleaning.
     labs:
       - { number: 5, lab: own-disk }
@@ -31,12 +33,14 @@ parts:
       - { number: 7, lab: over-quota }
       - { number: 8, lab: tidy-up }
   - title: When it does not work
+    stage: use
     summary: Three everyday problems, and a calm way to find the cause.
     labs:
       - { number: 9, lab: refused-vm }
       - { number: 10, lab: unreachable-vm }
       - { number: 11, lab: no-valid-host }
   - title: On your own
+    stage: use
     summary: Everything together, without the commands.
     labs:
       - { number: 12, lab: first-app }
