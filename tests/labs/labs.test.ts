@@ -8,7 +8,7 @@ import { readLabs } from '../../tools/content.ts';
 import { causeStart, kollaStart } from '../../tools/kolla-start.ts';
 import { startClient } from './client.ts';
 
-/** `LABS_PART=2/5`: one lab in five, from the second. The checks of GitHub play the parts at the same time. */
+/** `LABS_PART=2/8`: one lab in eight, from the second. The checks of GitHub play the parts at the same time. */
 const [part = 1, parts = 1] = (process.env.LABS_PART ?? '1/1').split('/').map(Number);
 const labs = readLabs().filter((_, i) => i % parts === part - 1);
 // A run of Kolla-Ansible takes half a minute.
