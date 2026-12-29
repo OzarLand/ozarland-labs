@@ -1,0 +1,130 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 97
+title: Three control servers
+summary: The head of the cloud is on three servers. Turn one off, and see what moves alone, what holds, and what does not.
+level: intermediate
+minutes: 25
+releases: ["2026.1"]
+cloud: three-controllers
+
+objectives:
+  - id: address
+    text: "Everybody talks to `192.0.2.5`. Which server has this address now?"
+    question:
+      choices:
+        - text: "`control-1`"
+          why: "It is the first of the list, and this counts for nothing here. Its card has one address only: `ssh control-1 ip -br address`"
+        - text: "`control-2`"
+          why: "Its card has one address only: `ssh control-2 ip -br address`"
+        - text: "`control-3`"
+          correct: true
+          why: "Its card `ens3` has two addresses: its own, and the one of the cloud. Kolla-Ansible gives the highest priority to the last server of the group."
+      shown_by: "ssh control-3 ip -br address"
+      shows: "192.0.2.5/32"
+    hints:
+      - "The address is on a network card, as any other. Look at the cards of each server."
+      - "`ssh control-1 ip -br address`, then the same on the two others."
+
+  - id: road
+    text: "One of the three also carries the road of the shop to the world. Which one?"
+    question:
+      choices:
+        - text: "`control-1`"
+          correct: true
+          why: "The router `demo-router` lives there, alone. If this server stops, the VMs run and nobody reaches them."
+        - text: "`control-3`, with the address"
+          why: "The shared address is the door of the APIs. The packets of the shop do not go through it: they go through its router."
+        - text: "The three of them share it"
+          why: "Neutron can do it, with `enable_neutron_agent_ha`. It is `false` in Kolla-Ansible by default. Ask where the router is: `openstack network agent list --router demo-router`"
+      shown_by: "openstack network agent list --router demo-router -f value -c Host"
+      shows: "control-1"
+    hints:
+      - "The way of the shop goes through a router. An agent of Neutron, on one server, carries this router."
+      - "`openstack network agent list --router demo-router`"
+
+  - id: majority
+    text: "How many of the three must answer, so that the cloud works?"
+    question:
+      choices:
+        - text: "One is enough"
+          why: "One server alone cannot know if the two others are dead, or if its own cable is cut. So it stops, rather than decide alone."
+        - text: "Two"
+          correct: true
+          why: "Each queue has three copies, and needs more than half of them: two. The database counts in the same way when servers disappear."
+        - text: "Three"
+          why: "Then three servers would be worse than one: any of them could stop the cloud."
+      shown_by: "ssh control-1 docker exec rabbitmq rabbitmqctl list_queues name members"
+      shows: "[rabbit@control-1, rabbit@control-2, rabbit@control-3]"
+    hints:
+      - "Count the copies of a queue: `ssh control-1 docker exec rabbitmq rabbitmqctl list_queues name members`"
+      - "More than half of three."
+
+  - id: move
+    text: "The server that has the shared address was stopped, and the address went to another one."
+    check: { resource: control, name: control, not: { address: control-3 } }
+    hints:
+      - "Cut its power, as an accident does: `ipmitool -H control-3-bmc power off`. Then ask the cloud something: `openstack server list`"
+      - "Where is the address now? `ssh control-2 ip -br address`"
+
+  - id: again
+    text: "The three servers work together again: three in the database, three copies of the queues."
+    check: { resource: control, name: control, where: { database: 3, queues: 3 }, not: { address: control-3 } }
+    hints:
+      - "Turn it on: `ipmitool -H control-3-bmc power on`. It takes a minute, then it catches up with what it missed."
+      - "Ask the database how many they are. The start of this lab gives the command."
+
+  - id: api
+    text: "Neither the cloud nor `shop` ever stops answering."
+    keep: true
+    check:
+      - { resource: control, name: control, not: { lost: api } }
+      - { resource: control, name: control, not: { lost: messages } }
+      - { resource: control, name: control, not: { lost: router } }
+      - { resource: server, name: shop, where: { status: ACTIVE, interrupted: false, reachable: icmp } }
+    hints: []
+
+solution:
+  - ssh control-3 ip -br address
+  - openstack network agent list --router demo-router
+  - ssh control-1 docker exec rabbitmq rabbitmqctl list_queues name members
+  - ipmitool -H control-3-bmc power off
+  - openstack server list
+  - ssh control-2 ip -br address
+  - ping -c 2 203.0.113.150
+  - sleep 80
+  - openstack network agent list
+  - ipmitool -H control-3-bmc power on
+  - sleep 60
+  - ssh control-3 ip -br address
+  - ssh control-1 'docker exec mariadb mariadb -uroot -plab_database_password -e "SHOW STATUS LIKE \"wsrep_cluster_size\""'
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: the server that has the router is stopped instead
+    commands:
+      - ipmitool -H control-1-bmc power off
+      - sleep 60
+      - ipmitool -H control-1-bmc power on
+      - sleep 60
+    open: [address, road, majority, move, again, api]
+  - name: the server stays off
+    commands:
+      - ipmitool -H control-3-bmc power off
+      - sleep 60
+    open: [address, road, majority, again]
+  - name: two servers are off at the same time
+    commands:
+      - ipmitool -H control-3-bmc power off
+      - ipmitool -H control-2-bmc power off
+      - sleep 60
+      - openstack server list || true
+      - ipmitool -H control-2-bmc power on
+      - ipmitool -H control-3-bmc power on
+      - sleep 90
+    open: [address, road, majority, api]
+
+learn_more:
+  - { title: "Replacing a failed controller in a Kolla-Ansible deployment", url: "https://academy.ozarland.com/deploy/operations/replacing-a-failed-controller/" }
+  - { title: "The Quick lab: lose a control server on real machines", url: "https://academy.ozarland.com/lab/" }

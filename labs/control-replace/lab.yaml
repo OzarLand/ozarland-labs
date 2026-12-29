@@ -1,0 +1,131 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 99
+title: A control server is dead
+summary: One of the three does not come back. Give the shop its road, then put a new machine in the place of the dead one.
+level: advanced
+minutes: 40
+releases: ["2026.1"]
+cloud: three-controllers
+changes:
+  control_hosts:
+    - { name: control-1, fault: no-power }
+  hardware:
+    - { name: control-1, model: Harbour R220, serial: HR22-C014, bought_days_ago: 1500, warranty_days_left: 325, memory: [{ slot: DIMM_A1, size_gb: 8 }, { slot: DIMM_B1, size_gb: 8 }], faults: [{ part: board, hours_ago: 0 }] }
+    - { name: control-2, model: Harbour R220, serial: HR22-C015, bought_days_ago: 1500, warranty_days_left: 325, memory: [{ slot: DIMM_A1, size_gb: 8 }, { slot: DIMM_B1, size_gb: 8 }] }
+    - { name: control-3, model: Harbour R220, serial: HR22-C016, bought_days_ago: 1500, warranty_days_left: 325, memory: [{ slot: DIMM_A1, size_gb: 8 }, { slot: DIMM_B1, size_gb: 8 }] }
+  spares:
+    - { model: Harbour R260, serial: HR26-C031, warranty_days_left: 1825, vcpus: 16, ram_mb: 32768, disk_gb: 1000, memory: [{ slot: DIMM_A1, size_gb: 16 }, { slot: DIMM_B1, size_gb: 16 }] }
+  deploy_host:
+    files:
+      servers.csv: |
+        name,model,serial,warranty (months left)
+        control-1,Harbour R220,HR22-C014,11
+        control-2,Harbour R220,HR22-C015,11
+        control-3,Harbour R220,HR22-C016,11
+        compute-1,Harbour R220,HR21-K307,4
+        compute-2,Harbour R340,HR24-K112,40
+
+objectives:
+  - id: shop
+    text: "The shop answers again, by a server that is alive."
+    check:
+      - { resource: router, name: demo-router, where: { answers: true }, not: { host: control-1 } }
+      - { resource: server, name: shop, where: { status: ACTIVE, reachable: icmp } }
+    hints:
+      - "The VM runs: `openstack server list`. So its road is cut. Who carries it? `openstack network agent list --router demo-router`"
+      - "Take the router away from the dead agent, and give it to an agent that is alive. The IDs: `openstack network agent list --agent-type l3`"
+      - "`openstack network agent remove router --l3 ID_OF_CONTROL_1 demo-router`, then `openstack network agent add router --l3 ID_OF_CONTROL_2 demo-router`"
+
+  - id: machine
+    text: "The machine of the shelf is in the place of `control-1`, and your computer accepts its key."
+    check: { resource: host, name: control-1, where: { serial: HR26-C031, healthy: true, known: true } }
+    hints:
+      - "`remote-hands shelf` shows what you have. `remote-hands replace control-1` puts it in the rack."
+      - "Another machine, other SSH keys: `ssh-keygen -R control-1`, then `ssh control-1 uptime`."
+
+  - id: joined
+    text: "The new `control-1` has all its containers, all healthy, and the database counts three servers."
+    check:
+      - { resource: host, name: control-1, where: { serial: HR26-C031, complete: true, sick: "", service: up } }
+      - { resource: control, name: control, where: { database: 3 } }
+    hints:
+      - "`bootstrap-servers` and `deploy` need the whole group, because the servers must know each other: `--limit control`. `pull` only needs the new one: `--limit control-1`."
+      - "`kolla-ansible bootstrap-servers -i multinode --limit control`, then `kolla-ansible pull -i multinode --limit control-1`, then `kolla-ansible deploy -i multinode --limit control`. The last one takes more than a minute."
+
+  - id: queues
+    text: "The queues have three copies again, and the three of them answer."
+    check: { resource: control, name: control, where: { queues: 3, database: 3 } }
+    hints:
+      - "Kolla-Ansible adds the new RabbitMQ to the cluster. It does not give it the queues that exist. Look: `ssh control-2 docker exec rabbitmq rabbitmqctl list_queues name members online`"
+      - "The dead node is still in the list of the members? Make the queues forget it: `ssh control-2 docker exec rabbitmq rabbitmq-queues shrink rabbit@control-1`"
+      - "Then give a copy of all the queues to the new node: `ssh control-2 docker exec rabbitmq rabbitmq-queues grow rabbit@control-1 all`"
+
+  - id: register
+    text: "The file `servers.csv` describes the machine that is in the rack."
+    check:
+      - { resource: deploy, name: deploy, where: { register_right: true } }
+      - { resource: host, name: control-1, where: { serial: HR26-C031 } }
+    hints:
+      - "The name is the same, the machine is not. Read its number: `ssh control-1 dmidecode -s system-serial-number`. Then change the line of `control-1`: `nano servers.csv`"
+
+  - id: api
+    text: "The two servers that are left never stop answering."
+    keep: true
+    check:
+      - { resource: control, name: control, not: { lost: api } }
+      - { resource: control, name: control, not: { lost: messages } }
+    hints: []
+
+solution:
+  - ping -c 1 203.0.113.150 || true
+  - openstack network agent list --router demo-router
+  - openstack network agent remove router --l3 $(openstack network agent list --agent-type l3 --host control-1 -f value -c ID) demo-router
+  - openstack network agent add router --l3 $(openstack network agent list --agent-type l3 --host control-2 -f value -c ID) demo-router
+  - sleep 5
+  - ping -c 1 203.0.113.150
+  - ipmitool -H control-1-bmc sel list
+  - ssh control-2 docker exec rabbitmq rabbitmqctl forget_cluster_node rabbit@control-1
+  - remote-hands replace control-1
+  - ssh-keygen -R control-1
+  - ssh control-1 uptime
+  - kolla-ansible bootstrap-servers -i multinode --limit control > boot.txt
+  - kolla-ansible pull -i multinode --limit control-1 > pull.txt
+  - kolla-ansible deploy -i multinode --limit control > deploy.txt
+  - sleep 60
+  - ssh control-2 docker exec rabbitmq rabbitmqctl list_queues name members online
+  - ssh control-2 docker exec rabbitmq rabbitmq-queues grow rabbit@control-1 all
+  - ssh control-1 'docker exec mariadb mariadb -uroot -plab_database_password -e "SHOW STATUS LIKE \"wsrep_cluster_size\""'
+  - openstack network agent list
+  - ssh control-1 dmidecode -s system-serial-number
+  - sed -i 's/^control-1,.*/control-1,Harbour R260,HR26-C031,60/' servers.csv
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: the machine first, and the shop later
+    commands:
+      - remote-hands replace control-1
+      - ssh-keygen -R control-1
+      - ssh control-1 uptime
+    open: [shop, joined, queues, register]
+  - name: the queues still count on the dead node
+    commands:
+      - remote-hands replace control-1
+      - ssh-keygen -R control-1
+      - ssh control-1 uptime
+      - kolla-ansible bootstrap-servers -i multinode --limit control > boot.txt
+      - kolla-ansible pull -i multinode --limit control-1 > pull.txt
+      - kolla-ansible deploy -i multinode --limit control > deploy.txt
+      - sleep 60
+      - ssh control-2 docker exec rabbitmq rabbitmq-queues grow rabbit@control-1 all
+    open: [shop, queues, register]
+  - name: another control server is stopped meanwhile
+    commands:
+      - ipmitool -H control-3-bmc power off
+      - sleep 60
+    open: [shop, machine, joined, queues, register, api]
+
+learn_more:
+  - { title: "Replacing a failed controller in a Kolla-Ansible deployment", url: "https://academy.ozarland.com/deploy/operations/replacing-a-failed-controller/" }
+  - { title: "Adding and removing hosts, in Kolla-Ansible", url: "https://docs.openstack.org/kolla-ansible/2026.1/user/adding-and-removing-hosts.html" }

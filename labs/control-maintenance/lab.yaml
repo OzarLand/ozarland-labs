@@ -1,0 +1,117 @@
+# A lab is data: no code runs from this file. Its shape is described in schemas/lab.schema.json.
+format: 1
+version: 1
+order: 98
+title: One control server at a time
+summary: Two of the three control servers need a new part. Change both in one day, and nobody must notice.
+level: advanced
+minutes: 30
+releases: ["2026.1"]
+cloud: three-controllers
+changes:
+  hardware:
+    - { name: control-1, model: Harbour R220, serial: HR22-C014, bought_days_ago: 1500, warranty_days_left: 325, memory: [{ slot: DIMM_A1, size_gb: 8 }, { slot: DIMM_B1, size_gb: 8 }], faults: [{ part: memory, slot: DIMM_B1 }] }
+    - { name: control-2, model: Harbour R220, serial: HR22-C015, bought_days_ago: 1500, warranty_days_left: 325, memory: [{ slot: DIMM_A1, size_gb: 8 }, { slot: DIMM_B1, size_gb: 8 }], faults: [{ part: memory, slot: DIMM_A1 }] }
+    - { name: control-3, model: Harbour R220, serial: HR22-C016, bought_days_ago: 1500, warranty_days_left: 325, memory: [{ slot: DIMM_A1, size_gb: 8 }, { slot: DIMM_B1, size_gb: 8 }] }
+
+objectives:
+  - id: road
+    text: "The router of the shop is on the server that needs no work."
+    check: { resource: router, name: demo-router, where: { host: control-3, answers: true } }
+    hints:
+      - "Which servers need work? `for n in 1 2 3; do echo control-$n; ipmitool -H control-$n-bmc sel list; done`. Where is the router? `openstack network agent list --router demo-router`"
+      - "A router is on one agent at a time: take it away from the first, give it to the second. You need the ID of the `L3 agent` of each server: `openstack network agent list --agent-type l3`"
+      - "`openstack network agent remove router --l3 ID_OF_CONTROL_1 demo-router`, then at once `openstack network agent add router --l3 ID_OF_CONTROL_3 demo-router`"
+
+  - id: first
+    text: "`control-1` has a new module in the slot that gave the warnings."
+    check: { resource: host, name: control-1, where: { work: memory DIMM_B1, healthy: true } }
+    hints:
+      - "The router has left it? Then turn it off: `ssh control-1 poweroff`. Call the server room: `remote-hands memory control-1 DIMM_B1`"
+
+  - id: second
+    text: "`control-2` has a new module in the slot that gave the warnings."
+    check: { resource: host, name: control-2, where: { work: memory DIMM_A1, healthy: true } }
+    hints:
+      - "Not before `control-1` is back, and has caught up. Ask the queues: `ssh control-3 docker exec rabbitmq rabbitmq-queues check_if_node_is_quorum_critical`"
+      - "Its slot is not the same as on `control-1`. Read its log: `ipmitool -H control-2-bmc sel list`"
+
+  - id: three
+    text: "In the evening, the three servers work together: three in the database, three copies of the queues, no sick container."
+    check:
+      - { resource: control, name: control, where: { database: 3, queues: 3 } }
+      - { resource: host, name: control-1, where: { work: memory DIMM_B1, power: "on", sick: "" } }
+      - { resource: host, name: control-2, where: { work: memory DIMM_A1, power: "on", sick: "" } }
+    hints:
+      - "A server stays off after the work: `ipmitool -H control-1-bmc power on`. It takes a minute, then it catches up."
+
+  - id: api
+    text: "The cloud never stops answering, and never stops working."
+    keep: true
+    check:
+      - { resource: control, name: control, not: { lost: api } }
+      - { resource: control, name: control, not: { lost: messages } }
+    hints: []
+
+  - id: shop
+    text: "No server is stopped while it carries the router of the shop."
+    keep: true
+    check:
+      - { resource: control, name: control, not: { lost: router } }
+      - { resource: server, name: shop, where: { status: ACTIVE, interrupted: false } }
+    hints: []
+
+solution:
+  - for n in 1 2 3; do echo control-$n; ipmitool -H control-$n-bmc sel list; done
+  - openstack network agent list --router demo-router
+  - openstack network agent remove router --l3 $(openstack network agent list --agent-type l3 --host control-1 -f value -c ID) demo-router
+  - openstack network agent add router --l3 $(openstack network agent list --agent-type l3 --host control-3 -f value -c ID) demo-router
+  - openstack network agent add network --dhcp $(openstack network agent list --agent-type dhcp --host control-3 -f value -c ID) demo-net
+  - openstack network agent remove network --dhcp $(openstack network agent list --agent-type dhcp --host control-1 -f value -c ID) demo-net
+  - sleep 5
+  - ping -c 2 203.0.113.150
+  - ssh control-1 poweroff || true
+  - remote-hands memory control-1 DIMM_B1
+  - ipmitool -H control-1-bmc power on
+  - sleep 70
+  - ssh control-1 'docker exec mariadb mariadb -uroot -plab_database_password -e "SHOW STATUS LIKE \"wsrep_%\""'
+  - ssh control-2 docker exec rabbitmq rabbitmq-queues check_if_node_is_quorum_critical
+  - ssh control-2 poweroff || true
+  - remote-hands memory control-2 DIMM_A1
+  - ipmitool -H control-2-bmc power on
+  - sleep 70
+  - openstack network agent list
+
+# Attempts that must not pass, with the objectives they leave open. The tests play them.
+wrong_attempts:
+  - name: the server is turned off with the router on it
+    commands:
+      - ssh control-1 poweroff || true
+      - remote-hands memory control-1 DIMM_B1
+      - ipmitool -H control-1-bmc power on
+      - sleep 70
+    open: [road, second, three, shop]
+  - name: the second server is turned off before the first one is back
+    commands:
+      - openstack network agent remove router --l3 $(openstack network agent list --agent-type l3 --host control-1 -f value -c ID) demo-router
+      - openstack network agent add router --l3 $(openstack network agent list --agent-type l3 --host control-3 -f value -c ID) demo-router
+      - ssh control-1 poweroff || true
+      - remote-hands memory control-1 DIMM_B1
+      - ipmitool -H control-1-bmc power on
+      - ssh control-2 poweroff || true
+      - remote-hands memory control-2 DIMM_A1
+      - ipmitool -H control-2-bmc power on
+      - sleep 70
+    open: [api]
+  - name: the router goes to the other server that needs work
+    commands:
+      - openstack network agent remove router --l3 $(openstack network agent list --agent-type l3 --host control-1 -f value -c ID) demo-router
+      - openstack network agent add router --l3 $(openstack network agent list --agent-type l3 --host control-2 -f value -c ID) demo-router
+      - ssh control-1 poweroff || true
+      - remote-hands memory control-1 DIMM_B1
+      - ipmitool -H control-1-bmc power on
+      - sleep 70
+    open: [road, second, three]
+
+learn_more:
+  - { title: "Adding and removing hosts, in Kolla-Ansible", url: "https://docs.openstack.org/kolla-ansible/2026.1/user/adding-and-removing-hosts.html" }

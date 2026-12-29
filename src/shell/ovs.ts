@@ -19,6 +19,8 @@ interface Plug {
 function portsOf(state: CloudState, host: Host): Port[] {
   const here = state.servers.filter((s) => s.host === host.name).map((s) => s.id);
   const central = [DHCP_PORT, ROUTER_GATEWAY, ROUTER_INTERFACE];
+  const { cluster: c } = state;
+  if (c && host.role === 'control') return state.ports.filter((p) => (p.device_owner === DHCP_PORT ? c.dhcp[p.network_id]?.hosts.includes(host.name) : central.includes(p.device_owner) && c.routers[p.device_id]?.host === host.name));
   return state.ports.filter((p) => (carrier(state) === host ? central.includes(p.device_owner) : here.includes(p.device_id)));
 }
 

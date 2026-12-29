@@ -355,6 +355,10 @@ export interface Host {
   hardware?: Hardware;
   /** It is not in the server room: it has not come yet, or it has left. */
   away?: 'not-there-yet' | 'retired';
+  /** Its power was cut, or its machine died: no process had the time to say goodbye. */
+  crashed?: boolean;
+  /** Since when nobody hears its agents, because the queues or the database do not answer. */
+  silent_since?: number;
   /** How many times its system was installed again since the start of the lab. */
   installs?: number;
   /** For the SSH of the deploy host: `changed` when it remembers the keys of the system before, `unknown` when it has none. */
@@ -492,6 +496,8 @@ export interface CloudState {
   hosts: Host[];
   /** Only when the learner has the deploy host, and `kolla-ansible`. */
   deployment?: Deployment;
+  /** Only with several control hosts, in a cloud in use. */
+  cluster?: Cluster;
   /** The services that somebody deleted from Keystone, by their name. */
   removed_services?: string[];
   /** The network at the other end of the external cable. */
@@ -510,6 +516,35 @@ export interface CloudState {
   road_mtu?: number;
   /** The system and the network of the servers, by their names (`node.ts`). Only in the labs about them. */
   nodes?: Record<string, Node>;
+}
+
+/** What several control hosts hold together (`cluster.ts`). Hosts are known by their names. */
+export interface Cluster {
+  /** When the count of the changes of the database starts. */
+  since: number;
+  /** Who has the shared address. */
+  address: string | null;
+  /** The queues have their majority. */
+  messages: boolean;
+  database: {
+    /** The cluster has its majority: it answers. */
+    primary: boolean;
+    /** Its members, or those of the last time when it had its majority. */
+    view: string[];
+    /** The processes that were in the cluster and still run. */
+    running: string[];
+    /** Who has kept the list of the others on its disk. */
+    remembers: string[];
+    synced_at: Record<string, number>;
+    /** How far the data of each one go. None on a new disk. */
+    position: Record<string, number>;
+  };
+  /** `copies`: the hosts that each queue counts on. `empty`: those among them whose disk is new. */
+  queues: { members: string[]; copies: string[]; empty: string[] };
+  routers: Record<string, { host: string | null; since: number }>;
+  dhcp: Record<string, { hosts: string[]; since: number }>;
+  /** What the cloud has lost at least once since the start of the lab. */
+  troubles: ('api' | 'messages' | 'router')[];
 }
 
 /**
@@ -635,6 +670,8 @@ export interface DeployedContainer {
   opened?: string[];
   /** It stops at each start, and its unit starts it again: since when. */
   failing_since?: number;
+  /** A server of the database that starts, and finds no cluster to join. */
+  waiting?: true;
   /** What it wrote in its log since the start of the lab. Only for the database and the Open vSwitch agent. */
   log?: { at: number; text: string }[];
 }

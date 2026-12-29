@@ -12,6 +12,7 @@ import { settleHosts } from './hosts.ts';
 import { settleArray } from './backends.ts';
 import { settleCeph } from './ceph.ts';
 import { settleNodes } from './node.ts';
+import { settleCluster } from './cluster.ts';
 import { settleSwitches } from './switches.ts';
 import { settleDhcp } from './dhcp.ts';
 import { image } from './image.ts';
@@ -63,6 +64,7 @@ export class Cloud {
   settle(): void {
     settleCeph(this);
     settleArray(this.state, this.now());
+    settleCluster(this);
     settleHosts(this);
     settleNodes(this);
     settleSwitches(this);
@@ -86,7 +88,7 @@ export class Cloud {
     const service = Object.entries(places).find(([, place]) => place === origin)?.[0];
     if (!service || !isServed(this.state, service as Service)) {
       const secure = protocol === 'https:';
-      const text = `HTTP${secure ? 'S' : ''}ConnectionPool(host='${hostname}', port=${port || (secure ? 443 : 80)}): Max retries exceeded with url: ${pathname} (Caused by NewConnectionError('Failed to establish a new connection: [Errno 111] Connection refused'))`;
+      const text = `HTTP${secure ? 'S' : ''}ConnectionPool(host='${hostname}', port=${port || (secure ? 443 : 80)}): Max retries exceeded with url: ${pathname} (Caused by NewConnectionError('Failed to establish a new connection: ${this.state.cluster?.address === null ? '[Errno 113] No route to host' : '[Errno 111] Connection refused'}'))`;
       return { status: 0, headers: {}, body: text };
     }
     // Keystone says its versions without the database, and nothing else. The client never gets further.

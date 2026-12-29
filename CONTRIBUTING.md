@@ -92,6 +92,11 @@ at the end of their cable (`plug: servers` or `outside`, `broken` for a dead cab
 does (`src/engine/netplan.ts`): what it cannot simulate is refused. The learner enters by `ssh`, or by the console when the network is gone
 (`ipmitool -I lanplus -H compute-1-bmc sol activate`), and pulls cables with `remote-hands unplug`. Kolla-Ansible then finds the interfaces that the learner made.
 
+`clouds/three-controllers.yaml` is the island with three hosts in `control_hosts` (`src/engine/cluster.ts`): one has the shared address, the
+database and the queues need a majority, and a router stays where it is. The `fault` of one of them is `no-power` (it is dead) or
+`turned-off-and-on`. An objective looks at the resource `control`: who has the `address`, how many servers answer in the `database` and for the
+`queues`, and what was `lost` at least once (`api`, `messages`, `router`).
+
 A file of `paths/` puts labs in an order. The home page shows the paths, and each has its own page. Every lab belongs to one,
 the playground excepted. A step without `lab` is one to come.
 

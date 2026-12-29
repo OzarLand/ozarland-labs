@@ -174,7 +174,7 @@ export function plan(lab: CloudDescription) {
   const { past, ...deploy_host } = lab.deploy_host ?? {};
   const description = deploy_host.in_service ? beforeService(lab) : past ? { ...lab, deploy_host } : lab;
   const digest = createHash('sha256').update(JSON.stringify(past ? [description, past] : description));
-  const engine = ['array', 'backends', 'build', 'ceph', 'certificates', 'containers', 'deployed', 'hosts', 'kolla', 'netplan', 'node', 'services', 'system'].map((name) => `src/engine/${name}.ts`);
+  const engine = ['array', 'backends', 'build', 'ceph', 'certificates', 'cluster', 'containers', 'deployed', 'hosts', 'kolla', 'netplan', 'node', 'services', 'system'].map((name) => `src/engine/${name}.ts`);
   for (const file of ['.cache/client/kolla.zip', '.cache/client/client.zip', 'client/bootstrap.py', 'client/kolla.py', 'tools/kolla-start.ts', ...engine]) digest.update(read(file));
   const kept = path.join(ROOT, `.cache/kolla/${digest.digest('hex').slice(0, 16)}.json`);
   return { description, past, kept };

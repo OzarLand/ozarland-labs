@@ -6,9 +6,10 @@
  * scripts of the images of Kolla 22.2.0. Only what the roles of Nova use is here; the rest is refused.
  */
 import { md5 } from 'js-md5';
-import { DATABASE, POSITION, databaseStarted, logTime, strangeSetting } from './database.ts';
+import { CLUSTER_ID, DATABASE, databaseStarted, logTime, strangeSetting } from './database.ts';
 import { haproxyStarts } from './certificates.ts';
 import type { Cloud } from './cloud.ts';
+import { databaseRestarted, positionOf, settleCluster } from './cluster.ts';
 import { imageId, shortName, usualImage } from './containers.ts';
 import { AGENT, switchAgentStarted } from './switches.ts';
 import { BACKUPS, BACKUP_TEXT, allCards, folderOf, hasAgents, hasRead, loadFiles, setting, textOf, tidy, writeFile } from './deployed.ts';
@@ -247,13 +248,17 @@ function startAgain(call: Call): Answer {
   }
   kept.started_at = cloud.now();
   delete kept.stopped_at;
-  if (args.name === DATABASE) databaseStarted(deployment, kept, cloud.now());
+  if (args.name === DATABASE) {
+    databaseStarted(deployment, kept, cloud.now());
+    databaseRestarted(cloud.state, host.name, /--wsrep-new-cluster/.test(args.environment?.BOOTSTRAP_ARGS ?? ''), cloud.now());
+  }
   if (args.name === 'haproxy' && !haproxyStarts(deployment, kept.loaded)) kept.stopped_at = cloud.now();
   if (hasAgents(deployment, host.name) && (args.name === agentOf(host).container || host.helpers[args.name])) {
     operate(cloud, host.name, 'unit-restart', args.name);
     // The unit gives the hand back when the new container runs.
     cloud.advance(stopTime(args.name) / 1000);
   } else if (args.name === AGENT) switchAgentStarted(cloud.state, host, cloud.now());
+  settleCluster(cloud);
   return { changed: true, result: true };
 }
 
@@ -319,7 +324,7 @@ function findPosition({ cloud, deployment, host }: Call): Answer {
   const container = deployment.hosts[host.name]!.containers[DATABASE]!;
   const strange = strangeSetting(textOf(deployment, deployment.hosts[host.name]!.files[`${folderOf(DATABASE)}/galera.cnf`]) ?? '');
   if (strange) return exited;
-  (container.log ??= []).push({ at: cloud.now(), text: `${logTime(cloud.now())} 0 [Note] WSREP: Recovered position: ${POSITION}` });
+  (container.log ??= []).push({ at: cloud.now(), text: `${logTime(cloud.now())} 0 [Note] WSREP: Recovered position: ${CLUSTER_ID}:${positionOf(cloud.state, host.name)}` });
   return printed('');
 }
 

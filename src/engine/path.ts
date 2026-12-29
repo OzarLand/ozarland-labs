@@ -1,4 +1,5 @@
 /** Follows a packet, from the learner's computer to a VM or from a VM to the world. It answers yes or no, never how fast. */
+import { routerHost } from './cluster.ts';
 import { forwarders, networkHost } from './dhcp.ts';
 import { isRunning, isUp, wired } from './hosts.ts';
 import { parseCidr, toNumber } from './ipv4.ts';
@@ -41,16 +42,16 @@ export function reach(
   const direct = state.ports.find((p) => hasAddress(p, address) && state.servers.some((s) => s.id === p.device_id) && cableOfVm(state, p));
   if (direct) return arrive(state, direct, protocol, port, { address: from }, now);
   // The routers live on the network host.
-  if (!routersWork(state, now)) return 'lost';
+  if (!state.cluster && !routerCarried(state, '', now)) return 'lost';
   if (!leadsOutside(state, address)) return 'lost';
-  const isGateway = state.ports.some((p) => p.device_owner === ROUTER_GATEWAY && hasAddress(p, address));
-  if (isGateway) return protocol === 'icmp' ? 'answer' : 'lost';
+  const gateway = state.ports.find((p) => p.device_owner === ROUTER_GATEWAY && hasAddress(p, address));
+  if (gateway) return protocol === 'icmp' && routerCarried(state, gateway.device_id, now) ? 'answer' : 'lost';
   // Private addresses exist only inside the cloud: from outside, the floating IP is the only door.
   const floating = state.floating_ips.find((f) => f.address === address);
   const target = floating && state.ports.find((p) => p.id === floating.port_id);
   if (!target) return 'lost';
   const router = state.routers.find((r) => r.id === floating.router_id);
-  if (!router?.admin_state_up) return 'lost';
+  if (!router?.admin_state_up || !routerCarried(state, router.id, now)) return 'lost';
   return arrive(state, target, protocol, port, { address: from }, now);
 }
 
@@ -113,7 +114,7 @@ export function reachFrom(
     // Another network is behind the router.
     if (inside.network_id !== own.network_id && !(router && routerWorks(state, router, now))) return 'lost';
     if (inside.device_owner === ROUTER_INTERFACE) {
-      return routersWork(state, now) && protocol === 'icmp' ? 'answer' : 'lost';
+      return routerCarried(state, inside.device_id, now) && protocol === 'icmp' ? 'answer' : 'lost';
     }
     if (inside.device_owner === DHCP_PORT) {
       if (protocol === 'icmp') return 'answer';
@@ -150,11 +151,12 @@ export function downloads(state: CloudState, server: Server, now?: number): bool
 
 export const hasAddress = (port: Port, address: string) => port.fixed_ips.some((f) => f.ip_address === address);
 
-const routersWork = (state: CloudState, now: number) => {
+const routerCarried = (state: CloudState, id: string, now: number) => {
+  if (state.cluster) return routerHost(state, id, now) !== undefined;
   const node = networkHost(state);
   return !node || isUp(node, now);
 };
-const routerWorks = (state: CloudState, router: Router, now: number) => router.admin_state_up && routersWork(state, now);
+const routerWorks = (state: CloudState, router: Router, now: number) => router.admin_state_up && routerCarried(state, router.id, now);
 
 /** The router that holds the gateway address of the VM. */
 function routerOf(state: CloudState, port: Port): Router | undefined {
