@@ -10,6 +10,7 @@ import { ROOT, readLabs, readPaths } from './content.ts';
 import type { Lab } from './content.ts';
 import { DAILY } from '../src/engine/deployed.ts';
 import { causeStart, kollaStart } from './kolla-start.ts';
+import { makeStarts } from './starts.ts';
 
 const SITE = path.join(ROOT, 'site');
 const from = (file: string) => path.join(ROOT, file);
@@ -132,6 +133,7 @@ function placeOf(lab: Lab) {
 }
 
 const commands = JSON.parse(readFileSync(from('.cache/client/commands.json'), 'utf8'));
+await makeStarts(labs);
 for (const lab of labs) {
   const kolla = await kollaStart(lab.cloud);
   const tools = kolla?.deployment.tools ?? 'none';

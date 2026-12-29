@@ -169,15 +169,21 @@ const withPast = async (description: CloudDescription, past: PastStep[]) => repl
 /** The deployments in progress: two labs may ask for the same one at the same time. */
 const making = new Map<string, Promise<KollaStart>>();
 
-/** A deployment takes half a minute: kept in `.cache` as long as nothing that it depends on changes. */
-export async function kollaStart(lab: CloudDescription): Promise<KollaStart | undefined> {
-  if (!lab.control_hosts) return undefined;
+/** What a start is made from, and the file that keeps it as long as nothing that it depends on changes. */
+export function plan(lab: CloudDescription) {
   const { past, ...deploy_host } = lab.deploy_host ?? {};
   const description = deploy_host.in_service ? beforeService(lab) : past ? { ...lab, deploy_host } : lab;
   const digest = createHash('sha256').update(JSON.stringify(past ? [description, past] : description));
   const engine = ['array', 'backends', 'build', 'ceph', 'certificates', 'containers', 'deployed', 'hosts', 'kolla', 'netplan', 'node', 'services', 'system'].map((name) => `src/engine/${name}.ts`);
   for (const file of ['.cache/client/kolla.zip', '.cache/client/client.zip', 'client/bootstrap.py', 'client/kolla.py', 'tools/kolla-start.ts', ...engine]) digest.update(read(file));
   const kept = path.join(ROOT, `.cache/kolla/${digest.digest('hex').slice(0, 16)}.json`);
+  return { description, past, kept };
+}
+
+/** A deployment takes half a minute: kept in `.cache`. */
+export async function kollaStart(lab: CloudDescription): Promise<KollaStart | undefined> {
+  if (!lab.control_hosts) return undefined;
+  const { description, past, kept } = plan(lab);
   if (existsSync(kept)) return JSON.parse(readFileSync(kept, 'utf8'));
   const start = await (making.get(kept) ?? making.set(kept, past ? withPast(description, past) : make(description)).get(kept)!);
   mkdirSync(path.dirname(kept), { recursive: true });
