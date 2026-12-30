@@ -74,9 +74,9 @@ export function bar(root: string, current?: string): string {
 <div class="ozb__row">
 <a class="ozb__brand" href="${HOME}"><img src="${root}assets/ozarland-logo.svg" alt="OzarLand" width="154" height="44"></a>
 <nav class="ozb__stages" aria-label="Stages of the path">${stages}</nav>
-<div class="ozb__side"><a href="${HOME}search/">Search</a><a class="ozb__incident" href="${HOME}incident/">Incident</a></div>
+<div class="ozb__side"><a class="ozb__ask" href="${HOME}questions/">Questions</a><a href="${HOME}search/">Search</a><a class="ozb__incident" href="${HOME}incident/">Incident</a></div>
 </div>
-<details class="ozb__pick"><summary>${here ? `Stage ${here.number} of 6: ${here.name}` : 'The path in six stages'}</summary><nav aria-label="All the stages">${stages}</nav></details>
+<details class="ozb__pick"><summary>${here ? `Stage ${here.number} of 6: ${here.name}` : 'The path in six stages'}</summary><nav aria-label="All the stages">${stages}<a class="ozb__more" href="${HOME}questions/">Questions and discussions</a></nav></details>
 </header>`;
 }
 
