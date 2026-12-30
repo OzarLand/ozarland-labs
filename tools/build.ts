@@ -90,6 +90,7 @@ const built = (meta: Metafile, name: string) =>
 const style = built(styles.metafile, 'style');
 
 cpSync(from('src/web/favicon.svg'), path.join(SITE, 'assets/favicon.svg'));
+cpSync(from('src/web/ozarland-logo.svg'), path.join(SITE, 'assets/ozarland-logo.svg'));
 /** A picture of the page itself, named after its content like those of the style. */
 function art(name: string): string {
   const data = readFileSync(from(`src/web/art/${name}.webp`));

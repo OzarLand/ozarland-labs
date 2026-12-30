@@ -72,7 +72,7 @@ export function bar(root: string, current?: string): string {
   const here = STAGES.find(({ id }) => id === current);
   return `<header class="ozb">
 <div class="ozb__row">
-<a class="ozb__brand" href="${HOME}"><img src="${root}assets/favicon.svg" alt="" width="30" height="30">OzarLand</a>
+<a class="ozb__brand" href="${HOME}"><img src="${root}assets/ozarland-logo.svg" alt="OzarLand" width="154" height="44"></a>
 <nav class="ozb__stages" aria-label="Stages of the path">${stages}</nav>
 <div class="ozb__side"><a href="${HOME}search/">Search</a><a class="ozb__incident" href="${HOME}incident/">Incident</a></div>
 </div>
