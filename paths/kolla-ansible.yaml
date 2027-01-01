@@ -44,7 +44,7 @@ parts:
       - { number: 15, lab: kolla-certificate }
       - { number: 16, lab: kolla-add-compute }
       - { number: 17, lab: kolla-remove-compute }
-  - title: Go further
+  - title: Habits that last
     stage: operate
     summary: Habits of people who run a cloud for years. Each lab stands alone, in any order.
     labs:
@@ -64,7 +64,7 @@ parts:
       - { number: 27, lab: servers-reinstall }
       - { number: 28, lab: servers-replace }
       - { number: 29, lab: servers-years }
-  - title: When it breaks
+  - title: A deployment fails
     stage: repair
     summary: A run fails, or a service does not come back.
     labs:

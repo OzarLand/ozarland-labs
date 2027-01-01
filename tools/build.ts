@@ -5,7 +5,7 @@ import path from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { build } from 'esbuild';
 import type { Metafile } from 'esbuild';
-import { homeBody, labBody, layout, movedTo, pathBody } from '../src/web/page.ts';
+import { homeBody, labBody, layout, lostBody, movedTo, pathBody } from '../src/web/page.ts';
 import { MOVED } from '../src/web/progress.ts';
 import { llms, robots, sitemap } from '../src/web/engines.ts';
 import { placeInPath } from '../src/web/stages.ts';
@@ -109,6 +109,19 @@ write(
     bodyClass: 'page-home page-front',
     styles: [style],
     scripts: [built(app.metafile, 'home')],
+  }),
+);
+write(
+  '404.html',
+  layout({
+    root: '/',
+    place: '',
+    title: 'Page not found · OzarLand labs',
+    description: 'This page does not exist on OzarLand labs.',
+    body: lostBody(),
+    bodyClass: 'page-home',
+    styles: [style],
+    scripts: [],
   }),
 );
 for (const way of paths) {
