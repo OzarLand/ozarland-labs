@@ -137,7 +137,7 @@ ${size(parts)}
 <div>
 <h1>Practise OpenStack in your browser</h1>
 <p class="lead">Type real <code>openstack</code> commands on a small cloud that lives in this page. Nothing to install, no
-account, no bill. The labs are in beta.</p>
+account, no bill. The labs are <a href="#what-is-real">in beta</a>.</p>
 </div>
 <img src="${art('services')}" alt="The services of OpenStack, such as Nova, Neutron and Keystone, linked by lines of light above a dark data centre, with four compute servers below." width="1300" height="866">
 </div>
@@ -155,7 +155,7 @@ ${free.join('\n')}
 </ul>
 </section>
 <section>
-<h2>What is real, and what is not</h2>
+<h2 id="what-is-real">What is real, and what is not</h2>
 <ul class="truth">
 <li><strong>The client is real.</strong> It is <code>python-openstackclient</code>, the one operators use, running in your
 browser.</li>
@@ -171,6 +171,20 @@ there is no system inside to log in to.</li>
 }
 
 /** The page of a path: its labs in their order, those to come included. */
+/** The page GitHub Pages serves for an address that does not exist. It can be asked from any depth: its links start at `/`. */
+export function lostBody(): string {
+  return `${bar('/')}
+<main class="home wrap prose">
+<h1>This page does not exist</h1>
+<p class="lead">The address may have changed, or the link may be wrong.</p>
+<ul>
+<li><a href="/">All the labs</a></li>
+<li><a href="https://ozarland.com/path/">The path, stage by stage</a></li>
+<li><a href="https://ozarland.com/search/">Search the OzarLand sites</a></li>
+</ul>
+</main>`;
+}
+
 export function pathBody(path: PathSummary, labs: LabSummary[]): string {
   const root = '../../';
   const step = ({ number, title, lab }: PathSummary['parts'][number]['labs'][number]) => {
@@ -287,7 +301,7 @@ export function labBody(lab: LabPage): string {
 ${tabs}
 <main class="lab">
 <article class="text prose">
-${lab.place ? `<p class="crumb"><a href="${lab.place.stage.url}">Stage ${lab.place.stage.number}, ${lab.place.stage.name}</a>${lab.place.subject ? ` · ${escape(lab.place.subject)}` : ''} · step ${lab.place.step} of ${lab.place.of}${lab.path ? ` · lab ${lab.path.number}` : ''}</p>` : lab.path ? `<p class="crumb"><a href="${root}paths/${lab.path.id}/">${escape(lab.path.title)}</a> · lab ${lab.path.number}</p>` : ''}
+${lab.place ? `<p class="crumb"><a href="${lab.place.stage.url}">Stage ${lab.place.stage.number}, ${lab.place.stage.name}</a>${lab.place.subject ? ` · ${escape(lab.place.subject)}` : ''} · step ${lab.place.step} of ${lab.place.of}</p>` : lab.path ? `<p class="crumb"><a href="${root}paths/${lab.path.id}/">${escape(lab.path.title)}</a> · lab ${lab.path.number}</p>` : ''}
 <h1>${escape(lab.title)}</h1>
 <p class="facts">${escape(facts(lab))}</p>
 ${lab.start}

@@ -20,6 +20,6 @@ moves to the next release of OpenStack: this is an upgrade, and these labs do no
 **The next step is a real one.** The same commands do the same deployment on real machines, and you know them now. The
 [deployment patterns](https://academy.ozarland.com/deploy/) of the Academy explain the choices to make first.
 
-If you want more, the last part of the path, **Go further**, has extra labs. Each one stands alone.
+If you want more, the part **Habits that last** of the path has extra labs. Each one stands alone.
 
 We have not compared this lab with a real cloud.
