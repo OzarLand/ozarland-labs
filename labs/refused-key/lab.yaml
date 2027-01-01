@@ -137,4 +137,3 @@ wrong_attempts:
 
 learn_more:
   - { title: "A new instance boots without its metadata", url: "https://academy.ozarland.com/runbooks/networking/new-instance-boots-without-metadata/" }
-  - { title: "The same exercise on your own lab", url: "https://academy.ozarland.com/lab/exercises/02-metadata-agents-down/" }

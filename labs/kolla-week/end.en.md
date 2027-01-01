@@ -17,8 +17,8 @@ it, and looked after it alone.
 plugged wrong. A real cloud often has three controllers, and the database then needs more care. And once or twice a year, the whole cloud
 moves to the next release of OpenStack: this is an upgrade, and these labs do not play it.
 
-**The next step is a real one.** The [Quick lab](https://academy.ozarland.com/lab/) of the Academy does the same deployment on real
-machines, with the same commands. You know them now.
+**The next step is a real one.** The same commands do the same deployment on real machines, and you know them now. The
+[deployment patterns](https://academy.ozarland.com/deploy/) of the Academy explain the choices to make first.
 
 If you want more, the last part of the path, **Go further**, has extra labs. Each one stands alone.
 

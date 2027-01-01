@@ -127,4 +127,3 @@ wrong_attempts:
 
 learn_more:
   - { title: "Replacing a failed controller in a Kolla-Ansible deployment", url: "https://academy.ozarland.com/deploy/operations/replacing-a-failed-controller/" }
-  - { title: "The Quick lab: lose a control server on real machines", url: "https://academy.ozarland.com/lab/" }

@@ -183,5 +183,4 @@ wrong_attempts:
     open: [healthy, first, copy, glance, vm, waiting]
 
 learn_more:
-  - { title: "The Quick lab: the same deployment, on real machines", url: "https://academy.ozarland.com/lab/" }
   - { title: "Operating Kolla, in Kolla-Ansible", url: "https://docs.openstack.org/kolla-ansible/2026.1/user/operating-kolla.html" }
