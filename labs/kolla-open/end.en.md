@@ -15,5 +15,5 @@ project for each team. Its rules let everyone in on ports 22, 8000 and 8080 of t
 every command succeeds, and no packet comes back.
 
 **Do it for real.** Here the servers were simulated: no image was downloaded, and we have not compared the run with a real one.
-The [Quick lab](https://academy.ozarland.com/lab/) builds the same kind of cloud on virtual machines, with the same tool.
+The same commands build the same kind of cloud on real servers, or on virtual machines.
 You know the commands now: go and see how they behave on a machine that can really break.
